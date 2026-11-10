@@ -355,14 +355,9 @@ def get_bm0402_report(
 )
 def create_bm0402_report(
     payload: BM0402ReportCreate,
-    actor: Annotated[User, Depends(get_current_user)],
+    actor: Annotated[User, Depends(require_permission("reports.create_edit_own_24h"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> BM0402ReportOut:
-    if not (
-        has_permission(db, actor, "reports.create_edit_own_24h")
-        or has_permission(db, actor, "reports.unlock_override_24h")
-    ):
-        raise HTTPException(status_code=403, detail="Tài khoản không có quyền lập báo cáo.")
     if (
         actor.workshop_unit_id is not None
         and actor.workshop_unit_id != payload.workshop_unit_id
@@ -431,7 +426,7 @@ def create_bm0402_report(
 def update_bm0402_report(
     report_id: int,
     payload: BM0402ReportUpdate,
-    actor: Annotated[User, Depends(get_current_user)],
+    actor: Annotated[User, Depends(require_permission("reports.create_edit_own_24h"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> BM0402ReportOut:
     report = _load_bm0402_full(db, report_id)
@@ -476,7 +471,7 @@ def update_bm0402_report(
 def change_daily_report_shift(
     report_id: int,
     payload: ReportShiftChange,
-    actor: Annotated[User, Depends(get_current_user)],
+    actor: Annotated[User, Depends(require_permission("reports.create_edit_own_24h"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> ReportShiftOut:
     """Sửa Ngày + Ca của phiếu đã lưu (dùng chung BM.KTCN.04.02 và BM.KTCN.04.03)."""
@@ -571,7 +566,7 @@ def unlock_bm0402_report(
 async def upload_photos_to_bm0402_line(
     line_id: int,
     files: Annotated[list[UploadFile], File(...)],
-    actor: Annotated[User, Depends(get_current_user)],
+    actor: Annotated[User, Depends(require_permission("reports.create_edit_own_24h"))],
     db: Annotated[Session, Depends(get_db)],
     drive_adapter: Annotated[DriveAdapter, Depends(get_drive_adapter)],
 ) -> list[Attachment]:

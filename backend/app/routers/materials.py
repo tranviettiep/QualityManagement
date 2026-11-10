@@ -116,7 +116,7 @@ def _cell_int(row: tuple[Any, ...], idx: int | None) -> int | None:
 
 @router.get("/meta")
 def read_materials_metadata(
-    _: Annotated[User, Depends(get_current_user)],
+    _: Annotated[User, Depends(require_permission("catalog.view"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> dict[str, Any]:
     return get_materials_metadata(db)
@@ -124,7 +124,7 @@ def read_materials_metadata(
 
 @router.get("")
 def list_materials(
-    _: Annotated[User, Depends(get_current_user)],
+    _: Annotated[User, Depends(require_permission("catalog.view"))],
     db: Annotated[Session, Depends(get_db)],
     q: str = Query("", description="Từ khóa tìm kiếm tên mác, mã nội bộ, phân nhóm"),
     standard: str = Query("", description="Bộ tiêu chuẩn (VD: NOI_BO, JIS, ASTM...)"),
@@ -164,7 +164,7 @@ def list_materials(
 
 @router.get("/compare")
 def compare_materials(
-    _: Annotated[User, Depends(get_current_user)],
+    _: Annotated[User, Depends(require_permission("catalog.view"))],
     db: Annotated[Session, Depends(get_db)],
     vk_keys: str = Query(..., description="Danh sách vk_key cách nhau dấu phẩy (tối đa 6 mác)"),
 ) -> dict[str, Any]:
@@ -541,7 +541,7 @@ async def import_materials_excel(
 @router.post("/spectrometer-match")
 def match_spectrometer(
     req: SpectrometerMatchRequest,
-    _: Annotated[User, Depends(get_current_user)],
+    _: Annotated[User, Depends(require_permission("catalog.view"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> dict[str, Any]:
     return match_spectrometer_composition(
@@ -652,7 +652,7 @@ def remove_internal_material(
 @router.get("/{vk_key}")
 def read_material_detail(
     vk_key: int,
-    _: Annotated[User, Depends(get_current_user)],
+    _: Annotated[User, Depends(require_permission("catalog.view"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> dict[str, Any]:
     return get_material_detail_by_vk(db, vk_key)

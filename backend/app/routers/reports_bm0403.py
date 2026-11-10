@@ -271,9 +271,12 @@ def get_previous_defect_trend(
     defect_type_id: int,
     before_date: date,
     current_rate_pct: float = 0.0,
-    _: Annotated[User, Depends(get_current_user)] = None,  # type: ignore[assignment]
+    viewer: Annotated[User, Depends(get_current_user)] = None,  # type: ignore[assignment]
     db: Annotated[Session, Depends(get_db)] = None,  # type: ignore[assignment]
 ) -> dict[str, Any]:
+    resolve_report_view_workshop_scope(
+        db, viewer=viewer, requested_workshop_unit_id=workshop_unit_id
+    )
     prev_pct, prev_date, suggested = lookup_previous_defect_trend(
         db,
         workshop_unit_id=workshop_unit_id,
@@ -361,18 +364,9 @@ def get_bm0403_report(
 @router.post("/bm0403", response_model=BM0403ReportOut, status_code=status.HTTP_201_CREATED)
 def create_bm0403_report(
     payload: BM0403ReportCreate,
-    actor: Annotated[User, Depends(get_current_user)],
+    actor: Annotated[User, Depends(require_permission("reports.create_edit_own_24h"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> BM0403ReportOut:
-    if not (
-        has_permission(db, actor, "reports.create_edit_own_24h")
-        or has_permission(db, actor, "reports.unlock_override_24h")
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Tài khoản không có quyền lập báo cáo ngày.",
-        )
-
     if (
         actor.workshop_unit_id is not None
         and actor.workshop_unit_id != payload.workshop_unit_id
@@ -442,7 +436,7 @@ def create_bm0403_report(
 def update_bm0403_report(
     report_id: int,
     payload: BM0403ReportUpdate,
-    actor: Annotated[User, Depends(get_current_user)],
+    actor: Annotated[User, Depends(require_permission("reports.create_edit_own_24h"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> BM0403ReportOut:
     report = _load_report_full(db, report_id)
@@ -521,7 +515,7 @@ def unlock_bm0403_report_for_workshop(
 async def upload_photos_to_defect_row(
     defect_row_id: int,
     files: Annotated[list[UploadFile], File(...)],
-    actor: Annotated[User, Depends(get_current_user)],
+    actor: Annotated[User, Depends(require_permission("reports.create_edit_own_24h"))],
     db: Annotated[Session, Depends(get_db)],
     drive_adapter: Annotated[DriveAdapter, Depends(get_drive_adapter)],
 ) -> list[Attachment]:
@@ -648,7 +642,7 @@ async def upload_photos_to_defect_row(
 @router.delete("/bm0403/attachments/{attachment_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_defect_photo_attachment(
     attachment_id: int,
-    actor: Annotated[User, Depends(get_current_user)],
+    actor: Annotated[User, Depends(require_permission("reports.create_edit_own_24h"))],
     db: Annotated[Session, Depends(get_db)],
     drive_adapter: Annotated[DriveAdapter, Depends(get_drive_adapter)],
 ) -> Response:

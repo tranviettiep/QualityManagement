@@ -59,7 +59,12 @@ from app.schemas import (
     TrialSampleIn,
     TrialSampleOut,
 )
-from app.security import has_permission, require_any_permission, require_permission
+from app.security import (
+    get_current_user,
+    has_permission,
+    require_any_permission,
+    require_permission,
+)
 from app.services.ai_gateway_service import (
     evaluate_budget_tier,
     generate_grounded_kb_answer,
@@ -618,9 +623,16 @@ def _serialize_ai_config(db: Session) -> AiProviderConfigOut:
 
 @router.get("/kb/ai-config", response_model=AiProviderConfigOut)
 def get_ai_config_endpoint(
-    _: Annotated[User, Depends(require_permission("catalog.view"))],
+    viewer: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> AiProviderConfigOut:
+    if viewer.role_code not in ("BAN_GIAM_DOC", "ADMIN") and not has_permission(
+        db, viewer, "system_settings.manage_rbac"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Chỉ Ban Giám đốc hoặc Quản trị hệ thống mới có quyền xem cấu hình & chi phí AI.",
+        )
     out = _serialize_ai_config(db)
     db.commit()
     return out
@@ -631,7 +643,7 @@ def update_ai_config_endpoint(
     payload: AiProviderConfigUpdate,
     actor: Annotated[
         User,
-        Depends(require_any_permission("system_settings.manage_rbac", "catalog.manage")),
+        Depends(require_permission("system_settings.manage_rbac")),
     ],
     db: Annotated[Session, Depends(get_db)],
 ) -> AiProviderConfigOut:
@@ -710,7 +722,7 @@ def create_eval_case_endpoint(
 
 @router.post("/kb/eval-run")
 def run_eval_cases_endpoint(
-    _: Annotated[User, Depends(require_permission("catalog.view"))],
+    _: Annotated[User, Depends(require_any_permission("catalog.manage", "kb.curate"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> dict[str, Any]:
     return run_kb_golden_evaluation(db, top_k=5)

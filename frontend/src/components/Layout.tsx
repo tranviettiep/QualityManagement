@@ -336,9 +336,7 @@ export const Layout: React.FC<LayoutProps> = ({
 
   const canViewReports = Boolean(perms['reports.view_own'] || perms['reports.view_all']);
   const canViewAllReports = Boolean(perms['reports.view_all']);
-  const canEditReports = Boolean(
-    perms['reports.create_edit_own_24h'] || perms['reports.unlock_override_24h'],
-  );
+  const canEditReports = Boolean(perms['reports.create_edit_own_24h']);
   const ownWorkshop = session.user.workshop_unit || null;
   const allowBM0403 =
     canViewReports &&
@@ -364,7 +362,7 @@ export const Layout: React.FC<LayoutProps> = ({
           label: 'Dashboard Điều hành',
           subtitle: 'Giám sát độc lập từng phân xưởng — Tách bạch % Hỏng & % Xử lý',
           icon: <BarChart3 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />,
-          visible: canViewReports,
+          visible: Boolean(perms['dashboard.view_all_workshops']),
         },
       ],
     },

@@ -278,9 +278,6 @@ def enforce_report_edit_permission(
     can_override_24h = has_permission(db, user, "reports.unlock_override_24h")
     can_edit_own = has_permission(db, user, "reports.create_edit_own_24h")
 
-    if can_override_24h and user.workshop_unit_id is None:
-        return not within_window
-
     if not can_edit_own:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

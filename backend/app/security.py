@@ -297,10 +297,10 @@ PERMISSION_DEFINITIONS: list[dict[str, object]] = [
         "defaults": {
             "PHAN_XUONG": False,
             "PHONG_KSCL": False,
-            "QT_DU_LIEU_NCCN": True,
+            "QT_DU_LIEU_NCCN": False,
             "KY_SU_NCCN": True,
             "GIAM_DOC_KY_THUAT": True,
-            "BAN_GIAM_DOC": True,
+            "BAN_GIAM_DOC": False,
             "ADMIN": True,
         },
     },
