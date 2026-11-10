@@ -1,0 +1,55 @@
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: vico-qms-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-vico_qms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-vico_qms_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-vico_qms}
+      TZ: Asia/Ho_Chi_Minh
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - vico_qms_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-vico_qms} -d ${POSTGRES_DB:-vico_qms}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: vico-qms-backend
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-vico_qms}:${POSTGRES_PASSWORD:-vico_qms_pass}@db:5432/${POSTGRES_DB:-vico_qms}
+      DRIVE_SANDBOX_ROOT: /app/drive_sandbox/Ho_so_ky_thuat_VICO
+      TZ: Asia/Ho_Chi_Minh
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./drive_sandbox:/app/drive_sandbox
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: vico-qms-frontend
+    restart: unless-stopped
+    environment:
+      VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000}
+    ports:
+      - "5173:5173"
+    depends_on:
+      - backend
+
+volumes:
+  vico_qms_pgdata:

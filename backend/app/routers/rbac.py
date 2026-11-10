@@ -1,0 +1,268 @@
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.orm import Session, joinedload
+
+from app.database import get_db
+from app.models import AuditLog, RolePermission, User
+from app.schemas import (
+    AuditLogOut,
+    BulkPermissionUpdateRequest,
+    UserCreateUpdate,
+    UserOut,
+)
+from app.security import (
+    ALL_PERMISSION_KEYS,
+    ALL_ROLE_CODES,
+    PERMISSION_DEFINITIONS,
+    ROLE_DEFINITIONS,
+    get_permissions_for_role,
+    require_permission,
+)
+from app.services.audit import record_audit_log
+
+router = APIRouter(prefix="/api/rbac", tags=["rbac"])
+
+
+def _build_matrix_payload(db: Session) -> dict[str, Any]:
+    matrix: dict[str, dict[str, bool]] = {}
+    for r in ROLE_DEFINITIONS:
+        r_code = r["code"]
+        matrix[r_code] = get_permissions_for_role(db, r_code)
+    return {
+        "roles": ROLE_DEFINITIONS,
+        "permissions": [
+            {
+                "key": p["key"],
+                "module": p["module"],
+                "label": p["label"],
+            }
+            for p in PERMISSION_DEFINITIONS
+        ],
+        "matrix": matrix,
+    }
+
+
+@router.get("/matrix")
+def get_rbac_matrix(
+    _: Annotated[User, Depends(require_permission("system_settings.manage_rbac"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> dict[str, Any]:
+    return _build_matrix_payload(db)
+
+
+@router.put("/matrix")
+def update_rbac_matrix(
+    payload: BulkPermissionUpdateRequest,
+    actor: Annotated[User, Depends(require_permission("system_settings.manage_rbac"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> dict[str, Any]:
+    for item in payload.updates:
+        if item.role_code not in ALL_ROLE_CODES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Mã vai trò không hợp lệ: {item.role_code}",
+            )
+        if item.permission_key not in ALL_PERMISSION_KEYS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Mã quyền không hợp lệ: {item.permission_key}",
+            )
+        if (
+            item.role_code == "ADMIN"
+            and item.permission_key == "system_settings.manage_rbac"
+            and not item.is_allowed
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Không thể tự khóa quyền quản trị RBAC của vai trò ADMIN.",
+            )
+
+        row = db.scalar(
+            select(RolePermission).where(
+                RolePermission.role_code == item.role_code,
+                RolePermission.permission_key == item.permission_key,
+            )
+        )
+        old_val = row.is_allowed if row else None
+        if row is None:
+            row = RolePermission(
+                role_code=item.role_code,
+                permission_key=item.permission_key,
+                is_allowed=item.is_allowed,
+                updated_by=actor.email,
+            )
+            db.add(row)
+        else:
+            row.is_allowed = item.is_allowed
+            row.updated_by = actor.email
+
+        if old_val != item.is_allowed:
+            record_audit_log(
+                db,
+                entity_type="ROLE_PERMISSION",
+                entity_id=f"{item.role_code}:{item.permission_key}",
+                action="UPDATE_PERMISSION",
+                actor=actor,
+                before_json={"is_allowed": old_val},
+                after_json={"is_allowed": item.is_allowed},
+            )
+
+    db.commit()
+    return _build_matrix_payload(db)
+
+
+@router.post("/reset-defaults")
+def reset_rbac_defaults(
+    actor: Annotated[User, Depends(require_permission("system_settings.manage_rbac"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> dict[str, Any]:
+    for perm_def in PERMISSION_DEFINITIONS:
+        perm_key = str(perm_def["key"])
+        defaults = dict(perm_def["defaults"])  # type: ignore[arg-type]
+        for role_code, default_allowed in defaults.items():
+            row = db.scalar(
+                select(RolePermission).where(
+                    RolePermission.role_code == role_code,
+                    RolePermission.permission_key == perm_key,
+                )
+            )
+            if row is None:
+                db.add(
+                    RolePermission(
+                        role_code=role_code,
+                        permission_key=perm_key,
+                        is_allowed=bool(default_allowed),
+                        updated_by=actor.email,
+                    )
+                )
+            else:
+                row.is_allowed = bool(default_allowed)
+                row.updated_by = actor.email
+
+    record_audit_log(
+        db,
+        entity_type="ROLE_PERMISSION",
+        entity_id="ALL",
+        action="RESET_DEFAULTS",
+        actor=actor,
+        after_json={"reset": True},
+    )
+    db.commit()
+    return _build_matrix_payload(db)
+
+
+@router.get("/users", response_model=list[UserOut])
+def list_users(
+    _: Annotated[User, Depends(require_permission("system_settings.manage_rbac"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[User]:
+    return list(
+        db.scalars(
+            select(User).options(joinedload(User.workshop_unit)).order_by(User.id)
+        ).all()
+    )
+
+
+@router.post("/users", response_model=UserOut, status_code=status.HTTP_201_CREATED)
+def create_user(
+    payload: UserCreateUpdate,
+    actor: Annotated[User, Depends(require_permission("system_settings.manage_rbac"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> User:
+    if payload.role_code not in ALL_ROLE_CODES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Vai trò '{payload.role_code}' không hợp lệ.",
+        )
+    email = payload.email.strip().lower()
+    if db.scalar(select(User).where(User.email == email)):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Email '{email}' đã tồn tại.",
+        )
+
+    user = User(
+        email=email,
+        full_name=payload.full_name.strip(),
+        role_code=payload.role_code,
+        workshop_unit_id=payload.workshop_unit_id,
+        is_active=payload.is_active,
+        created_by=actor.email,
+    )
+    db.add(user)
+    db.flush()
+    record_audit_log(
+        db,
+        entity_type="USER",
+        entity_id=user.id,
+        action="CREATE",
+        actor=actor,
+        after_json={"email": user.email, "role_code": user.role_code},
+    )
+    db.commit()
+    return db.scalar(
+        select(User).options(joinedload(User.workshop_unit)).where(User.id == user.id)
+    )  # type: ignore[return-value]
+
+
+@router.put("/users/{user_id}", response_model=UserOut)
+def update_user(
+    user_id: int,
+    payload: UserCreateUpdate,
+    actor: Annotated[User, Depends(require_permission("system_settings.manage_rbac"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> User:
+    if payload.role_code not in ALL_ROLE_CODES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Vai trò '{payload.role_code}' không hợp lệ.",
+        )
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy người dùng.")
+
+    before = {
+        "email": user.email,
+        "role_code": user.role_code,
+        "workshop_unit_id": user.workshop_unit_id,
+        "is_active": user.is_active,
+    }
+    user.email = payload.email.strip().lower()
+    user.full_name = payload.full_name.strip()
+    user.role_code = payload.role_code
+    user.workshop_unit_id = payload.workshop_unit_id
+    user.is_active = payload.is_active
+
+    record_audit_log(
+        db,
+        entity_type="USER",
+        entity_id=user.id,
+        action="UPDATE",
+        actor=actor,
+        before_json=before,
+        after_json={
+            "email": user.email,
+            "role_code": user.role_code,
+            "workshop_unit_id": user.workshop_unit_id,
+            "is_active": user.is_active,
+        },
+    )
+    db.commit()
+    return db.scalar(
+        select(User).options(joinedload(User.workshop_unit)).where(User.id == user.id)
+    )  # type: ignore[return-value]
+
+
+@router.get("/audit-logs", response_model=list[AuditLogOut])
+def list_audit_logs(
+    _: Annotated[User, Depends(require_permission("system_settings.manage_rbac"))],
+    db: Annotated[Session, Depends(get_db)],
+    limit: int = 50,
+) -> list[AuditLog]:
+    return list(
+        db.scalars(
+            select(AuditLog).order_by(AuditLog.id.desc()).limit(min(limit, 200))
+        ).all()
+    )

@@ -1,0 +1,16 @@
+{
+  "vico-casting-safety-guard": {
+    "PreToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python scripts/guard_vico_safety.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

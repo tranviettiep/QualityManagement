@@ -1,0 +1,2228 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Calendar,
+  CheckCircle2,
+  CheckSquare,
+  Clock,
+  Edit3,
+  FilePlus2,
+  FileText,
+  Filter,
+  Kanban,
+  List,
+  Paperclip,
+  PlayCircle,
+  Plus,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Square,
+  Trash2,
+  User,
+  X,
+} from 'lucide-react';
+import { apiFetch, apiPostFormData, apiPutFormData } from '../api';
+import {
+  AuthSession,
+  KaizenProjectItem,
+  KaizenReportDocumentItem,
+  KaizenTaskItem,
+  ProductGroupItem,
+  ProductItem,
+} from '../types';
+import {
+  formatKaizenReportStatus,
+  formatKaizenStatus,
+  formatKaizenTaskStatus,
+} from '../vnLabels';
+import { MarkdownDocViewer } from './MarkdownDocViewer';
+
+type MainTabKey = 'projects' | 'reports';
+type ProjectViewMode = 'kanban' | 'list';
+
+const PROJECT_COLUMNS: {
+  key: 'NEW' | 'IN_PROGRESS' | 'COMPLETED';
+  label: string;
+  badgeCls: string;
+  headerBorderCls: string;
+  dotCls: string;
+}[] = [
+  {
+    key: 'NEW',
+    label: 'Tạo mới',
+    badgeCls: 'bg-slate-100 text-slate-700 border-slate-200',
+    headerBorderCls: 'border-t-slate-400',
+    dotCls: 'bg-slate-400',
+  },
+  {
+    key: 'IN_PROGRESS',
+    label: 'Đang triển khai',
+    badgeCls: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+    headerBorderCls: 'border-t-[#4F46E5]',
+    dotCls: 'bg-[#4F46E5]',
+  },
+  {
+    key: 'COMPLETED',
+    label: 'Hoàn thành',
+    badgeCls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    headerBorderCls: 'border-t-emerald-500',
+    dotCls: 'bg-emerald-500',
+  },
+];
+
+function normalizeProjectStatus(st?: string | null): 'NEW' | 'IN_PROGRESS' | 'COMPLETED' {
+  const upper = (st || 'NEW').toUpperCase();
+  if (upper === 'COMPLETED') return 'COMPLETED';
+  if (upper === 'IN_PROGRESS' || upper === 'ACTIVE' || upper === 'MONITORING' || upper === 'PAUSED') {
+    return 'IN_PROGRESS';
+  }
+  return 'NEW';
+}
+
+export const KaizenProjectsPage: React.FC<{ session: AuthSession }> = ({ session }) => {
+  const canManageKaizen = Boolean(session.permissions['kaizen.manage']);
+  const canApproveKaizen = Boolean(session.permissions['kaizen.approve']);
+  const canVectorizeReport = Boolean(
+    session.permissions['kaizen.manage'] ||
+      session.permissions['kb.curate'] ||
+      session.permissions['catalog.manage'],
+  );
+
+  const [mainTab, setMainTab] = useState<MainTabKey>('projects');
+  const [viewMode, setViewMode] = useState<ProjectViewMode>('kanban');
+  const [toast, setToast] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  // Dữ liệu nền
+  const [projects, setProjects] = useState<KaizenProjectItem[]>([]);
+  const [allReports, setAllReports] = useState<KaizenReportDocumentItem[]>([]);
+  const [products, setProducts] = useState<ProductItem[]>([]);
+  const [productGroups, setProductGroups] = useState<ProductGroupItem[]>([]);
+
+  // Bộ lọc Tab 1: Tổng hợp Dự án
+  const [projSearchQ, setProjSearchQ] = useState('');
+  const [projStatusFilter, setProjStatusFilter] = useState<string>('ALL');
+  const [projOwnerFilter, setProjOwnerFilter] = useState<string>('ALL');
+  const [projScopeFilter, setProjScopeFilter] = useState<string>('ALL');
+
+  // Bộ lọc Tab 2: Quản lý Báo cáo Dự án
+  const [repSearchQ, setRepSearchQ] = useState('');
+  const [repProjectFilter, setRepProjectFilter] = useState<string>('ALL');
+  const [repStatusFilter, setRepStatusFilter] = useState<string>('ALL');
+  const [repKbFilter, setRepKbFilter] = useState<string>('ALL');
+
+  // Modal Tạo / Sửa Dự án
+  const [showProjectModal, setShowProjectModal] = useState(false);
+  const [editingProjectId, setEditingProjectId] = useState<number | null>(null);
+  const [formProjName, setFormProjName] = useState('');
+  const [formProjOwner, setFormProjOwner] = useState(session.user.full_name || '');
+  const [formProjStatus, setFormProjStatus] = useState<'NEW' | 'IN_PROGRESS' | 'COMPLETED'>('NEW');
+  const [formProjContent, setFormProjContent] = useState('');
+  const [formProjStartDate, setFormProjStartDate] = useState('');
+  const [formProjEndDate, setFormProjEndDate] = useState('');
+  const [formProjNotes, setFormProjNotes] = useState('');
+  const [formProjGroupId, setFormProjGroupId] = useState('');
+  const [formProjProductIds, setFormProjProductIds] = useState<number[]>([]);
+  const [formProdSearch, setFormProdSearch] = useState('');
+  const [savingProject, setSavingProject] = useState(false);
+
+  // Drawer / Modal Chi tiết Dự án (Task nhỏ + Báo cáo của dự án)
+  const [detailProjectId, setDetailProjectId] = useState<number | null>(null);
+
+  // Form thêm / sửa Task nhỏ trong dự án
+  const [newTaskTitle, setNewTaskTitle] = useState('');
+  const [newTaskAssignee, setNewTaskAssignee] = useState('');
+  const [newTaskDueDate, setNewTaskDueDate] = useState('');
+  const [newTaskNote, setNewTaskNote] = useState('');
+  const [savingTask, setSavingTask] = useState(false);
+  const [editingTaskId, setEditingTaskId] = useState<number | null>(null);
+  const [editTaskTitle, setEditTaskTitle] = useState('');
+  const [editTaskAssignee, setEditTaskAssignee] = useState('');
+  const [editTaskDueDate, setEditTaskDueDate] = useState('');
+  const [editTaskNote, setEditTaskNote] = useState('');
+
+  // Modal Tạo / Sửa Báo cáo Dự án (tối giản)
+  const [showReportModal, setShowReportModal] = useState(false);
+  const [editingReport, setEditingReport] = useState<KaizenReportDocumentItem | null>(null);
+  const [repProjectId, setRepProjectId] = useState<string>('');
+  const [repTitle, setRepTitle] = useState('');
+  const [repContent, setRepContent] = useState('');
+  const [repFile, setRepFile] = useState<File | null>(null);
+  const [savingReport, setSavingReport] = useState(false);
+  const [busyReportId, setBusyReportId] = useState<number | null>(null);
+
+  // Xem nội dung báo cáo trực tiếp trên App
+  const [viewingReport, setViewingReport] = useState<KaizenReportDocumentItem | null>(null);
+
+  const loadData = async () => {
+    setLoading(true);
+    try {
+      const [projs, reps, prods, groups] = await Promise.all([
+        apiFetch<KaizenProjectItem[]>('/api/kaizen/projects'),
+        apiFetch<KaizenReportDocumentItem[]>('/api/kaizen/reports'),
+        apiFetch<ProductItem[]>('/api/products'),
+        apiFetch<ProductGroupItem[]>('/api/catalog/product-groups'),
+      ]);
+      setProjects(projs);
+      setAllReports(reps);
+      setProducts(prods.filter((p) => p.approval_status === 'APPROVED'));
+      setProductGroups(groups);
+      setViewingReport((prev) => {
+        if (!prev) return null;
+        return reps.find((r) => r.id === prev.id) || null;
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadData().catch(console.error);
+  }, []);
+
+  const detailProject = useMemo(
+    () => (detailProjectId ? projects.find((p) => p.id === detailProjectId) || null : null),
+    [projects, detailProjectId],
+  );
+
+  const ownerOptions = useMemo(() => {
+    const names = new Set<string>();
+    for (const p of projects) {
+      if (p.owner_name && p.owner_name.trim()) {
+        names.add(p.owner_name.trim());
+      }
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b, 'vi'));
+  }, [projects]);
+
+  const filteredProjects = useMemo(() => {
+    return projects.filter((p) => {
+      const normSt = normalizeProjectStatus(p.status);
+      if (projStatusFilter !== 'ALL' && normSt !== projStatusFilter) {
+        return false;
+      }
+      if (projOwnerFilter !== 'ALL' && (p.owner_name || '').trim() !== projOwnerFilter) {
+        return false;
+      }
+      if (projScopeFilter !== 'ALL') {
+        if (projScopeFilter.startsWith('GRP:')) {
+          const gid = Number(projScopeFilter.slice(4));
+          if (p.product_group_id !== gid) return false;
+        } else if (projScopeFilter.startsWith('PROD:')) {
+          const pid = Number(projScopeFilter.slice(5));
+          const pids = p.product_ids_json || [];
+          if (p.product_id !== pid && !pids.includes(pid)) return false;
+        }
+      }
+      if (projSearchQ.trim()) {
+        const q = projSearchQ.trim().toLowerCase();
+        const prodCodes = (p.linked_products || [])
+          .map((lp) => `${lp.code} ${lp.name}`)
+          .join(' ');
+        const grpLabel = p.product_group
+          ? `${p.product_group.code} ${p.product_group.name}`
+          : '';
+        const hay = `${p.code} ${p.name} ${p.owner_name || ''} ${p.problem_statement || ''} ${p.notes || ''} ${prodCodes} ${grpLabel}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [projects, projStatusFilter, projOwnerFilter, projScopeFilter, projSearchQ]);
+
+  const filteredReports = useMemo(() => {
+    return allReports.filter((r) => {
+      if (repProjectFilter !== 'ALL' && String(r.kaizen_project_id) !== repProjectFilter) {
+        return false;
+      }
+      if (repStatusFilter !== 'ALL' && r.status !== repStatusFilter) {
+        return false;
+      }
+      if (repKbFilter === 'VECTORIZED' && !r.kb_entry_id) {
+        return false;
+      }
+      if (repKbFilter === 'NOT_VECTORIZED' && r.kb_entry_id) {
+        return false;
+      }
+      if (repSearchQ.trim()) {
+        const q = repSearchQ.trim().toLowerCase();
+        const hay = `${r.title} ${r.project_code || ''} ${r.project_name || ''} ${r.project_owner_name || ''} ${r.original_filename || ''} ${r.report_content || ''} ${r.kb_doc_code || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [allReports, repProjectFilter, repStatusFilter, repKbFilter, repSearchQ]);
+
+  const kpiCounts = useMemo(() => {
+    let newCnt = 0;
+    let inProgCnt = 0;
+    let doneCnt = 0;
+    for (const p of projects) {
+      const st = normalizeProjectStatus(p.status);
+      if (st === 'NEW') newCnt += 1;
+      else if (st === 'IN_PROGRESS') inProgCnt += 1;
+      else doneCnt += 1;
+    }
+    const pendingReports = allReports.filter((r) => r.status === 'PENDING_APPROVAL').length;
+    const vectorizedReports = allReports.filter((r) => Boolean(r.kb_entry_id)).length;
+    return { newCnt, inProgCnt, doneCnt, pendingReports, vectorizedReports };
+  }, [projects, allReports]);
+
+  const openCreateProjectModal = () => {
+    setEditingProjectId(null);
+    setFormProjName('');
+    setFormProjOwner(session.user.full_name || '');
+    setFormProjStatus('NEW');
+    setFormProjContent('');
+    setFormProjStartDate(new Date().toISOString().slice(0, 10));
+    setFormProjEndDate('');
+    setFormProjNotes('');
+    setFormProjGroupId('');
+    setFormProjProductIds([]);
+    setFormProdSearch('');
+    setShowProjectModal(true);
+  };
+
+  const openEditProjectModal = (p: KaizenProjectItem) => {
+    setEditingProjectId(p.id);
+    setFormProjName(p.name);
+    setFormProjOwner(p.owner_name || '');
+    setFormProjStatus(normalizeProjectStatus(p.status));
+    setFormProjContent(p.problem_statement || '');
+    setFormProjStartDate(p.start_date || '');
+    setFormProjEndDate(p.end_date || '');
+    setFormProjNotes(p.notes || '');
+    setFormProjGroupId(p.product_group_id ? String(p.product_group_id) : '');
+    setFormProjProductIds(
+      p.linked_products && p.linked_products.length > 0
+        ? p.linked_products.map((lp) => lp.id)
+        : p.product_id
+        ? [p.product_id]
+        : [],
+    );
+    setFormProdSearch('');
+    setShowProjectModal(true);
+  };
+
+  const handleSaveProject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formProjName.trim() || !formProjOwner.trim()) return;
+    setSavingProject(true);
+    try {
+      const body = {
+        name: formProjName.trim(),
+        owner_name: formProjOwner.trim(),
+        status: formProjStatus,
+        problem_statement: formProjContent.trim() || null,
+        start_date: formProjStartDate || null,
+        end_date: formProjEndDate || null,
+        notes: formProjNotes.trim() || null,
+        product_group_id: formProjGroupId ? Number(formProjGroupId) : null,
+        product_ids: formProjProductIds,
+      };
+      const saved = editingProjectId
+        ? await apiFetch<KaizenProjectItem>(`/api/kaizen/projects/${editingProjectId}`, {
+            method: 'PATCH',
+            body: JSON.stringify(body),
+          })
+        : await apiFetch<KaizenProjectItem>('/api/kaizen/projects', {
+            method: 'POST',
+            body: JSON.stringify(body),
+          });
+      setShowProjectModal(false);
+      await loadData();
+      setToast(
+        editingProjectId
+          ? `Đã cập nhật dự án [${saved.code}] ${saved.name}!`
+          : `Đã tạo dự án cải tiến mới [${saved.code}] ${saved.name}!`,
+      );
+    } catch (err) {
+      alert((err as Error).message);
+    } finally {
+      setSavingProject(false);
+    }
+  };
+
+  const handleQuickChangeProjectStatus = async (
+    proj: KaizenProjectItem,
+    nextStatus: 'NEW' | 'IN_PROGRESS' | 'COMPLETED',
+  ) => {
+    try {
+      if (nextStatus === 'COMPLETED') {
+        await apiFetch(`/api/kaizen/projects/${proj.id}/approve`, { method: 'POST' });
+        setToast(`Đã phê duyệt nghiệm thu dự án [${proj.code}] sang Hoàn thành!`);
+      } else {
+        await apiFetch(`/api/kaizen/projects/${proj.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ status: nextStatus }),
+        });
+        setToast(
+          `Đã chuyển dự án [${proj.code}] sang trạng thái "${formatKaizenStatus(nextStatus)}"!`,
+        );
+      }
+      await loadData();
+    } catch (err) {
+      alert((err as Error).message);
+    }
+  };
+
+  const handleDeleteProject = async (proj: KaizenProjectItem) => {
+    if (!window.confirm(`Xóa dự án "[${proj.code}] ${proj.name}" cùng toàn bộ task và báo cáo?`)) {
+      return;
+    }
+    try {
+      await apiFetch(`/api/kaizen/projects/${proj.id}`, { method: 'DELETE' });
+      if (detailProjectId === proj.id) setDetailProjectId(null);
+      await loadData();
+      setToast(`Đã xóa dự án ${proj.code}.`);
+    } catch (err) {
+      alert((err as Error).message);
+    }
+  };
+
+  // --- Task nhỏ trong dự án ---
+  const handleAddTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!detailProject || !newTaskTitle.trim()) return;
+    setSavingTask(true);
+    try {
+      await apiFetch<KaizenTaskItem>(`/api/kaizen/projects/${detailProject.id}/tasks`, {
+        method: 'POST',
+        body: JSON.stringify({
+          title: newTaskTitle.trim(),
+          assignee_name: newTaskAssignee.trim() || null,
+          due_date: newTaskDueDate || null,
+          note: newTaskNote.trim() || null,
+          status: 'IN_PROGRESS',
+        }),
+      });
+      setNewTaskTitle('');
+      setNewTaskAssignee('');
+      setNewTaskDueDate('');
+      setNewTaskNote('');
+      await loadData();
+    } catch (err) {
+      alert((err as Error).message);
+    } finally {
+      setSavingTask(false);
+    }
+  };
+
+  const handleToggleTaskStatus = async (projectId: number, task: KaizenTaskItem) => {
+    if (!canManageKaizen) return;
+    const nextStatus = task.status === 'COMPLETED' ? 'IN_PROGRESS' : 'COMPLETED';
+    try {
+      await apiFetch(`/api/kaizen/projects/${projectId}/tasks/${task.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      await loadData();
+    } catch (err) {
+      alert((err as Error).message);
+    }
+  };
+
+  const startEditTask = (t: KaizenTaskItem) => {
+    setEditingTaskId(t.id);
+    setEditTaskTitle(t.title);
+    setEditTaskAssignee(t.assignee_name || '');
+    setEditTaskDueDate(t.due_date || '');
+    setEditTaskNote(t.note || '');
+  };
+
+  const handleSaveTaskEdit = async (projectId: number, taskId: number) => {
+    if (!editTaskTitle.trim()) return;
+    try {
+      await apiFetch(`/api/kaizen/projects/${projectId}/tasks/${taskId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          title: editTaskTitle.trim(),
+          assignee_name: editTaskAssignee.trim() || null,
+          due_date: editTaskDueDate || null,
+          note: editTaskNote.trim() || null,
+        }),
+      });
+      setEditingTaskId(null);
+      await loadData();
+    } catch (err) {
+      alert((err as Error).message);
+    }
+  };
+
+  const handleDeleteTask = async (projectId: number, task: KaizenTaskItem) => {
+    if (!window.confirm(`Xóa công việc "${task.title}"?`)) return;
+    try {
+      await apiFetch(`/api/kaizen/projects/${projectId}/tasks/${task.id}`, {
+        method: 'DELETE',
+      });
+      await loadData();
+    } catch (err) {
+      alert((err as Error).message);
+    }
+  };
+
+  // --- Biểu mẫu Báo cáo Dự án & Duyệt / Vector hóa / Cập nhật Tri thức ---
+  const openCreateReportModal = (defaultProjId?: number) => {
+    setEditingReport(null);
+    const fallbackId = defaultProjId || detailProject?.id || projects[0]?.id;
+    setRepProjectId(fallbackId ? String(fallbackId) : '');
+    setRepTitle('');
+    setRepContent('');
+    setRepFile(null);
+    setShowReportModal(true);
+  };
+
+  const openEditReportModal = (rep: KaizenReportDocumentItem) => {
+    setEditingReport(rep);
+    setRepProjectId(String(rep.kaizen_project_id));
+    setRepTitle(rep.title);
+    setRepContent(rep.report_content || '');
+    setRepFile(null);
+    setShowReportModal(true);
+  };
+
+  const submitReportForm = async (updateKbAfterSave: boolean) => {
+    if (!repProjectId || !repTitle.trim()) return;
+    setSavingReport(true);
+    try {
+      const fd = new FormData();
+      fd.append('kaizen_project_id', repProjectId);
+      fd.append('title', repTitle.trim());
+      fd.append('report_content', repContent);
+      if (repFile) {
+        fd.append('file', repFile, repFile.name);
+      }
+      if (editingReport) {
+        fd.append('update_kb', String(updateKbAfterSave));
+        const updated = await apiPutFormData<KaizenReportDocumentItem>(
+          `/api/kaizen/reports/${editingReport.id}`,
+          fd,
+        );
+        setShowReportModal(false);
+        await loadData();
+        setToast(
+          updateKbAfterSave
+            ? `Đã lưu chỉnh sửa báo cáo "${updated.title}" & cập nhật lại Vector Kho Tri Thức [${updated.kb_doc_code || ''}]!`
+            : `Đã lưu cập nhật báo cáo "${updated.title}"!`,
+        );
+      } else {
+        const created = await apiPostFormData<KaizenReportDocumentItem>(
+          '/api/kaizen/reports',
+          fd,
+        );
+        setShowReportModal(false);
+        await loadData();
+        setToast(
+          `Đã tạo báo cáo dự án "${created.title}" (Trạng thái: Chờ duyệt)!`,
+        );
+      }
+    } catch (err) {
+      alert((err as Error).message);
+    } finally {
+      setSavingReport(false);
+    }
+  };
+
+  const handleApproveReport = async (rep: KaizenReportDocumentItem) => {
+    setBusyReportId(rep.id);
+    try {
+      const updated = await apiFetch<KaizenReportDocumentItem>(
+        `/api/kaizen/reports/${rep.id}/approve`,
+        { method: 'POST' },
+      );
+      await loadData();
+      setToast(
+        `Đã phê duyệt báo cáo "${updated.title}" sang Hoàn thành — có thể chuyển Vector hóa sang Kho Tri Thức!`,
+      );
+    } catch (err) {
+      alert((err as Error).message);
+    } finally {
+      setBusyReportId(null);
+    }
+  };
+
+  const handleVectorizeOrUpdateKb = async (rep: KaizenReportDocumentItem) => {
+    setBusyReportId(rep.id);
+    try {
+      const updated = await apiFetch<KaizenReportDocumentItem>(
+        `/api/kaizen/reports/${rep.id}/vectorize`,
+        { method: 'POST' },
+      );
+      await loadData();
+      setToast(
+        rep.kb_entry_id
+          ? `Đã cập nhật nội dung & tái tạo Vector 1536 chiều cho [${updated.kb_doc_code}] trong Kho Tri Thức!`
+          : `Đã chuyển Vector hóa báo cáo "${updated.title}" sang Kho Tri Thức [${updated.kb_doc_code}]!`,
+      );
+    } catch (err) {
+      alert((err as Error).message);
+    } finally {
+      setBusyReportId(null);
+    }
+  };
+
+  const handleDeleteReport = async (rep: KaizenReportDocumentItem) => {
+    if (!window.confirm(`Xóa báo cáo "${rep.title}"?`)) return;
+    try {
+      await apiFetch(`/api/kaizen/reports/${rep.id}`, { method: 'DELETE' });
+      if (viewingReport?.id === rep.id) setViewingReport(null);
+      await loadData();
+      setToast(`Đã xóa báo cáo "${rep.title}".`);
+    } catch (err) {
+      alert((err as Error).message);
+    }
+  };
+
+  const renderScopeChips = (p: KaizenProjectItem) => {
+    const chips: string[] = [];
+    if (p.product_group) {
+      chips.push(`Nhóm ${p.product_group.code}`);
+    }
+    if (p.linked_products && p.linked_products.length > 0) {
+      const codes = p.linked_products.slice(0, 2).map((lp) => lp.code).join(', ');
+      chips.push(
+        p.linked_products.length > 2
+          ? `${codes} +${p.linked_products.length - 2}`
+          : codes,
+      );
+    }
+    return chips;
+  };
+
+  return (
+    <div className="space-y-5">
+      {toast && (
+        <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 px-4 py-3 rounded-lg flex items-center justify-between text-xs font-medium">
+          <span className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            {toast}
+          </span>
+          <button onClick={() => setToast(null)} className="underline ml-3 shrink-0">
+            Đóng
+          </button>
+        </div>
+      )}
+
+      {/* Header & Dải 4 thẻ KPI Pastel XBuddy */}
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h1 className="text-[22px] leading-7 font-bold tracking-[-0.015em] text-[#101828]">
+              Dự Án &amp; Chương Trình Cải Tiến
+            </h1>
+            <p className="text-[13px] text-[#667085] mt-1">
+              Theo dõi tiến độ Kanban / Danh sách, phân rã task công việc, phê duyệt nghiệm thu &amp; chuyển báo cáo dự án sang Vector Kho Tri Thức.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => loadData()}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#D0D5DD] bg-white hover:bg-slate-50 text-xs font-semibold text-[#344054]"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              Làm mới
+            </button>
+
+            {canManageKaizen && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => openCreateReportModal()}
+                  disabled={projects.length === 0}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-indigo-200 bg-[#EEF2FF] hover:bg-indigo-100 disabled:opacity-50 text-xs font-semibold text-[#4F46E5]"
+                >
+                  <FilePlus2 className="w-3.5 h-3.5" />
+                  + Báo cáo Dự án
+                </button>
+                <button
+                  type="button"
+                  onClick={openCreateProjectModal}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white text-xs font-semibold shadow-2xs"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  + Tạo Dự án mới
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+            <div className="text-[11px] font-semibold text-[#667085]">Dự án Tạo mới</div>
+            <div className="text-xl font-bold text-[#101828] mt-1">{kpiCounts.newCnt}</div>
+            <div className="text-[11px] text-slate-500 mt-0.5">Khởi tạo kế hoạch cải tiến</div>
+          </div>
+          <div className="rounded-xl border border-indigo-200 bg-[#EEF2FF]/60 p-3.5">
+            <div className="text-[11px] font-semibold text-indigo-800">Đang triển khai</div>
+            <div className="text-xl font-bold text-[#4F46E5] mt-1">{kpiCounts.inProgCnt}</div>
+            <div className="text-[11px] text-indigo-700/80 mt-0.5">Đang thực hiện các task nhỏ</div>
+          </div>
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5">
+            <div className="text-[11px] font-semibold text-emerald-800">Dự án Hoàn thành</div>
+            <div className="text-xl font-bold text-emerald-700 mt-1">{kpiCounts.doneCnt}</div>
+            <div className="text-[11px] text-emerald-700/80 mt-0.5">Đã được GĐ Kỹ thuật phê duyệt</div>
+          </div>
+          <div className="rounded-xl border border-amber-200 bg-[#FFFAEB] p-3.5">
+            <div className="text-[11px] font-semibold text-amber-900">Báo cáo &amp; Tri thức</div>
+            <div className="text-xl font-bold text-amber-900 mt-1">
+              {allReports.length}{' '}
+              <span className="text-xs font-semibold text-amber-700">
+                ({kpiCounts.pendingReports} chờ duyệt · {kpiCounts.vectorizedReports} đã Vector)
+              </span>
+            </div>
+            <div className="text-[11px] text-amber-800/80 mt-0.5">
+              1 dự án có thể có nhiều báo cáo
+            </div>
+          </div>
+        </div>
+
+        {/* Underline Tabs: Tab 1 (Tổng hợp Dự án) & Tab 2 (Báo cáo Dự án) */}
+        <div className="flex items-center justify-between gap-4 border-b border-[#EAECF0] overflow-x-auto">
+          <div className="flex items-center gap-6">
+            <button
+              type="button"
+              onClick={() => setMainTab('projects')}
+              className={`flex items-center gap-1.5 pb-2.5 -mb-px border-b-2 text-[13.5px] whitespace-nowrap transition-colors ${
+                mainTab === 'projects'
+                  ? 'border-[#4F46E5] text-[#4F46E5] font-semibold'
+                  : 'border-transparent text-[#667085] hover:text-[#101828] font-medium'
+              }`}
+            >
+              <Kanban className="w-4 h-4" />
+              Tổng hợp Dự án ({projects.length})
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMainTab('reports')}
+              className={`flex items-center gap-1.5 pb-2.5 -mb-px border-b-2 text-[13.5px] whitespace-nowrap transition-colors ${
+                mainTab === 'reports'
+                  ? 'border-[#4F46E5] text-[#4F46E5] font-semibold'
+                  : 'border-transparent text-[#667085] hover:text-[#101828] font-medium'
+              }`}
+            >
+              <FileText className="w-4 h-4" />
+              Quản lý Báo cáo Dự án ({allReports.length})
+              {kpiCounts.pendingReports > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-semibold">
+                  {kpiCounts.pendingReports} chờ duyệt
+                </span>
+              )}
+            </button>
+          </div>
+
+          {mainTab === 'projects' && (
+            <div className="inline-flex items-center rounded-lg border border-[#EAECF0] bg-white p-0.5 mb-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setViewMode('kanban')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold transition ${
+                  viewMode === 'kanban'
+                    ? 'bg-[#4F46E5] text-white'
+                    : 'text-[#667085] hover:text-[#101828]'
+                }`}
+              >
+                <Kanban className="w-3.5 h-3.5" />
+                Kanban
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('list')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold transition ${
+                  viewMode === 'list'
+                    ? 'bg-[#4F46E5] text-white'
+                    : 'text-[#667085] hover:text-[#101828]'
+                }`}
+              >
+                <List className="w-3.5 h-3.5" />
+                Danh sách
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* =====================================================================
+          TAB 1: TỔNG HỢP DỰ ÁN (KANBAN 3 CỘT HOẶC DẠNG DANH SÁCH + BỘ LỌC)
+         ===================================================================== */}
+      {mainTab === 'projects' && (
+        <div className="space-y-4 text-xs">
+          {/* Thanh Bộ Lọc Dự Án */}
+          <div className="bg-white rounded-xl border border-[#EAECF0] p-3.5 grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
+            <div className="md:col-span-5 relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+              <input
+                value={projSearchQ}
+                onChange={(e) => setProjSearchQ(e.target.value)}
+                placeholder="Tìm theo tên dự án, mã dự án, nội dung, ghi chú, mã SP..."
+                className="w-full border border-[#D0D5DD] rounded-lg pl-8 pr-3 py-1.5 text-xs"
+              />
+            </div>
+
+            <div className="md:col-span-2">
+              <select
+                value={projStatusFilter}
+                onChange={(e) => setProjStatusFilter(e.target.value)}
+                className="w-full border border-[#D0D5DD] rounded-lg px-2.5 py-1.5 bg-white text-xs"
+              >
+                <option value="ALL">Tất cả trạng thái</option>
+                <option value="NEW">Tạo mới</option>
+                <option value="IN_PROGRESS">Đang triển khai</option>
+                <option value="COMPLETED">Hoàn thành</option>
+              </select>
+            </div>
+
+            <div className="md:col-span-2">
+              <select
+                value={projOwnerFilter}
+                onChange={(e) => setProjOwnerFilter(e.target.value)}
+                className="w-full border border-[#D0D5DD] rounded-lg px-2.5 py-1.5 bg-white text-xs"
+              >
+                <option value="ALL">Tất cả phụ trách</option>
+                {ownerOptions.map((ow) => (
+                  <option key={ow} value={ow}>
+                    {ow}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="md:col-span-3">
+              <select
+                value={projScopeFilter}
+                onChange={(e) => setProjScopeFilter(e.target.value)}
+                className="w-full border border-[#D0D5DD] rounded-lg px-2.5 py-1.5 bg-white text-xs"
+              >
+                <option value="ALL">Tất cả Nhóm SP / Sản phẩm</option>
+                {productGroups.length > 0 && (
+                  <optgroup label="Nhóm sản phẩm">
+                    {productGroups.map((g) => (
+                      <option key={`g-${g.id}`} value={`GRP:${g.id}`}>
+                        Nhóm {g.code} — {g.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {products.length > 0 && (
+                  <optgroup label="Sản phẩm cụ thể">
+                    {products.map((p) => (
+                      <option key={`p-${p.id}`} value={`PROD:${p.id}`}>
+                        {p.code} — {p.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+            </div>
+          </div>
+
+          {/* Kiểu xem 1: KANBAN 3 CỘT */}
+          {viewMode === 'kanban' && (
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
+              {PROJECT_COLUMNS.map((col) => {
+                const colProjects = filteredProjects.filter(
+                  (p) => normalizeProjectStatus(p.status) === col.key,
+                );
+                return (
+                  <div
+                    key={col.key}
+                    className={`bg-[#F8F9FB] rounded-xl border border-[#EAECF0] border-t-4 ${col.headerBorderCls} p-3 space-y-3 min-h-[420px]`}
+                  >
+                    <div className="flex items-center justify-between px-1">
+                      <div className="flex items-center gap-2">
+                        <span className={`w-2 h-2 rounded-full ${col.dotCls}`} />
+                        <h3 className="font-bold text-[13px] text-[#101828]">{col.label}</h3>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-full bg-white border border-[#EAECF0] text-[11px] font-bold text-[#475467]">
+                        {colProjects.length}
+                      </span>
+                    </div>
+
+                    {colProjects.length === 0 ? (
+                      <div className="rounded-lg border border-dashed border-slate-200 bg-white/60 py-10 text-center text-slate-400">
+                        Chưa có dự án ở cột &ldquo;{col.label}&rdquo;
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5">
+                        {colProjects.map((p) => {
+                          const totalTasks = (p.tasks || []).length;
+                          const doneTasks = (p.tasks || []).filter(
+                            (t) => t.status === 'COMPLETED',
+                          ).length;
+                          const taskPct =
+                            totalTasks > 0 ? Math.round((doneTasks * 100) / totalTasks) : 0;
+                          const scopeChips = renderScopeChips(p);
+                          const normSt = normalizeProjectStatus(p.status);
+
+                          return (
+                            <div
+                              key={p.id}
+                              onClick={() => setDetailProjectId(p.id)}
+                              className="cursor-pointer bg-white rounded-xl border border-[#EAECF0] hover:border-[#4F46E5] p-3.5 shadow-2xs transition space-y-2.5"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="font-mono text-[11px] font-bold text-[#4F46E5] bg-[#EEF2FF] px-2 py-0.5 rounded">
+                                  {p.code}
+                                </span>
+                                <div
+                                  className="flex items-center gap-1"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  {canManageKaizen && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditProjectModal(p)}
+                                      className="p-1 text-slate-400 hover:text-[#4F46E5] rounded"
+                                      title="Chỉnh sửa dự án"
+                                    >
+                                      <Edit3 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                  {canManageKaizen && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteProject(p)}
+                                      className="p-1 text-slate-400 hover:text-rose-600 rounded"
+                                      title="Xóa dự án"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div>
+                                <div className="font-bold text-[13px] text-[#101828] leading-snug">
+                                  {p.name}
+                                </div>
+                                {p.problem_statement && (
+                                  <p className="text-[11.5px] text-[#667085] line-clamp-2 mt-1">
+                                    {p.problem_statement}
+                                  </p>
+                                )}
+                              </div>
+
+                              {scopeChips.length > 0 && (
+                                <div className="flex flex-wrap gap-1">
+                                  {scopeChips.map((ch) => (
+                                    <span
+                                      key={ch}
+                                      className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[10.5px]"
+                                    >
+                                      {ch}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+
+                              {/* Tiến độ Task nhỏ */}
+                              <div className="space-y-1 pt-0.5">
+                                <div className="flex items-center justify-between text-[11px] text-[#475467]">
+                                  <span className="inline-flex items-center gap-1 font-medium">
+                                    <CheckSquare className="w-3.5 h-3.5 text-[#4F46E5]" />
+                                    Task: {doneTasks}/{totalTasks} hoàn thành
+                                  </span>
+                                  <span className="inline-flex items-center gap-1 text-slate-500">
+                                    <FileText className="w-3.5 h-3.5 text-slate-400" />
+                                    {p.reports.length} báo cáo
+                                  </span>
+                                </div>
+                                {totalTasks > 0 && (
+                                  <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                                    <div
+                                      className="h-full bg-[#4F46E5] rounded-full transition-all"
+                                      style={{ width: `${taskPct}%` }}
+                                    />
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-[11px] text-[#667085]">
+                                <span className="inline-flex items-center gap-1 font-medium text-[#344054] truncate">
+                                  <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                  {p.owner_name || '—'}
+                                </span>
+                                {(p.start_date || p.end_date) && (
+                                  <span className="inline-flex items-center gap-1 font-mono text-[10.5px]">
+                                    <Calendar className="w-3 h-3 text-slate-400" />
+                                    {p.start_date || '…'} → {p.end_date || '…'}
+                                  </span>
+                                )}
+                              </div>
+
+                              {/* Nút chuyển nhanh trạng thái / Phê duyệt trên thẻ Kanban */}
+                              <div
+                                className="flex flex-wrap items-center gap-1.5 pt-1"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                {normSt === 'NEW' && canManageKaizen && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleQuickChangeProjectStatus(p, 'IN_PROGRESS')}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#EEF2FF] hover:bg-indigo-100 text-[#4F46E5] font-semibold text-[11px]"
+                                  >
+                                    <PlayCircle className="w-3.5 h-3.5" />
+                                    Bắt đầu triển khai
+                                  </button>
+                                )}
+                                {normSt === 'IN_PROGRESS' && canApproveKaizen && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleQuickChangeProjectStatus(p, 'COMPLETED')}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-[11px]"
+                                  >
+                                    <ShieldCheck className="w-3.5 h-3.5" />
+                                    Phê duyệt Hoàn thành
+                                  </button>
+                                )}
+                                {normSt === 'COMPLETED' && p.approved_by && (
+                                  <span className="text-[10.5px] text-emerald-700 font-medium">
+                                    ✓ Duyệt bởi: {p.approved_by}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Kiểu xem 2: DẠNG DANH SÁCH (LIST TABLE) */}
+          {viewMode === 'list' && (
+            <div className="bg-white rounded-xl border border-[#EAECF0] overflow-hidden shadow-2xs">
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs border-collapse text-left">
+                  <thead>
+                    <tr className="bg-slate-100/90 text-slate-700 border-b border-slate-200">
+                      <th className="py-2.5 px-3.5 font-semibold whitespace-nowrap">Mã DA</th>
+                      <th className="py-2.5 px-3.5 font-semibold whitespace-nowrap">Tên dự án</th>
+                      <th className="py-2.5 px-3.5 font-semibold whitespace-nowrap">Phạm vi</th>
+                      <th className="py-2.5 px-3.5 font-semibold whitespace-nowrap">Phụ trách</th>
+                      <th className="py-2.5 px-3.5 font-semibold whitespace-nowrap">Trạng thái</th>
+                      <th className="py-2.5 px-3.5 font-semibold whitespace-nowrap">Tiến độ Task</th>
+                      <th className="py-2.5 px-3.5 font-semibold whitespace-nowrap">Báo cáo</th>
+                      <th className="py-2.5 px-3.5 font-semibold whitespace-nowrap">Thời gian</th>
+                      <th className="py-2.5 px-3.5 font-semibold text-right whitespace-nowrap sticky right-0 bg-slate-100">
+                        Thao tác
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredProjects.length === 0 ? (
+                      <tr>
+                        <td colSpan={9} className="py-10 text-center text-slate-400">
+                          Không có dự án nào khớp với bộ lọc hiện tại.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredProjects.map((p) => {
+                        const normSt = normalizeProjectStatus(p.status);
+                        const colMeta =
+                          PROJECT_COLUMNS.find((c) => c.key === normSt) || PROJECT_COLUMNS[0];
+                        const totalTasks = (p.tasks || []).length;
+                        const doneTasks = (p.tasks || []).filter(
+                          (t) => t.status === 'COMPLETED',
+                        ).length;
+                        const chips = renderScopeChips(p);
+                        const scopeStr = chips.join(', ') || 'Toàn nhà máy';
+
+                        return (
+                          <tr
+                            key={p.id}
+                            onClick={() => setDetailProjectId(p.id)}
+                            className="hover:bg-slate-50/80 cursor-pointer transition-colors"
+                          >
+                            <td className="py-2.5 px-3.5 font-mono font-bold text-[#4F46E5] whitespace-nowrap">
+                              {p.code}
+                            </td>
+                            <td
+                              className="py-2.5 px-3.5 font-bold text-[#101828] max-w-[260px] truncate whitespace-nowrap"
+                              title={
+                                p.problem_statement ? `${p.name} — ${p.problem_statement}` : p.name
+                              }
+                            >
+                              {p.name}
+                            </td>
+                            <td
+                              className="py-2.5 px-3.5 font-mono text-[11px] text-slate-600 max-w-[180px] truncate whitespace-nowrap"
+                              title={scopeStr}
+                            >
+                              {scopeStr}
+                            </td>
+                            <td className="py-2.5 px-3.5 font-medium text-[#344054] whitespace-nowrap">
+                              {p.owner_name || '—'}
+                            </td>
+                            <td
+                              className="py-2.5 px-3.5 whitespace-nowrap"
+                              title={
+                                normSt === 'COMPLETED' && p.approved_by
+                                  ? `Duyệt: ${p.approved_by}`
+                                  : undefined
+                              }
+                            >
+                              <span
+                                className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[11px] font-semibold ${colMeta.badgeCls}`}
+                              >
+                                {colMeta.label}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3.5 whitespace-nowrap">
+                              <span className="font-mono font-semibold text-[#344054]">
+                                {doneTasks}/{totalTasks}
+                              </span>{' '}
+                              <span className="text-slate-500">hoàn thành</span>
+                            </td>
+                            <td className="py-2.5 px-3.5 whitespace-nowrap">
+                              <span className="font-semibold text-[#344054]">
+                                {p.reports.length}
+                              </span>{' '}
+                              báo cáo
+                            </td>
+                            <td className="py-2.5 px-3.5 font-mono text-[11px] text-[#667085] whitespace-nowrap">
+                              {p.start_date || '—'} → {p.end_date || '—'}
+                            </td>
+                            <td
+                              className="py-2.5 px-3.5 text-right whitespace-nowrap sticky right-0 bg-white/95"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setDetailProjectId(p.id)}
+                                  className="px-2.5 py-1 rounded-md border border-[#D0D5DD] hover:bg-slate-50 font-semibold text-[#344054]"
+                                >
+                                  Chi tiết
+                                </button>
+                                {normSt !== 'COMPLETED' && canApproveKaizen && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleQuickChangeProjectStatus(p, 'COMPLETED')}
+                                    className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+                                  >
+                                    Duyệt Hoàn thành
+                                  </button>
+                                )}
+                                {canManageKaizen && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditProjectModal(p)}
+                                    className="p-1.5 rounded-md border border-slate-200 hover:bg-slate-100 text-slate-600"
+                                    title="Sửa dự án"
+                                  >
+                                    <Edit3 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* =====================================================================
+          TAB 2: QUẢN LÝ BÁO CÁO DỰ ÁN DẠNG BẢNG + BỘ LỌC + VECTOR HÓA / CẬP NHẬT KB
+         ===================================================================== */}
+      {mainTab === 'reports' && (
+        <div className="space-y-4 text-xs">
+          {/* Bộ lọc Báo cáo Dự án */}
+          <div className="bg-white rounded-xl border border-[#EAECF0] p-3.5 grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
+            <div className="md:col-span-4 relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+              <input
+                value={repSearchQ}
+                onChange={(e) => setRepSearchQ(e.target.value)}
+                placeholder="Tìm theo tiêu đề báo cáo, nội dung, dự án, mã KB..."
+                className="w-full border border-[#D0D5DD] rounded-lg pl-8 pr-3 py-1.5 text-xs"
+              />
+            </div>
+
+            <div className="md:col-span-3">
+              <select
+                value={repProjectFilter}
+                onChange={(e) => setRepProjectFilter(e.target.value)}
+                className="w-full border border-[#D0D5DD] rounded-lg px-2.5 py-1.5 bg-white text-xs"
+              >
+                <option value="ALL">Tất cả Dự án ({projects.length})</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={String(p.id)}>
+                    [{p.code}] {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="md:col-span-2">
+              <select
+                value={repStatusFilter}
+                onChange={(e) => setRepStatusFilter(e.target.value)}
+                className="w-full border border-[#D0D5DD] rounded-lg px-2.5 py-1.5 bg-white text-xs"
+              >
+                <option value="ALL">Mọi trạng thái duyệt</option>
+                <option value="PENDING_APPROVAL">Chờ duyệt</option>
+                <option value="COMPLETED">Hoàn thành</option>
+              </select>
+            </div>
+
+            <div className="md:col-span-3 flex items-center gap-2">
+              <Filter className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <select
+                value={repKbFilter}
+                onChange={(e) => setRepKbFilter(e.target.value)}
+                className="w-full border border-[#D0D5DD] rounded-lg px-2.5 py-1.5 bg-white text-xs"
+              >
+                <option value="ALL">Mọi trạng thái Vector Kho Tri Thức</option>
+                <option value="VECTORIZED">Đã chuyển Vector Kho Tri Thức</option>
+                <option value="NOT_VECTORIZED">Chưa Vector hóa</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Bảng Quản lý Báo cáo Dự án */}
+          <div className="bg-white rounded-xl border border-[#EAECF0] overflow-hidden shadow-2xs">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs border-collapse text-left">
+                <thead>
+                  <tr className="bg-slate-100/90 text-slate-700 border-b border-slate-200">
+                    <th className="py-2.5 px-3.5 font-semibold whitespace-nowrap">
+                      Tiêu đề Báo cáo
+                    </th>
+                    <th className="py-2.5 px-3.5 font-semibold whitespace-nowrap">Tệp đính kèm</th>
+                    <th className="py-2.5 px-3.5 font-semibold whitespace-nowrap">Mã DA</th>
+                    <th className="py-2.5 px-3.5 font-semibold whitespace-nowrap">Tên dự án</th>
+                    <th className="py-2.5 px-3.5 font-semibold whitespace-nowrap">
+                      Trạng thái duyệt
+                    </th>
+                    <th className="py-2.5 px-3.5 font-semibold whitespace-nowrap">
+                      Kho Tri Thức (Vector)
+                    </th>
+                    <th className="py-2.5 px-3.5 font-semibold whitespace-nowrap">Ngày tạo</th>
+                    <th className="py-2.5 px-3.5 font-semibold text-right whitespace-nowrap sticky right-0 bg-slate-100">
+                      Thao tác
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredReports.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-10 text-center text-slate-400">
+                        Chưa có báo cáo dự án nào khớp với bộ lọc hiện tại.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredReports.map((rep) => {
+                      const isApproved = rep.status === 'COMPLETED';
+                      const isBusy = busyReportId === rep.id;
+                      return (
+                        <tr key={rep.id} className="hover:bg-slate-50/80 transition-colors">
+                          <td
+                            className="py-2.5 px-3.5 max-w-[280px] whitespace-nowrap"
+                            title={
+                              rep.report_content
+                                ? `${rep.title} — ${rep.report_content}`
+                                : rep.title
+                            }
+                          >
+                            <button
+                              type="button"
+                              onClick={() => setViewingReport(rep)}
+                              className="font-bold text-[#101828] hover:text-[#4F46E5] text-left truncate max-w-[260px] block"
+                            >
+                              {rep.title}
+                            </button>
+                          </td>
+
+                          <td
+                            className="py-2.5 px-3.5 max-w-[180px] whitespace-nowrap"
+                            title={rep.original_filename || undefined}
+                          >
+                            {rep.original_filename ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-mono text-[10.5px] max-w-full">
+                                <Paperclip className="w-3 h-3 shrink-0" />
+                                <span className="truncate">{rep.original_filename}</span>
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                          </td>
+
+                          <td className="py-2.5 px-3.5 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => setDetailProjectId(rep.kaizen_project_id)}
+                              className="font-mono font-bold text-[#4F46E5] hover:underline"
+                            >
+                              {rep.project_code || `#${rep.kaizen_project_id}`}
+                            </button>
+                          </td>
+
+                          <td
+                            className="py-2.5 px-3.5 text-[#344054] max-w-[200px] truncate whitespace-nowrap"
+                            title={
+                              rep.project_owner_name
+                                ? `${rep.project_name || '—'} (PT: ${rep.project_owner_name})`
+                                : rep.project_name || undefined
+                            }
+                          >
+                            {rep.project_name || '—'}
+                          </td>
+
+                          <td
+                            className="py-2.5 px-3.5 whitespace-nowrap"
+                            title={rep.approved_by ? `Duyệt: ${rep.approved_by}` : undefined}
+                          >
+                            <span
+                              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-semibold ${
+                                isApproved
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : 'bg-amber-50 text-amber-800 border-amber-200'
+                              }`}
+                            >
+                              {isApproved ? (
+                                <CheckCircle2 className="w-3 h-3" />
+                              ) : (
+                                <Clock className="w-3 h-3" />
+                              )}
+                              {formatKaizenReportStatus(rep.status)}
+                            </span>
+                          </td>
+
+                          <td
+                            className="py-2.5 px-3.5 whitespace-nowrap"
+                            title={
+                              rep.vectorized_at
+                                ? `Vector hóa lúc: ${new Date(rep.vectorized_at).toLocaleString('vi-VN')}`
+                                : undefined
+                            }
+                          >
+                            {rep.kb_entry_id ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#EEF2FF] text-[#4F46E5] border border-indigo-200 font-mono font-bold text-[10.5px]">
+                                <Sparkles className="w-3 h-3" />
+                                {rep.kb_doc_code || `KB#${rep.kb_entry_id}`}
+                              </span>
+                            ) : (
+                              <span className="text-[11px] text-slate-400">Chưa Vector hóa</span>
+                            )}
+                          </td>
+
+                          <td className="py-2.5 px-3.5 font-mono text-[11px] text-[#667085] whitespace-nowrap">
+                            {new Date(rep.created_at).toLocaleDateString('vi-VN')}
+                          </td>
+
+                          <td className="py-2.5 px-3.5 text-right whitespace-nowrap sticky right-0 bg-white/95">
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setViewingReport(rep)}
+                                className="px-2.5 py-1 rounded-md border border-[#D0D5DD] hover:bg-slate-50 font-semibold text-[#344054]"
+                              >
+                                Đọc
+                              </button>
+
+                              {canManageKaizen && (
+                                <button
+                                  type="button"
+                                  onClick={() => openEditReportModal(rep)}
+                                  className="px-2.5 py-1 rounded-md border border-slate-200 hover:bg-slate-100 font-semibold text-slate-700"
+                                >
+                                  Sửa
+                                </button>
+                              )}
+
+                              {!isApproved && canApproveKaizen && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleApproveReport(rep)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold"
+                                >
+                                  <ShieldCheck className="w-3.5 h-3.5" />
+                                  Duyệt Hoàn thành
+                                </button>
+                              )}
+
+                              {isApproved && canVectorizeReport && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleVectorizeOrUpdateKb(rep)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#4F46E5] hover:bg-[#4338CA] disabled:opacity-50 text-white font-semibold"
+                                >
+                                  <Sparkles className="w-3.5 h-3.5" />
+                                  {rep.kb_entry_id ? 'Cập nhật Tri thức' : 'Vector hóa Tri thức'}
+                                </button>
+                              )}
+
+                              {canManageKaizen && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteReport(rep)}
+                                  className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                                  title="Xóa báo cáo"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Trình đọc trực tiếp báo cáo đang chọn ở Tab 2 */}
+          {viewingReport && (
+            <div className="bg-white rounded-xl border border-[#EAECF0] p-4 space-y-3 shadow-xs">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-bold text-[#101828]">
+                  Xem Báo cáo: [{viewingReport.project_code}] {viewingReport.title}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setViewingReport(null)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  Đóng khung đọc
+                </button>
+              </div>
+              <MarkdownDocViewer
+                title={viewingReport.title}
+                filename={viewingReport.original_filename}
+                mimeType={viewingReport.mime_type}
+                reportContent={viewingReport.report_content}
+                extractedMarkdown={viewingReport.extracted_markdown}
+                streamPath={
+                  viewingReport.original_filename
+                    ? `/api/kaizen/reports/${viewingReport.id}/content`
+                    : null
+                }
+                driveWebLink={viewingReport.drive_web_link}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* =====================================================================
+          MODAL / DRAWER CHI TIẾT DỰ ÁN: TASK NHỎ + DANH SÁCH BÁO CÁO CỦA DỰ ÁN
+         ===================================================================== */}
+      {detailProject && (
+        <div className="fixed inset-0 z-40 bg-slate-900/45 flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
+          <div className="bg-white rounded-2xl border border-[#EAECF0] shadow-2xl max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden">
+            {/* Header chi tiết dự án */}
+            <div className="px-5 py-4 bg-[#F8F9FB] border-b border-[#EAECF0] flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-xs font-bold text-[#4F46E5] bg-[#EEF2FF] px-2.5 py-0.5 rounded">
+                    {detailProject.code}
+                  </span>
+                  <h2 className="text-base font-bold text-[#101828]">{detailProject.name}</h2>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full border text-[11px] font-semibold ${
+                      (
+                        PROJECT_COLUMNS.find(
+                          (c) => c.key === normalizeProjectStatus(detailProject.status),
+                        ) || PROJECT_COLUMNS[0]
+                      ).badgeCls
+                    }`}
+                  >
+                    {formatKaizenStatus(normalizeProjectStatus(detailProject.status))}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-4 text-xs text-[#667085]">
+                  <span>
+                    Phụ trách: <strong className="text-[#101828]">{detailProject.owner_name || '—'}</strong>
+                  </span>
+                  <span>
+                    Thời gian:{' '}
+                    <strong className="font-mono text-[#344054]">
+                      {detailProject.start_date || '—'} → {detailProject.end_date || '—'}
+                    </strong>
+                  </span>
+                  {detailProject.approved_by && (
+                    <span className="text-emerald-700 font-semibold">
+                      ✓ Phê duyệt nghiệm thu: {detailProject.approved_by}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {canManageKaizen && normalizeProjectStatus(detailProject.status) === 'NEW' && (
+                  <button
+                    type="button"
+                    onClick={() => handleQuickChangeProjectStatus(detailProject, 'IN_PROGRESS')}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#EEF2FF] hover:bg-indigo-100 text-[#4F46E5] text-xs font-semibold"
+                  >
+                    <PlayCircle className="w-3.5 h-3.5" />
+                    Chuyển sang Đang triển khai
+                  </button>
+                )}
+
+                {canApproveKaizen &&
+                  normalizeProjectStatus(detailProject.status) !== 'COMPLETED' && (
+                    <button
+                      type="button"
+                      onClick={() => handleQuickChangeProjectStatus(detailProject, 'COMPLETED')}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      Phê duyệt Dự án Hoàn thành
+                    </button>
+                  )}
+
+                {canManageKaizen && (
+                  <button
+                    type="button"
+                    onClick={() => openEditProjectModal(detailProject)}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#D0D5DD] bg-white hover:bg-slate-50 text-xs font-semibold text-[#344054]"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    Sửa thông tin
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setDetailProjectId(null)}
+                  className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-600"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Body chi tiết dự án */}
+            <div className="p-5 overflow-y-auto space-y-5 text-xs">
+              {(detailProject.problem_statement || detailProject.notes) && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 bg-slate-50 rounded-xl border border-slate-200 p-3.5">
+                  <div>
+                    <div className="font-semibold text-slate-500 uppercase text-[10.5px] mb-1">
+                      Nội dung dự án
+                    </div>
+                    <div className="text-[#101828] whitespace-pre-wrap">
+                      {detailProject.problem_statement || '—'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="font-semibold text-slate-500 uppercase text-[10.5px] mb-1">
+                      Ghi chú
+                    </div>
+                    <div className="text-[#344054] whitespace-pre-wrap">
+                      {detailProject.notes || '—'}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* PHẦN 1: CÁC TASK NHỎ TRONG DỰ ÁN */}
+              <div className="border border-[#EAECF0] rounded-xl p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-bold text-sm text-[#101828]">
+                      1. Danh sách Công việc / Task nhỏ ({(detailProject.tasks || []).length})
+                    </h3>
+                    <p className="text-[11px] text-[#667085]">
+                      Bấm vào ô trạng thái để chuyển nhanh giữa <strong>Đang triển khai</strong> và{' '}
+                      <strong>Hoàn thành</strong>.
+                    </p>
+                  </div>
+                </div>
+
+                {canManageKaizen && (
+                  <form
+                    onSubmit={handleAddTask}
+                    className="grid grid-cols-1 md:grid-cols-12 gap-2 bg-[#F8F9FB] p-2.5 rounded-lg border border-slate-200"
+                  >
+                    <input
+                      required
+                      value={newTaskTitle}
+                      onChange={(e) => setNewTaskTitle(e.target.value)}
+                      placeholder="Tên công việc / task cần thực hiện *"
+                      className="md:col-span-5 bg-white border border-[#D0D5DD] rounded-lg px-2.5 py-1.5"
+                    />
+                    <input
+                      value={newTaskAssignee}
+                      onChange={(e) => setNewTaskAssignee(e.target.value)}
+                      placeholder="Người thực hiện"
+                      className="md:col-span-2 bg-white border border-[#D0D5DD] rounded-lg px-2.5 py-1.5"
+                    />
+                    <input
+                      type="date"
+                      value={newTaskDueDate}
+                      onChange={(e) => setNewTaskDueDate(e.target.value)}
+                      className="md:col-span-2 bg-white border border-[#D0D5DD] rounded-lg px-2 py-1.5 font-mono"
+                    />
+                    <input
+                      value={newTaskNote}
+                      onChange={(e) => setNewTaskNote(e.target.value)}
+                      placeholder="Ghi chú task"
+                      className="md:col-span-2 bg-white border border-[#D0D5DD] rounded-lg px-2.5 py-1.5"
+                    />
+                    <button
+                      type="submit"
+                      disabled={savingTask}
+                      className="md:col-span-1 bg-[#4F46E5] hover:bg-[#4338CA] disabled:opacity-50 text-white font-semibold rounded-lg px-2.5 py-1.5"
+                    >
+                      + Thêm
+                    </button>
+                  </form>
+                )}
+
+                {(detailProject.tasks || []).length === 0 ? (
+                  <div className="py-5 text-center text-slate-400">
+                    Chưa có task nhỏ nào trong dự án này.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
+                    {(detailProject.tasks || []).map((t) => {
+                      const isDone = t.status === 'COMPLETED';
+                      if (editingTaskId === t.id) {
+                        return (
+                          <div
+                            key={t.id}
+                            className="p-2.5 bg-indigo-50/40 grid grid-cols-1 md:grid-cols-12 gap-2 items-center"
+                          >
+                            <input
+                              value={editTaskTitle}
+                              onChange={(e) => setEditTaskTitle(e.target.value)}
+                              className="md:col-span-5 bg-white border border-slate-300 rounded px-2.5 py-1"
+                            />
+                            <input
+                              value={editTaskAssignee}
+                              onChange={(e) => setEditTaskAssignee(e.target.value)}
+                              placeholder="Người thực hiện"
+                              className="md:col-span-2 bg-white border border-slate-300 rounded px-2 py-1"
+                            />
+                            <input
+                              type="date"
+                              value={editTaskDueDate}
+                              onChange={(e) => setEditTaskDueDate(e.target.value)}
+                              className="md:col-span-2 bg-white border border-slate-300 rounded px-2 py-1 font-mono"
+                            />
+                            <input
+                              value={editTaskNote}
+                              onChange={(e) => setEditTaskNote(e.target.value)}
+                              placeholder="Ghi chú"
+                              className="md:col-span-2 bg-white border border-slate-300 rounded px-2 py-1"
+                            />
+                            <div className="md:col-span-1 flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => handleSaveTaskEdit(detailProject.id, t.id)}
+                                className="px-2 py-1 rounded bg-[#4F46E5] text-white font-semibold"
+                              >
+                                Lưu
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingTaskId(null)}
+                                className="px-1.5 py-1 rounded bg-white border border-slate-300"
+                              >
+                                Hủy
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div
+                          key={t.id}
+                          className="p-2.5 bg-white hover:bg-slate-50 flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <button
+                              type="button"
+                              disabled={!canManageKaizen}
+                              onClick={() => handleToggleTaskStatus(detailProject.id, t)}
+                              className="mt-0.5 text-[#4F46E5] disabled:opacity-60"
+                              title="Chuyển trạng thái Đang triển khai / Hoàn thành"
+                            >
+                              {isDone ? (
+                                <CheckSquare className="w-4 h-4 text-emerald-600" />
+                              ) : (
+                                <Square className="w-4 h-4 text-slate-400" />
+                              )}
+                            </button>
+                            <div>
+                              <div
+                                className={`font-semibold ${
+                                  isDone ? 'line-through text-slate-400' : 'text-[#101828]'
+                                }`}
+                              >
+                                {t.title}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#667085] mt-0.5">
+                                {t.assignee_name && <span>TH: {t.assignee_name}</span>}
+                                {t.due_date && <span className="font-mono">Hạn: {t.due_date}</span>}
+                                {t.note && <span>Ghi chú: {t.note}</span>}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={!canManageKaizen}
+                              onClick={() => handleToggleTaskStatus(detailProject.id, t)}
+                              className={`px-2.5 py-0.5 rounded-full border text-[11px] font-semibold ${
+                                isDone
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                              }`}
+                            >
+                              {formatKaizenTaskStatus(t.status)}
+                            </button>
+                            {canManageKaizen && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => startEditTask(t)}
+                                  className="p-1 text-slate-400 hover:text-[#4F46E5]"
+                                  title="Sửa task"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteTask(detailProject.id, t)}
+                                  className="p-1 text-slate-400 hover:text-rose-600"
+                                  title="Xóa task"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* PHẦN 2: CÁC BÁO CÁO CỦA DỰ ÁN (1 DỰ ÁN CÓ THỂ CÓ NHIỀU BÁO CÁO) */}
+              <div className="border border-[#EAECF0] rounded-xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-bold text-sm text-[#101828]">
+                      2. Báo cáo của Dự án ({detailProject.reports.length})
+                    </h3>
+                    <p className="text-[11px] text-[#667085]">
+                      Báo cáo sau khi được duyệt sang <strong>Hoàn thành</strong> có thể Vector hóa sang Kho Tri Thức; khi sửa báo cáo có thể bấm <strong>Cập nhật Tri thức</strong>.
+                    </p>
+                  </div>
+
+                  {canManageKaizen && (
+                    <button
+                      type="button"
+                      onClick={() => openCreateReportModal(detailProject.id)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold"
+                    >
+                      <FilePlus2 className="w-3.5 h-3.5" />
+                      + Tạo Báo cáo cho Dự án này
+                    </button>
+                  )}
+                </div>
+
+                {detailProject.reports.length === 0 ? (
+                  <div className="py-5 text-center text-slate-400">
+                    Dự án này chưa có báo cáo nào.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {detailProject.reports.map((rep) => {
+                      const isApproved = rep.status === 'COMPLETED';
+                      const isBusy = busyReportId === rep.id;
+                      const isViewing = viewingReport?.id === rep.id;
+
+                      return (
+                        <div
+                          key={rep.id}
+                          className="border border-slate-200 rounded-xl p-3 bg-white space-y-2"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-bold text-[#101828] text-[13px]">
+                                  {rep.title}
+                                </span>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full border text-[10.5px] font-semibold ${
+                                    isApproved
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                                  }`}
+                                >
+                                  {formatKaizenReportStatus(rep.status)}
+                                </span>
+                                {rep.kb_entry_id && (
+                                  <span className="px-2 py-0.5 rounded bg-[#EEF2FF] text-[#4F46E5] border border-indigo-200 font-mono font-bold text-[10.5px]">
+                                    ✓ Đã Vector: {rep.kb_doc_code || `KB#${rep.kb_entry_id}`}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-[#667085] mt-0.5">
+                                Tạo ngày {new Date(rep.created_at).toLocaleDateString('vi-VN')}
+                                {rep.approved_by ? ` · Duyệt bởi: ${rep.approved_by}` : ''}
+                                {rep.original_filename ? ` · Đính kèm: ${rep.original_filename}` : ''}
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setViewingReport(isViewing ? null : rep)}
+                                className="px-2.5 py-1 rounded-md border border-[#D0D5DD] hover:bg-slate-50 font-semibold text-[#344054]"
+                              >
+                                {isViewing ? 'Ẩn nội dung' : 'Đọc báo cáo'}
+                              </button>
+
+                              {canManageKaizen && (
+                                <button
+                                  type="button"
+                                  onClick={() => openEditReportModal(rep)}
+                                  className="px-2.5 py-1 rounded-md border border-slate-200 hover:bg-slate-100 font-semibold text-slate-700"
+                                >
+                                  Sửa
+                                </button>
+                              )}
+
+                              {!isApproved && canApproveKaizen && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleApproveReport(rep)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold"
+                                >
+                                  <ShieldCheck className="w-3.5 h-3.5" />
+                                  Duyệt Hoàn thành
+                                </button>
+                              )}
+
+                              {isApproved && canVectorizeReport && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleVectorizeOrUpdateKb(rep)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#4F46E5] hover:bg-[#4338CA] disabled:opacity-50 text-white font-semibold"
+                                >
+                                  <Sparkles className="w-3.5 h-3.5" />
+                                  {rep.kb_entry_id ? 'Cập nhật Tri thức' : 'Vector hóa Tri thức'}
+                                </button>
+                              )}
+
+                              {canManageKaizen && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteReport(rep)}
+                                  className="p-1.5 rounded-md text-slate-400 hover:text-rose-600"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {isViewing && (
+                            <div className="pt-2">
+                              <MarkdownDocViewer
+                                title={rep.title}
+                                filename={rep.original_filename}
+                                mimeType={rep.mime_type}
+                                reportContent={rep.report_content}
+                                extractedMarkdown={rep.extracted_markdown}
+                                streamPath={
+                                  rep.original_filename
+                                    ? `/api/kaizen/reports/${rep.id}/content`
+                                    : null
+                                }
+                                driveWebLink={rep.drive_web_link}
+                              />
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          MODAL TẠO / SỬA DỰ ÁN MỚI (ĐÚNG CÁC TRƯỜNG YÊU CẦU: BẮT BUỘC TÊN + PHỤ TRÁCH)
+         ===================================================================== */}
+      {showProjectModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 overflow-y-auto">
+          <form
+            onSubmit={handleSaveProject}
+            className="bg-white rounded-2xl border border-[#EAECF0] shadow-2xl max-w-2xl w-full p-5 space-y-4 text-xs"
+          >
+            <div className="flex items-center justify-between border-b border-[#EAECF0] pb-3">
+              <h3 className="text-base font-bold text-[#101828]">
+                {editingProjectId ? 'Cập nhật Thông tin Dự án' : 'Tạo Dự án Cải tiến mới'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowProjectModal(false)}
+                className="p-1 rounded-lg hover:bg-slate-100 text-slate-500"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+              <div className="md:col-span-7">
+                <label className="block font-semibold text-[#344054] mb-1">
+                  Tên dự án <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  required
+                  value={formProjName}
+                  onChange={(e) => setFormProjName(e.target.value)}
+                  placeholder="VD: Cải tiến giảm rỗ khí dòng thân van CF8M..."
+                  className="w-full border border-[#D0D5DD] rounded-lg px-3 py-2 text-xs"
+                />
+              </div>
+
+              <div className="md:col-span-5">
+                <label className="block font-semibold text-[#344054] mb-1">
+                  Phụ trách dự án <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  required
+                  value={formProjOwner}
+                  onChange={(e) => setFormProjOwner(e.target.value)}
+                  placeholder="Họ tên người phụ trách *"
+                  className="w-full border border-[#D0D5DD] rounded-lg px-3 py-2 text-xs"
+                />
+              </div>
+
+              <div className="md:col-span-4">
+                <label className="block font-semibold text-[#344054] mb-1">
+                  Trạng thái dự án
+                </label>
+                <select
+                  value={formProjStatus}
+                  onChange={(e) =>
+                    setFormProjStatus(e.target.value as 'NEW' | 'IN_PROGRESS' | 'COMPLETED')
+                  }
+                  className="w-full border border-[#D0D5DD] rounded-lg px-2.5 py-2 bg-white text-xs"
+                >
+                  <option value="NEW">Tạo mới</option>
+                  <option value="IN_PROGRESS">Đang triển khai</option>
+                  {(canApproveKaizen || formProjStatus === 'COMPLETED') && (
+                    <option value="COMPLETED">Hoàn thành (Phê duyệt)</option>
+                  )}
+                </select>
+              </div>
+
+              <div className="md:col-span-4">
+                <label className="block font-semibold text-[#344054] mb-1">
+                  Ngày bắt đầu (tùy chọn)
+                </label>
+                <input
+                  type="date"
+                  value={formProjStartDate}
+                  onChange={(e) => setFormProjStartDate(e.target.value)}
+                  className="w-full border border-[#D0D5DD] rounded-lg px-2.5 py-2 font-mono text-xs"
+                />
+              </div>
+
+              <div className="md:col-span-4">
+                <label className="block font-semibold text-[#344054] mb-1">
+                  Ngày kết thúc (tùy chọn)
+                </label>
+                <input
+                  type="date"
+                  value={formProjEndDate}
+                  onChange={(e) => setFormProjEndDate(e.target.value)}
+                  className="w-full border border-[#D0D5DD] rounded-lg px-2.5 py-2 font-mono text-xs"
+                />
+              </div>
+
+              <div className="md:col-span-12">
+                <label className="block font-semibold text-[#344054] mb-1">
+                  Nội dung dự án (tùy chọn)
+                </label>
+                <textarea
+                  rows={3}
+                  value={formProjContent}
+                  onChange={(e) => setFormProjContent(e.target.value)}
+                  placeholder="Mô tả mục tiêu, phạm vi cải tiến hoặc vấn đề cần giải quyết..."
+                  className="w-full border border-[#D0D5DD] rounded-lg p-2.5 text-xs"
+                />
+              </div>
+
+              <div className="md:col-span-12">
+                <label className="block font-semibold text-[#344054] mb-1">
+                  Ghi chú (tùy chọn)
+                </label>
+                <textarea
+                  rows={2}
+                  value={formProjNotes}
+                  onChange={(e) => setFormProjNotes(e.target.value)}
+                  placeholder="Ghi chú phối hợp phân xưởng, lưu ý theo dõi..."
+                  className="w-full border border-[#D0D5DD] rounded-lg p-2.5 text-xs"
+                />
+              </div>
+
+              {/* Liên kết tùy chọn với Nhóm SP / Sản phẩm để đồng bộ Hồ sơ Kỹ thuật SP & Vector KB */}
+              <div className="md:col-span-12">
+                <details className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <summary className="cursor-pointer font-semibold text-[#344054]">
+                    Liên kết Sản phẩm / Nhóm Sản phẩm (tùy chọn{' '}
+                    {formProjProductIds.length > 0
+                      ? `— đã chọn ${formProjProductIds.length} SP`
+                      : ''}
+                    )
+                  </summary>
+                  <div className="mt-3 space-y-2.5">
+                    <div>
+                      <label className="block font-medium text-slate-600 mb-1">
+                        Nhóm sản phẩm:
+                      </label>
+                      <select
+                        value={formProjGroupId}
+                        onChange={(e) => setFormProjGroupId(e.target.value)}
+                        className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white"
+                      >
+                        <option value="">-- Không gắn nhóm cố định --</option>
+                        {productGroups.map((g) => (
+                          <option key={g.id} value={String(g.id)}>
+                            {g.code} — {g.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <input
+                        value={formProdSearch}
+                        onChange={(e) => setFormProdSearch(e.target.value)}
+                        placeholder="Lọc nhanh mã hoặc tên sản phẩm..."
+                        className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white mb-1.5"
+                      />
+                      <div className="max-h-32 overflow-y-auto bg-white border border-slate-200 rounded-lg p-2 grid grid-cols-1 sm:grid-cols-2 gap-1">
+                        {products
+                          .filter((pr) => {
+                            if (!formProdSearch.trim()) return true;
+                            const q = formProdSearch.trim().toLowerCase();
+                            return `${pr.code} ${pr.name}`.toLowerCase().includes(q);
+                          })
+                          .map((pr) => {
+                            const checked = formProjProductIds.includes(pr.id);
+                            return (
+                              <label
+                                key={pr.id}
+                                className="flex items-center gap-1.5 px-1.5 py-1 rounded hover:bg-slate-50 cursor-pointer"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setFormProjProductIds((prev) =>
+                                      checked
+                                        ? prev.filter((id) => id !== pr.id)
+                                        : [...prev, pr.id],
+                                    )
+                                  }
+                                />
+                                <span className="font-mono font-semibold text-indigo-900">
+                                  {pr.code}
+                                </span>
+                                <span className="truncate text-slate-600">{pr.name}</span>
+                              </label>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  </div>
+                </details>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#EAECF0]">
+              <button
+                type="button"
+                onClick={() => setShowProjectModal(false)}
+                className="px-4 py-2 rounded-lg border border-[#D0D5DD] font-semibold text-[#344054] hover:bg-slate-50"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={savingProject}
+                className="px-4 py-2 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] disabled:opacity-50 text-white font-semibold"
+              >
+                {savingProject
+                  ? 'Đang lưu...'
+                  : editingProjectId
+                  ? 'Lưu cập nhật Dự án'
+                  : 'Tạo Dự án'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* =====================================================================
+          MODAL BIỂU MẪU BÁO CÁO DỰ ÁN TỐI GIẢN (TẠO MỚI / SỬA & CẬP NHẬT TRI THỨC)
+         ===================================================================== */}
+      {showReportModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 overflow-y-auto">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              submitReportForm(false);
+            }}
+            className="bg-white rounded-2xl border border-[#EAECF0] shadow-2xl max-w-2xl w-full p-5 space-y-4 text-xs"
+          >
+            <div className="flex items-center justify-between border-b border-[#EAECF0] pb-3">
+              <div>
+                <h3 className="text-base font-bold text-[#101828]">
+                  {editingReport ? 'Chỉnh sửa Báo cáo Dự án' : 'Biểu mẫu Báo cáo Dự án'}
+                </h3>
+                <p className="text-[11px] text-[#667085] mt-0.5">
+                  Một dự án có thể có nhiều báo cáo. Sau khi Giám đốc Kỹ thuật duyệt Hoàn thành, báo cáo có thể Vector hóa và cập nhật sang Kho Tri Thức.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowReportModal(false)}
+                className="p-1 rounded-lg hover:bg-slate-100 text-slate-500"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block font-semibold text-[#344054] mb-1">
+                  Thuộc Dự án <span className="text-rose-600">*</span>
+                </label>
+                <select
+                  required
+                  value={repProjectId}
+                  onChange={(e) => setRepProjectId(e.target.value)}
+                  className="w-full border border-[#D0D5DD] rounded-lg px-3 py-2 bg-white text-xs"
+                >
+                  <option value="">-- Chọn dự án cải tiến --</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={String(p.id)}>
+                      [{p.code}] {p.name} ({formatKaizenStatus(normalizeProjectStatus(p.status))})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-[#344054] mb-1">
+                  Tiêu đề báo cáo <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  required
+                  value={repTitle}
+                  onChange={(e) => setRepTitle(e.target.value)}
+                  placeholder="VD: Báo cáo kết quả đúc thử đợt 1 / Báo cáo tổng kết nghiệm thu..."
+                  className="w-full border border-[#D0D5DD] rounded-lg px-3 py-2 text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-[#344054] mb-1">
+                  Nội dung báo cáo
+                </label>
+                <textarea
+                  rows={8}
+                  value={repContent}
+                  onChange={(e) => setRepContent(e.target.value)}
+                  placeholder="Nhập nội dung báo cáo tự do (thông số thử nghiệm, kết quả đạt được, phương án thất bại cần tránh, kết luận chuẩn hóa...)"
+                  className="w-full border border-[#D0D5DD] rounded-lg p-3 text-xs leading-relaxed"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-[#344054] mb-1">
+                  Tệp đính kèm (không bắt buộc — PDF, Word, Excel, Ảnh)
+                </label>
+                <input
+                  type="file"
+                  accept=".pdf,.doc,.docx,.xls,.xlsx,.xlsm,.csv,.png,.jpg,.jpeg,.webp,.txt,.md"
+                  onChange={(e) => setRepFile(e.target.files?.[0] || null)}
+                  className="w-full border border-[#D0D5DD] rounded-lg px-3 py-1.5 bg-slate-50 text-xs"
+                />
+                {editingReport?.original_filename && !repFile && (
+                  <div className="text-[11px] text-slate-500 mt-1">
+                    Tệp hiện tại: <strong className="font-mono">{editingReport.original_filename}</strong>{' '}
+                    (để trống nếu giữ nguyên tệp cũ)
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-[#EAECF0]">
+              <button
+                type="button"
+                onClick={() => setShowReportModal(false)}
+                className="px-4 py-2 rounded-lg border border-[#D0D5DD] font-semibold text-[#344054] hover:bg-slate-50"
+              >
+                Hủy
+              </button>
+
+              <button
+                type="submit"
+                disabled={savingReport}
+                className="px-4 py-2 rounded-lg border border-[#4F46E5] bg-white hover:bg-[#EEF2FF] text-[#4F46E5] font-semibold disabled:opacity-50"
+              >
+                {savingReport
+                  ? 'Đang lưu...'
+                  : editingReport
+                  ? 'Lưu thay đổi'
+                  : 'Lưu Báo cáo (Chờ duyệt)'}
+              </button>
+
+              {editingReport && editingReport.status === 'COMPLETED' && canVectorizeReport && (
+                <button
+                  type="button"
+                  disabled={savingReport}
+                  onClick={() => submitReportForm(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold disabled:opacity-50"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  {editingReport.kb_entry_id
+                    ? 'Lưu & Cập nhật Tri thức'
+                    : 'Lưu & Vector hóa sang Kho Tri Thức'}
+                </button>
+              )}
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};

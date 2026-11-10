@@ -1,0 +1,35 @@
+# Secrets & Environment
+.env
+.env.*
+!.env.example
+*credentials*.json
+*service-account*.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Node / Frontend
+node_modules/
+dist/
+build/
+
+# Local runtime & sandbox data
+drive_sandbox/
+drive_sandbox_qa/
+qa/.last_build_sha
+pgdata/
+backups/
+*.log
+
+# Real VICO sample documents/photos (keep local only, do not push to remote Git)
+du_lieu_vico/
+Năm 2026/
+
+# OS / IDE
+.DS_Store
+Thumbs.db

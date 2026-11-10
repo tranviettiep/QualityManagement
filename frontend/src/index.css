@@ -1,0 +1,285 @@
+@import "tailwindcss";
+
+/* ==========================================================================
+   VICO QMS — ENTERPRISE OS DESIGN SYSTEM (XBuddy Visual Alignment)
+   Font: Inter (UI & KPI Numerals) + JetBrains Mono (Keycaps & Tech Codes)
+   Palette: Indigo-Violet (#4F46E5) · Charcoal-Navy Sidebar (#1B2335) · Crisp White (#FFFFFF) on #F8F9FB
+   ========================================================================== */
+:root {
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Light Mode — Clean Enterprise SaaS (XBuddy Palette) */
+  --color-primary: #4f46e5;
+  --color-primary-hover: #4338ca;
+  --color-secondary: #6366f1;
+  --color-sidebar: #1b2335;
+  --color-sidebar-darker: #151c2b;
+  --color-background: #f8f9fb;
+  --color-surface: #ffffff;
+  --color-surface-elevated: #f9fafb;
+  --color-muted: #f2f4f7;
+  --color-foreground: #101828;
+  --color-muted-foreground: #667085;
+  --color-border: #eaecf0;
+  --color-destructive: #d92d20;
+  --color-success: #16a34a;
+  --color-ring: #4f46e5;
+}
+
+html.dark {
+  --color-primary: #6366f1;
+  --color-primary-hover: #818cf8;
+  --color-secondary: #818cf8;
+  --color-sidebar: #111827;
+  --color-sidebar-darker: #0b1120;
+  --color-background: #0b1120;
+  --color-surface: #111827;
+  --color-surface-elevated: #1e293b;
+  --color-muted: #1e293b;
+  --color-foreground: #f8fafc;
+  --color-muted-foreground: #94a3b8;
+  --color-border: #263248;
+  --color-destructive: #f87171;
+  --color-success: #34d399;
+  --color-ring: #818cf8;
+  color-scheme: dark;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: var(--color-background);
+  color: var(--color-foreground);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+code,
+pre,
+.font-mono {
+  font-family: var(--font-mono);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Mọi phần tử tương tác có con trỏ rõ ràng & vòng focus bàn phím sắc nét */
+button:not(:disabled),
+[role="button"]:not([aria-disabled="true"]),
+select:not(:disabled),
+summary {
+  cursor: pointer;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 2px;
+}
+
+/* Tôn trọng cài đặt giảm chuyển động (prefers-reduced-motion) */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Thanh cuộn mảnh tinh tế kiểu Enterprise OS */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(152, 162, 179, 0.45);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(102, 112, 133, 0.7);
+}
+
+/* ==========================================================================
+   Chuẩn hóa sắc thái Thẻ, Bảng & Nút hành động chính theo XBuddy trên toàn App
+   ========================================================================== */
+html:not(.dark) .vico-theme-scope .border-slate-200 {
+  border-color: #eaecf0;
+}
+
+html:not(.dark) .vico-theme-scope .border-slate-300 {
+  border-color: #d0d5dd;
+}
+
+/* Chuyển các nút hành động chính cũ (bg-orange-600) sang Indigo #4F46E5 chuẩn XBuddy */
+.vico-theme-scope .bg-orange-600 {
+  background-color: #4f46e5 !important;
+}
+.vico-theme-scope .bg-orange-600:hover,
+.vico-theme-scope .hover\:bg-orange-700:hover {
+  background-color: #4338ca !important;
+}
+.vico-theme-scope .text-orange-600 {
+  color: #4f46e5 !important;
+}
+.vico-theme-scope .bg-orange-50 {
+  background-color: #eef2ff !important;
+}
+.vico-theme-scope .border-orange-200,
+.vico-theme-scope .border-orange-300 {
+  border-color: #c7d2fe !important;
+}
+.vico-theme-scope .text-orange-950,
+.vico-theme-scope .text-orange-900,
+.vico-theme-scope .text-orange-800 {
+  color: #312e81 !important;
+}
+
+/* ==========================================================================
+   Đồng bộ Dark Mode toàn cục khi bật chế độ Tối
+   ========================================================================== */
+html.dark .vico-theme-scope {
+  color: #e2e8f0;
+}
+
+html.dark .vico-theme-scope .bg-white:not(.vico-keep-surface) {
+  background-color: #111827 !important;
+  color: #e2e8f0;
+}
+
+html.dark .vico-theme-scope .bg-\[\#FFFDF5\],
+html.dark .vico-theme-scope .bg-amber-50,
+html.dark .vico-theme-scope .bg-amber-50\/90 {
+  background-color: rgba(120, 53, 15, 0.25) !important;
+  border-color: rgba(251, 191, 36, 0.35) !important;
+}
+
+html.dark .vico-theme-scope .bg-\[\#FFF8F8\],
+html.dark .vico-theme-scope .bg-\[\#FEF3F2\],
+html.dark .vico-theme-scope .bg-rose-50,
+html.dark .vico-theme-scope .bg-rose-50\/60,
+html.dark .vico-theme-scope .bg-rose-50\/40 {
+  background-color: rgba(127, 29, 29, 0.25) !important;
+  border-color: rgba(248, 113, 113, 0.35) !important;
+}
+
+html.dark .vico-theme-scope .bg-\[\#EFF4FF\],
+html.dark .vico-theme-scope .bg-\[\#EEF2FF\],
+html.dark .vico-theme-scope .bg-blue-50,
+html.dark .vico-theme-scope .bg-indigo-50,
+html.dark .vico-theme-scope .bg-indigo-50\/40 {
+  background-color: rgba(49, 46, 129, 0.3) !important;
+  border-color: rgba(129, 140, 248, 0.35) !important;
+}
+
+html.dark .vico-theme-scope .bg-\[\#ECFDF3\],
+html.dark .vico-theme-scope .bg-emerald-50,
+html.dark .vico-theme-scope .bg-emerald-50\/70 {
+  background-color: rgba(6, 78, 59, 0.28) !important;
+  border-color: rgba(52, 211, 153, 0.35) !important;
+}
+
+html.dark .vico-theme-scope .bg-\[\#F9F5FF\] {
+  background-color: rgba(88, 28, 135, 0.25) !important;
+  border-color: rgba(192, 132, 252, 0.35) !important;
+}
+
+html.dark .vico-theme-scope .bg-\[\#FFF6ED\] {
+  background-color: rgba(124, 45, 18, 0.25) !important;
+  border-color: rgba(251, 146, 60, 0.35) !important;
+}
+
+html.dark .vico-theme-scope .bg-\[\#F9FAFB\],
+html.dark .vico-theme-scope .bg-\[\#F2F4F7\],
+html.dark .vico-theme-scope .bg-slate-50:not(.vico-keep-surface),
+html.dark .vico-theme-scope .bg-slate-50\/50,
+html.dark .vico-theme-scope .bg-slate-50\/60,
+html.dark .vico-theme-scope .bg-slate-50\/70,
+html.dark .vico-theme-scope .bg-slate-100:not(.vico-keep-surface) {
+  background-color: #1e293b !important;
+}
+
+html.dark .vico-theme-scope .border-\[\#EAECF0\],
+html.dark .vico-theme-scope .border-\[\#D0D5DD\],
+html.dark .vico-theme-scope .border-\[\#E4E7EC\],
+html.dark .vico-theme-scope .border-slate-200,
+html.dark .vico-theme-scope .border-slate-300,
+html.dark .vico-theme-scope .border-slate-100 {
+  border-color: #2b384e !important;
+}
+
+html.dark .vico-theme-scope .divide-\[\#F2F4F7\] > :not([hidden]) ~ :not([hidden]),
+html.dark .vico-theme-scope .divide-slate-100 > :not([hidden]) ~ :not([hidden]),
+html.dark .vico-theme-scope .divide-slate-200 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #1e293b !important;
+}
+
+html.dark .vico-theme-scope .text-\[\#101828\],
+html.dark .vico-theme-scope .text-slate-900,
+html.dark .vico-theme-scope .text-slate-950,
+html.dark .vico-theme-scope .text-slate-800 {
+  color: #f8fafc !important;
+}
+
+html.dark .vico-theme-scope .text-\[\#344054\],
+html.dark .vico-theme-scope .text-\[\#475467\],
+html.dark .vico-theme-scope .text-slate-700,
+html.dark .vico-theme-scope .text-slate-600 {
+  color: #cbd5e1 !important;
+}
+
+html.dark .vico-theme-scope .text-\[\#667085\],
+html.dark .vico-theme-scope .text-slate-500,
+html.dark .vico-theme-scope .text-slate-400 {
+  color: #94a3b8 !important;
+}
+
+html.dark .vico-theme-scope .text-rose-700,
+html.dark .vico-theme-scope .text-rose-800,
+html.dark .vico-theme-scope .text-rose-900,
+html.dark .vico-theme-scope .text-\[\#B42318\] {
+  color: #fca5a5 !important;
+}
+
+html.dark .vico-theme-scope .text-amber-700,
+html.dark .vico-theme-scope .text-amber-800,
+html.dark .vico-theme-scope .text-amber-900,
+html.dark .vico-theme-scope .text-amber-950,
+html.dark .vico-theme-scope .text-\[\#B54708\] {
+  color: #fde68a !important;
+}
+
+html.dark .vico-theme-scope .text-emerald-700,
+html.dark .vico-theme-scope .text-emerald-800,
+html.dark .vico-theme-scope .text-emerald-900,
+html.dark .vico-theme-scope .text-\[\#027A48\] {
+  color: #6ee7b7 !important;
+}
+
+html.dark .vico-theme-scope .text-\[\#4F46E5\],
+html.dark .vico-theme-scope .text-\[\#4338CA\],
+html.dark .vico-theme-scope .text-indigo-700,
+html.dark .vico-theme-scope .text-blue-700,
+html.dark .vico-theme-scope .text-blue-800 {
+  color: #a5b4fc !important;
+}
+
+html.dark .vico-theme-scope input:not([type="checkbox"]):not([type="radio"]),
+html.dark .vico-theme-scope select,
+html.dark .vico-theme-scope textarea {
+  background-color: #0b1120 !important;
+  color: #f8fafc !important;
+  border-color: #334155 !important;
+}

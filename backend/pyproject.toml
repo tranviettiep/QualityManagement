@@ -1,0 +1,9 @@
+[project]
+name = "vico-qms-backend"
+version = "0.1.0"
+description = "VICO QMS & AI-RCA Backend (FastAPI + PostgreSQL/pgvector)"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
