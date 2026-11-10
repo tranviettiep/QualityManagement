@@ -5,10 +5,10 @@
 - **Môi trường đích:** Stack QA cô lập (`http://localhost:8001` / DB `localhost:5434/qms_test`)
 - **Bộ sinh kiểm thử:** [`qa/rbac/gen_tests.py`](file:///f:/Projects/QualityManagement/qa/rbac/gen_tests.py) → [`qa/rbac/test_matrix_generated.py`](file:///f:/Projects/QualityManagement/qa/rbac/test_matrix_generated.py)
 - **Nguồn Policy Oracle:** [`qa/policy/role_permissions.yaml`](file:///f:/Projects/QualityManagement/qa/policy/role_permissions.yaml), [`qa/policy/endpoints.yaml`](file:///f:/Projects/QualityManagement/qa/policy/endpoints.yaml), [`qa/policy/fsm.yaml`](file:///f:/Projects/QualityManagement/qa/policy/fsm.yaml)
-- **Tổng kết chạy toàn bộ Suite (`1.315` tests):**
-  - **Passed:** `1.255` tests
-  - **Failed (Suspected Bugs):** `60` tests (gom thành **7 nhóm lỗi gốc `BUG-01` .. `BUG-07`** dưới đây)
-  - **Trạng thái sửa lỗi:** **Chưa sửa code ứng dụng trong Ngày 1** (tuân thủ nghiêm ngặt phạm vi Ngày 1).
+- **Tổng kết chạy toàn bộ Suite (`1.315` tests RBAC/IDOR/FSM + `9` tests Smoke/E2E 7 Role):**
+  - **Trước khi vá (Ngày 1 & D2A):** `1.255` passed, `60` failed (RBAC/IDOR/FSM) + `6` passed, `3` failed (Smoke/E2E) — gom thành **7 nhóm lỗi gốc `BUG-01` .. `BUG-07`** dưới đây.
+  - **Sau khi vá & nghiệm thu Gate (`F:\qa-gate\gate.ps1`):** **`1.315 / 1.315` PASSED (`0` failed)** + **`9 / 9` Smoke/E2E PASSED × 3 lần chạy liên tiếp sau `reset_db.py`** + **`F:\qa-gate\audit.py` PASS**.
+  - **Trạng thái toàn bộ 7 ticket (`BUG-01` .. `BUG-07`):** **`CLOSED (VERIFIED BY INDEPENDENT GATE)`**.
 
 ---
 
