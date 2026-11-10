@@ -1,0 +1,65 @@
+name: qms-qa
+
+services:
+  db-qa:
+    image: pgvector/pgvector:pg16
+    container_name: qms-qa-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: vico_qms
+      POSTGRES_PASSWORD: vico_qms_pass
+      POSTGRES_DB: qms_test
+      TZ: Asia/Ho_Chi_Minh
+    ports:
+      - "5434:5432"
+    volumes:
+      - qms_qa_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vico_qms -d qms_test"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  backend-qa:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: qms-qa-backend
+    restart: unless-stopped
+    environment:
+      APP_ENV: qa
+      APP_SECRET_KEY: vico-qms-qa-test-secret-2026
+      ENABLE_DEV_AUTH: "true"
+      CORS_ORIGINS: http://localhost:4173,http://127.0.0.1:4173
+      DATABASE_URL: postgresql+psycopg://vico_qms:vico_qms_pass@db-qa:5432/qms_test
+      DRIVE_BACKEND: local_sandbox
+      DRIVE_SANDBOX_ROOT: /app/drive_sandbox_qa/Ho_so_ky_thuat_VICO
+      OPENAI_API_KEY: ""
+      GEMINI_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
+      GOOGLE_API_KEY: ""
+      TZ: Asia/Ho_Chi_Minh
+    ports:
+      - "8001:8000"
+    volumes:
+      - ./drive_sandbox_qa:/app/drive_sandbox_qa
+    depends_on:
+      db-qa:
+        condition: service_healthy
+
+  frontend-qa:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: qms-qa-frontend
+    restart: unless-stopped
+    command: ["sh", "-c", "npm run build && npx vite preview --host 0.0.0.0 --port 4173"]
+    environment:
+      VITE_API_BASE_URL: http://localhost:8001
+    ports:
+      - "4173:4173"
+    depends_on:
+      - backend-qa
+
+volumes:
+  qms_qa_pgdata:

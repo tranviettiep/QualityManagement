@@ -1,0 +1,254 @@
+# ==============================================================================
+# VICO QMS — Policy Oracle: Role × Permission Matrix
+# Nguồn chuẩn: LUU_DO_ROLE_VA_DUONG_DU_LIEU_VICO_QMS.md (Mục II & Mục III)
+# kết hợp quy trình Phiếu bổ sung lương khoán (Piecework) đã xác nhận.
+# Nguyên tắc: Default DENY — Mọi quyền không được cấp tường minh đều bị từ chối (403).
+# ==============================================================================
+
+version: "1.0.0-draft"
+source_document: "LUU_DO_ROLE_VA_DUONG_DU_LIEU_VICO_QMS.md"
+default_policy: "DENY"
+
+roles:
+  PHAN_XUONG:
+    label: "Tài khoản Phân xưởng (Hoàn thiện, GCCK, NL1, Đúc 1)"
+    dev_emails:
+      PX_HOAN_THIEN: "hoanthien@vico.vn"
+      PX_GCCK: "gcck@vico.vn"
+      PX_NHIET_LUYEN_1: "nhietluyen1@vico.vn"
+      PX_DUC_1: "duc1@vico.vn"
+    default_dev_email: "hoanthien@vico.vn"
+    workshop_scope: "own_workshop"
+
+  PHONG_KSCL:
+    label: "Phòng Kiểm soát Chất lượng (KCS / KSCL)"
+    dev_emails:
+      PHONG_KSCL: "kscl@vico.vn"
+    default_dev_email: "kscl@vico.vn"
+    workshop_scope: "all"
+
+  QT_DU_LIEU_NCCN:
+    label: "Chuyên trách Quản trị Dữ liệu NCCN"
+    dev_emails:
+      GLOBAL: "dulieu.nccn@vico.vn"
+    default_dev_email: "dulieu.nccn@vico.vn"
+    workshop_scope: "all"
+
+  KY_SU_NCCN:
+    label: "Kỹ sư Công nghệ NCCN"
+    dev_emails:
+      GLOBAL: "kysu.nccn@vico.vn"
+    default_dev_email: "kysu.nccn@vico.vn"
+    workshop_scope: "all"
+
+  GIAM_DOC_KY_THUAT:
+    label: "Giám đốc Kỹ thuật (Phó GĐ phụ trách Kỹ thuật)"
+    dev_emails:
+      GLOBAL: "gd.kythuat@vico.vn"
+    default_dev_email: "gd.kythuat@vico.vn"
+    workshop_scope: "all"
+
+  BAN_GIAM_DOC:
+    label: "Ban Giám đốc / Chủ tịch"
+    dev_emails:
+      GLOBAL: "chutich@vico.vn"
+    default_dev_email: "chutich@vico.vn"
+    workshop_scope: "all"
+
+  ADMIN:
+    label: "Quản trị Hệ thống (Admin)"
+    dev_emails:
+      GLOBAL: "admin@vico.vn"
+    default_dev_email: "admin@vico.vn"
+    workshop_scope: "all"
+
+# ------------------------------------------------------------------------------
+# Bảng phân quyền chuẩn (Oracle Matrix) theo từng Permission Key
+# ------------------------------------------------------------------------------
+permissions:
+  reports.create_edit_own_24h:
+    description: "Nhập & sửa báo cáo hàng ngày của xưởng mình (trong vòng 24h) — Mục III Dòng 2"
+    allowed_roles:
+      - PHAN_XUONG
+      - ADMIN
+
+  reports.view_own:
+    description: "Xem lịch sử báo cáo của phân xưởng mình"
+    allowed_roles:
+      - PHAN_XUONG
+      - PHONG_KSCL
+      - QT_DU_LIEU_NCCN
+      - KY_SU_NCCN
+      - GIAM_DOC_KY_THUAT
+      - BAN_GIAM_DOC
+      - ADMIN
+
+  reports.view_all:
+    description: "Xem lịch sử báo cáo của tất cả các phân xưởng"
+    allowed_roles:
+      - PHONG_KSCL
+      - QT_DU_LIEU_NCCN
+      - KY_SU_NCCN
+      - GIAM_DOC_KY_THUAT
+      - BAN_GIAM_DOC
+      - ADMIN
+
+  reports.unlock_override_24h:
+    description: "Mở khóa ngoại lệ cho phép sửa báo cáo đã quá hạn 24h — Mục III Dòng 2"
+    allowed_roles:
+      - QT_DU_LIEU_NCCN
+      - ADMIN
+
+  products.propose_new:
+    description: "Gửi đề xuất thêm sản phẩm mới phát sinh tại xưởng — Mục III Dòng 3"
+    allowed_roles:
+      - PHAN_XUONG
+      - QT_DU_LIEU_NCCN
+      - ADMIN
+
+  catalog.view:
+    description: "Tra cứu Danh mục chuẩn (Sản phẩm, Khách hàng, Mác vật liệu, Thư mục Drive) — Mục III Dòng 4 (Ẩn với PHAN_XUONG)"
+    allowed_roles:
+      - PHONG_KSCL
+      - QT_DU_LIEU_NCCN
+      - KY_SU_NCCN
+      - GIAM_DOC_KY_THUAT
+      - BAN_GIAM_DOC
+      - ADMIN
+
+  catalog.manage:
+    description: "Quản trị Danh mục gốc, duyệt SP mới, tạo Mã SP & Folder Drive — Mục III Dòng 3 & 4"
+    allowed_roles:
+      - QT_DU_LIEU_NCCN
+      - ADMIN
+
+  tech_meeting.view:
+    description: "Xem Bảng tổng hợp lỗi, Chương trình Họp Công nghệ & Hồ sơ KPH — Mục III Dòng 5"
+    allowed_roles:
+      - PHAN_XUONG
+      - PHONG_KSCL
+      - QT_DU_LIEU_NCCN
+      - KY_SU_NCCN
+      - GIAM_DOC_KY_THUAT
+      - BAN_GIAM_DOC
+      - ADMIN
+
+  tech_meeting.manage:
+    description: "Điều hành Họp Công nghệ, lập Dự thảo AI, chốt Phương án v1/v2 & lập Báo cáo tổng kết KPH — Mục III Dòng 5"
+    allowed_roles:
+      - KY_SU_NCCN
+      - GIAM_DOC_KY_THUAT
+      - BAN_GIAM_DOC
+      - ADMIN
+
+  tech_meeting.approve_lesson:
+    description: "Phê duyệt Thẻ bài học kinh nghiệm KPH đưa chính thức vào Kho Tri Thức"
+    allowed_roles:
+      - GIAM_DOC_KY_THUAT
+      - BAN_GIAM_DOC
+      - ADMIN
+
+  kaizen.view:
+    description: "Xem Dự án cải tiến, Biểu đồ áp suất chân không & Báo cáo đính kèm — Mục III Dòng 6"
+    allowed_roles:
+      - QT_DU_LIEU_NCCN
+      - KY_SU_NCCN
+      - GIAM_DOC_KY_THUAT
+      - BAN_GIAM_DOC
+      - ADMIN
+
+  kaizen.manage:
+    description: "Tạo / Cập nhật / Xóa Dự án cải tiến, Công việc (Task), Đợt thử mẫu & Báo cáo — Mục III Dòng 6"
+    # Theo LUU_DO_ROLE_VA_DUONG_DU_LIEU_VICO_QMS.md Mục III Dòng 6:
+    # - QT_DU_LIEU_NCCN: chỉ "✅ Xem" (không tạo/xóa dự án Kaizen)
+    # - KY_SU_NCCN: "✅ Tạo & Theo dõi"
+    # - BAN_GIAM_DOC: "✅ Xem & Duyệt"
+    allowed_roles:
+      - KY_SU_NCCN
+      - GIAM_DOC_KY_THUAT
+      - ADMIN
+
+  kaizen.approve:
+    description: "Phê duyệt Dự án cải tiến hoàn thành & Phê duyệt Báo cáo cải tiến — Mục III Dòng 6"
+    allowed_roles:
+      - GIAM_DOC_KY_THUAT
+      - BAN_GIAM_DOC
+      - ADMIN
+
+  ai_chat.access:
+    description: "Tra cứu Hồ sơ Kỹ thuật SP tổng hợp & đồng bộ HDCN từ Drive — Mục III Dòng 7 (Ẩn với PHAN_XUONG)"
+    allowed_roles:
+      - QT_DU_LIEU_NCCN
+      - KY_SU_NCCN
+      - GIAM_DOC_KY_THUAT
+      - BAN_GIAM_DOC
+      - ADMIN
+
+  kb.search_ask_ai:
+    description: "Tra cứu Kho Tri thức & Hỏi đáp Trợ lý AI Kỹ thuật (Hybrid RAG)"
+    allowed_roles:
+      - PHONG_KSCL
+      - QT_DU_LIEU_NCCN
+      - KY_SU_NCCN
+      - GIAM_DOC_KY_THUAT
+      - BAN_GIAM_DOC
+      - ADMIN
+
+  kb.curate:
+    description: "Nạp tài liệu mới, Đồng bộ Drive, Vector hóa & Quản trị Thẻ bài học KB"
+    allowed_roles:
+      - QT_DU_LIEU_NCCN
+      - KY_SU_NCCN
+      - GIAM_DOC_KY_THUAT
+      - ADMIN
+
+  dashboard.view_all_workshops:
+    description: "Xem Dashboard Chủ tịch (tách riêng % Hỏng & % Xử lý theo từng xưởng) — Mục III Dòng 8 (Ẩn với PHAN_XUONG)"
+    allowed_roles:
+      - PHONG_KSCL
+      - QT_DU_LIEU_NCCN
+      - KY_SU_NCCN
+      - GIAM_DOC_KY_THUAT
+      - BAN_GIAM_DOC
+      - ADMIN
+
+  piecework.view:
+    description: "Xem Sổ kê khai hàng hủy / lỗi xử lý phát sinh & Phiếu tổng hợp bổ sung lương khoán"
+    allowed_roles:
+      - PHAN_XUONG
+      - PHONG_KSCL
+      - QT_DU_LIEU_NCCN
+      - KY_SU_NCCN
+      - GIAM_DOC_KY_THUAT
+      - BAN_GIAM_DOC
+      - ADMIN
+
+  piecework.create_edit_own:
+    description: "Lập & gửi trình duyệt Phiếu bổ sung lương khoán của phân xưởng mình"
+    allowed_roles:
+      - PHAN_XUONG
+      - ADMIN
+
+  piecework.verify_kscl:
+    description: "KCS xác nhận hiện trường theo ngày & Phòng KSCL thẩm tra Phiếu tổng hợp kỳ"
+    allowed_roles:
+      - PHONG_KSCL
+      - ADMIN
+
+  piecework.approve_tech_director:
+    description: "Giám đốc Kỹ thuật phê duyệt chính thức Phiếu bổ sung lương khoán chuyển Kế toán"
+    allowed_roles:
+      - GIAM_DOC_KY_THUAT
+      - BAN_GIAM_DOC
+      - ADMIN
+
+  system_settings.view_ai_cost:
+    description: "Xem cấu hình AI & chi phí API hàng tháng — Mục III Dòng 9 (Chủ tịch/BGĐ = Xem chi phí, Admin = Toàn quyền)"
+    allowed_roles:
+      - BAN_GIAM_DOC
+      - ADMIN
+
+  system_settings.manage_rbac:
+    description: "Quản trị Ma trận phân quyền RBAC, Tài khoản & Cấu hình API Key AI hệ thống — Mục III Dòng 9"
+    allowed_roles:
+      - ADMIN
