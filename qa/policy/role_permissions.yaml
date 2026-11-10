@@ -5,7 +5,7 @@
 # Nguyên tắc: Default DENY — Mọi quyền không được cấp tường minh đều bị từ chối (403).
 # ==============================================================================
 
-version: "1.0.0-draft"
+version: "1.0.0-signed"
 source_document: "LUU_DO_ROLE_VA_DUONG_DU_LIEU_VICO_QMS.md"
 default_policy: "DENY"
 

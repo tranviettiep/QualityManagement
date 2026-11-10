@@ -49,6 +49,7 @@
   - [`backend/app/services/bm0403_service.py`](file:///f:/Projects/QualityManagement/backend/app/services/bm0403_service.py#L278-L283) (`enforce_report_edit_permission`)
   - [`backend/app/routers/reports_bm0403.py`](file:///f:/Projects/QualityManagement/backend/app/routers/reports_bm0403.py#L367-L375) (`create_bm0403_report`)
   - [`backend/app/routers/reports_bm0402.py`](file:///f:/Projects/QualityManagement/backend/app/routers/reports_bm0402.py#L360-L368) (`create_bm0402_report`, `change_daily_report_shift`)
+  - [`frontend/src/components/Layout.tsx`](file:///f:/Projects/QualityManagement/frontend/src/components/Layout.tsx#L339-L341) (`canEditReports` dùng `perms['reports.unlock_override_24h']` làm hiển thị menu `Báo cáo Ca sản xuất` cho `QT_DU_LIEU_NCCN`)
 - **Đối chiếu tài liệu:** Theo [`LUU_DO_ROLE_VA_DUONG_DU_LIEU_VICO_QMS.md`](file:///f:/Projects/QualityManagement/LUU_DO_ROLE_VA_DUONG_DU_LIEU_VICO_QMS.md) Mục III Dòng 2 và `PERMISSION_DEFINITIONS` trong `security.py`:
   - `QT_DU_LIEU_NCCN` có `reports.create_edit_own_24h = False` (*"❌ Không tự sửa"*) và chỉ có `reports.unlock_override_24h = True` (*"✅ Mở khóa ngoại lệ"* để phân xưởng sửa).
 - **Thực tế trong code:** Hàm `enforce_report_edit_permission` và `create_bm0403_report` / `create_bm0402_report` đánh đồng `reports.unlock_override_24h` với quyền tạo mới và sửa trực tiếp mọi báo cáo ngày (`if can_override_24h and user.workshop_unit_id is None: return ...`). Hệ quả là `QT_DU_LIEU_NCCN` tạo mới, sửa nội dung, đổi ca và tải ảnh báo cáo ngày của bất kỳ phân xưởng nào mà không bị chặn `403`.
@@ -82,6 +83,7 @@
 - **Vị trí code:**
   - [`backend/app/routers/drive.py`](file:///f:/Projects/QualityManagement/backend/app/routers/drive.py#L22-L35) (`get_drive_integration_policy`)
   - [`backend/app/routers/tech_meeting.py`](file:///f:/Projects/QualityManagement/backend/app/routers/tech_meeting.py#L1497-L1520) (`get_chairman_dashboard`)
+  - [`frontend/src/components/Layout.tsx`](file:///f:/Projects/QualityManagement/frontend/src/components/Layout.tsx#L363-L368) (`chairman_dashboard` kiểm tra `canViewReports` thay vì `perms['dashboard.view_all_workshops']`, làm hiển thị menu `Dashboard Điều hành` cho `PHAN_XUONG`)
 - **Đối chiếu tài liệu:** Theo [`LUU_DO_ROLE_VA_DUONG_DU_LIEU_VICO_QMS.md`](file:///f:/Projects/QualityManagement/LUU_DO_ROLE_VA_DUONG_DU_LIEU_VICO_QMS.md) Mục III Dòng 4 & Dòng 8, cấu hình Drive và Dashboard Chủ tịch bị khóa (`❌ Ẩn`) đối với `PHAN_XUONG`.
 - **Thực tế trong code:** Cả hai endpoint chỉ dùng `Depends(get_current_user)` và trả về `200 OK` cho `PHAN_XUONG` thay vì `403 Forbidden`.
 - **Tests tái hiện (2 tests đỏ):**

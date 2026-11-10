@@ -8,7 +8,7 @@
 # 3. KHÔNG luồng nào có ủy quyền (`allow_delegation: false`).
 # ==============================================================================
 
-version: "1.0.0-draft"
+version: "1.0.0-signed"
 global_invariants:
   allow_delegation: false
   only_piecework_has_return_flow: true

@@ -1,4 +1,4 @@
-version: 1.0.0-draft
+version: 1.0.0-signed
 openapi_source: http://localhost:8001/openapi.json
 default_unlisted_policy: DENY
 total_endpoints: 192
