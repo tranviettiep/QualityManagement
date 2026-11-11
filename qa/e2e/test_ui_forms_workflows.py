@@ -9,9 +9,11 @@ from contextlib import contextmanager
 import os
 from pathlib import Path
 import struct
+import time
 from typing import Iterator
 import zlib
 
+import httpx
 from playwright.sync_api import Browser, Page, expect, sync_playwright
 import psycopg2
 import pytest
@@ -75,6 +77,16 @@ def ensure_auth_states() -> dict[str, str]:
 
 @pytest.fixture(scope="session")
 def browser_instance() -> Iterator[Browser]:
+    deadline = time.monotonic() + 20.0
+    while time.monotonic() < deadline:
+        try:
+            resp = httpx.get(FRONTEND_URL, timeout=2.0)
+            if resp.status_code < 500:
+                break
+        except httpx.HTTPError:
+            pass
+        time.sleep(0.5)
+
     headless = os.environ.get("QA_HEADED") != "1"
     with sync_playwright() as p:
         browser = p.chromium.launch(channel="chrome", headless=headless)
@@ -285,6 +297,11 @@ def test_tc_ui_03_piecework_scrap_entry_and_kcs_verify(
 
         dialog = page.get_by_role("dialog")
         expect(dialog).to_be_visible()
+        prod_select = (
+            dialog.locator("label", has_text="Sản phẩm").locator("..").locator("select")
+        )
+        expect(prod_select.locator("option").nth(1)).to_be_attached()
+        prod_select.select_option(index=1)
         dialog.get_by_placeholder(
             "VD: Lõm đậu 9-10mm / Rỗ ngót chân đậu, sau hoàn thiện..."
         ).fill("Rỗ ngót chân đậu sâu sau cắt đậu UI-03")
@@ -326,6 +343,11 @@ def test_tc_ui_04_piecework_rework_sheet_return_and_3tier_approval(
 
         dialog = page.get_by_role("dialog")
         expect(dialog).to_be_visible()
+        prod_select = (
+            dialog.locator("label", has_text="Sản phẩm").locator("..").locator("select")
+        )
+        expect(prod_select.locator("option").nth(1)).to_be_attached()
+        prod_select.select_option(index=1)
         dialog.get_by_placeholder(
             "VD: Lõm đậu 9-10mm / Rỗ ngót chân đậu, sau hoàn thiện..."
         ).fill(rework_cause)
@@ -367,7 +389,7 @@ def test_tc_ui_04_piecework_rework_sheet_return_and_3tier_approval(
             detail_modal.get_by_role("button", name="Gửi Phòng KSCL thẩm tra")
         ).to_be_visible()
         sheet_code = detail_modal.locator("span.font-mono").first.inner_text().strip()
-        assert sheet_code.startswith("PW-"), f"Mã phiếu không hợp lệ: {sheet_code}"
+        assert sheet_code.startswith("LK-"), f"Mã phiếu không hợp lệ: {sheet_code}"
 
         detail_modal.get_by_role("button", name="Gửi Phòng KSCL thẩm tra").click()
         expect(detail_modal.get_by_text("Chờ P.KSCL thẩm tra")).to_be_visible()
@@ -474,23 +496,33 @@ def test_tc_ui_06_internal_kph_6step_closed_loop_to_kb(
         page.get_by_role("button", name="Mở Hồ sơ KPH mới").click()
 
         open_form = page.locator("form").first
-        open_form.locator("select").nth(0).select_option(index=2)
-        open_form.locator("select").nth(1).select_option(index=5)
+        open_form.locator("select").nth(0).select_option("AUDIT")
+        open_form.locator("select").nth(1).select_option(index=3)
+        open_form.locator("select").nth(2).select_option(index=6)
         open_form.get_by_placeholder("Để trống để tự cộng từ báo cáo").fill("8")
         open_form.get_by_placeholder("Tự lấy mã mẻ hoặc nhập PO...").fill("ME-UI-KPH-06")
         open_form.locator("textarea").first.fill(context_text)
         open_form.get_by_role("button", name="Tạo & Mở Chi tiết Hồ sơ KPH").click()
 
+        # Bước 1 -> Xác nhận sang Bước 2 và chờ reload hoàn tất
+        step1 = page.locator("#kph-step-1")
+        expect(step1).to_be_visible()
+        confirm_step1_btn = step1.get_by_role(
+            "button", name="Xác nhận thông tin Bước 1"
+        )
+        if confirm_step1_btn.is_visible():
+            confirm_step1_btn.click()
+
         # Bước 2: Lập Bản dự thảo NCCN
         step2 = page.locator("#kph-step-2")
-        expect(step2).to_be_visible()
+        expect(step2.get_by_text("Đang triển khai (Bước 2/6)")).to_be_visible()
         ticket_code = (
-            page.locator("span, h2, div")
+            page.locator("span.font-mono")
             .filter(has_text="KPH-")
             .first.inner_text()
-            .split()[0]
             .strip()
         )
+        assert ticket_code.startswith("KPH-"), f"Mã KPH không hợp lệ: {ticket_code}"
         step2.locator('textarea[placeholder*="VD: Rỗ khí chân không cục bộ"]').fill(
             "Rỗ khí dưới da vùng cổ đậu do thoát khí kém UI-06"
         )
@@ -507,9 +539,9 @@ def test_tc_ui_06_internal_kph_6step_closed_loop_to_kb(
             "button", name="Lưu Bản Dự thảo NCCN → Chuyển sang Bước 3"
         ).click()
 
-        # Bước 3: Phê duyệt Nguyên nhân & BPKP
+        # Bước 3: Phê duyệt Nguyên nhân & BPKP (chờ reload xong Bước 2 -> Bước 3)
         step3 = page.locator("#kph-step-3")
-        expect(step3).to_be_visible()
+        expect(step3.get_by_text("Đang triển khai (Bước 3/6)")).to_be_visible()
         pull_draft_btn = step3.get_by_role(
             "button", name="↓ Lấy nội dung từ Bản dự thảo Bước 2"
         )
@@ -519,7 +551,7 @@ def test_tc_ui_06_internal_kph_6step_closed_loop_to_kb(
 
         # Bước 4: Đánh giá hiệu quả đối chứng
         step4 = page.locator("#kph-step-4")
-        expect(step4).to_be_visible()
+        expect(step4.get_by_text("Đang triển khai (Bước 4/6)")).to_be_visible()
         step4.locator('textarea[placeholder*="Ghi chú kết quả kiểm tra thực tế"]').fill(
             "Theo dõi 3 mẻ liên tiếp (90 sản phẩm) đạt 100%, không tái phát rỗ khí UI-06."
         )
@@ -529,7 +561,7 @@ def test_tc_ui_06_internal_kph_6step_closed_loop_to_kb(
 
         # Bước 5: Đóng hồ sơ & Trình duyệt Bài học sang Bước 6
         step5 = page.locator("#kph-step-5")
-        expect(step5).to_be_visible()
+        expect(step5.get_by_text("Đang triển khai (Bước 5/6)")).to_be_visible()
         step5.locator('textarea[placeholder*="Nguyên nhân gốc đã được chứng minh"]').fill(
             "Độ ẩm lớp sơn Zircon còn dư gây phản ứng khí tại cổ đậu UI-06"
         )
@@ -543,17 +575,15 @@ def test_tc_ui_06_internal_kph_6step_closed_loop_to_kb(
         ).click()
 
         expect(
-            page.get_by_text("Đã trình duyệt Thẻ bài học kinh nghiệm.").first
+            page.locator("#kph-step-6").get_by_text("Đang triển khai (Bước 6/6)")
         ).to_be_visible()
 
     with open_role_page(browser_instance, "GIAM_DOC_KY_THUAT") as page:
         click_sidebar(page, "KPH và HĐKP")
         page.locator("button").filter(has_text="Hồ sơ KPH").first.click()
-        target_row = page.locator("table tbody tr").filter(has_text="ME-UI-KPH-06").first
-        if not target_row.is_visible() and ticket_code.startswith("KPH-"):
-            target_row = page.locator("table tbody tr").filter(has_text=ticket_code).first
-        expect(target_row).to_be_visible()
-        target_row.click()
+        ticket_btn = page.get_by_role("button", name=ticket_code).first
+        expect(ticket_btn).to_be_visible()
+        ticket_btn.click()
 
         step6 = page.locator("#kph-step-6")
         expect(step6).to_be_visible()
@@ -717,9 +747,10 @@ def test_tc_ui_09_kb_lesson_card_upload_doc_and_hybrid_search(
         lesson_form.get_by_role("button", name="Lưu Thẻ Bài Học").click()
         expect(page.get_by_text(lesson_title).first).to_be_visible()
 
-        # 2. Nạp tài liệu file .md
+        # 2. Nạp tài liệu file .md ở chế độ SOP (Bậc 2 - Sẵn sàng tra cứu ngay)
         page.get_by_role("button", name="Nạp tài liệu").click()
         upload_form = page.locator("form").first
+        upload_form.locator("select").first.select_option("SOP")
         upload_form.locator('input[type="file"]').set_input_files(
             {
                 "name": "sop_zircon_ui_09.md",
@@ -861,16 +892,22 @@ def test_tc_ui_11_propose_product_create_customer_and_approve_catalog(
         page.locator("button").filter(has_text="Sản phẩm & Hồ sơ KT").first.click()
         page.locator("button").filter(has_text="Xem & Duyệt đề xuất").first.click()
 
-        prop_row = (
-            page.locator("tr, div")
+        target_bar = (
+            page.locator("div")
+            .filter(has_text="Chọn Khách hàng & Nhóm SP đích để duyệt sinh mã:")
+            .last
+        )
+        target_bar.locator("select").nth(0).select_option(
+            label=f"{customer_code} — {customer_name}"
+        )
+
+        prop_card = (
+            page.locator("div")
             .filter(has_text=proposed_name)
             .filter(has=page.get_by_role("button", name="Duyệt & Sinh Mã chuẩn"))
             .last
         )
-        prop_row.locator("select").first.select_option(
-            label=f"{customer_code} — {customer_name}"
-        )
-        prop_row.get_by_role("button", name="Duyệt & Sinh Mã chuẩn").click()
+        prop_card.get_by_role("button", name="Duyệt & Sinh Mã chuẩn").click()
 
         # Modal cập nhật sản phẩm tự mở để dán link Google Drive bắt buộc
         drive_input = page.locator(
