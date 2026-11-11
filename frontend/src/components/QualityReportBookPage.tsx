@@ -454,7 +454,7 @@ export const QualityReportBookPage: React.FC<Props> = ({
     for (const r of filtered0402) {
       totalCastPcs += r.summary_stats.total_cast_pcs;
       totalLines += r.summary_stats.total_lines;
-      totalViolations += r.summary_stats.violation_line_count;
+      totalViolations += r.summary_stats.violation_count ?? 0;
       totalPhotos += r.summary_stats.total_photos;
       totalPourGroups += r.pour_groups.length;
     }
@@ -1517,9 +1517,9 @@ export const QualityReportBookPage: React.FC<Props> = ({
                       )}
                       {visibleCols.has('violations') && (
                         <td className="py-2.5 px-3 text-center whitespace-nowrap">
-                          {st.violation_line_count > 0 ? (
+                          {st.violation_count > 0 ? (
                             <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 font-bold">
-                              {st.violation_line_count} dòng đỏ
+                              {st.violation_count} dòng đỏ
                             </span>
                           ) : (
                             <span className="text-emerald-700 font-semibold">Đạt chuẩn</span>

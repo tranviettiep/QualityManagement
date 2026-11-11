@@ -118,3 +118,25 @@
 - **Tests tái hiện (8 tests đỏ):**
   - 5 ca `test_rbac_matrix_policy_oracle[(PHONG_KSCL|QT_DU_LIEU_NCCN|KY_SU_NCCN|GIAM_DOC_KY_THUAT|BAN_GIAM_DOC)-DELETE-/api/reports/bm0403/attachments/{attachment_id}-DENY]`
   - 4 ca `test_rbac_matrix_policy_oracle[(PHONG_KSCL|KY_SU_NCCN|GIAM_DOC_KY_THUAT|BAN_GIAM_DOC)-PATCH-/api/reports/daily/{report_id}/shift-DENY]` *(cùng 1 ca của `QT_DU_LIEU_NCCN` đã tính ở `BUG-03`)*
+
+
+---
+
+## Lỗi Giao Diện Thực Tế Phát Hiện Qua Kiểm Thử Điền Form Trình Duyệt (Ngày 2 — Playwright UI Workflows)
+
+### `BUG-08` [HIGH / UI RBAC REGRESSION] — Trang `Kho Tri Thức Công Nghệ` gọi `GET /api/kb/ai-config` và `GET /api/products` không kiểm tra quyền trong `Promise.all`, làm trắng danh sách Tri thức & bật `alert(403)` cho 5 vai trò
+- **Mức độ:** Cao (Làm tê liệt hiển thị dữ liệu Kho Tri Thức & Ontology trên giao diện cho `QT_DU_LIEU_NCCN`, `KY_SU_NCCN`, `GIAM_DOC_KY_THUAT`, `PHONG_KSCL`, `BAN_GIAM_DOC`)
+- **Vị trí code:** [`frontend/src/components/KaizenAndKbPage.tsx`](file:///f:/Projects/QualityManagement/frontend/src/components/KaizenAndKbPage.tsx#L81-L238) (`loadAll`, `canViewAiGovernance`, `canManageAiConfig`)
+- **Mô tả:** Hàm `loadAll()` gộp chung `apiFetch('/api/kb/ai-config')`, `apiFetch('/api/products')` và `apiFetch('/api/kb/eval-cases')` trong một khối `Promise.all(...)`. Với các vai trò kỹ thuật không có quyền xem cấu hình AI (`403 Forbidden`), hoặc `BAN_GIAM_DOC` không có `catalog.view`, lời gọi bị từ chối khiến toàn bộ `Promise.all` hủy bỏ trước khi cập nhật state `kbEntries` và `ontologyRules` (hiển thị `0` mục tri thức), đồng thời bật hộp thoại lỗi `alert("Chỉ Ban Giám đốc hoặc Quản trị hệ thống mới có quyền xem cấu hình & chi phí AI.")` mỗi khi lưu Thẻ bài học / Tài liệu / Luật Ontology.
+- **Khắc phục:** Tách cờ quyền `canViewCatalog`, `canViewAiGovernance` (`BAN_GIAM_DOC` / `ADMIN`), `canManageAiConfig` (`system_settings.manage_rbac`); chỉ gọi endpoint tương ứng khi tài khoản có quyền và ẩn tab `Ngân Sách AI` đối với vai trò không được phép.
+- **Tests kiểm chứng:** `qa/e2e/test_ui_forms_workflows.py::test_tc_ui_09_kb_lesson_card_upload_doc_and_hybrid_search`, `test_tc_ui_10_ontology_rule_ai_advisor_and_budget_governance`.
+
+### `BUG-09` [MEDIUM / SCHEMA MISMATCH] — Sổ & Biểu mẫu Đúc `BM.KTCN.04.02` đọc sai trường `violation_line_count` thay vì `violation_count`, hiển thị `NaN dòng` / `NaN%` và `undefined dòng cảnh báo đỏ`
+- **Mức độ:** Trung bình (Lỗi hiển thị số liệu KPI `NaN` và mất cảnh báo dòng vượt ngưỡng công nghệ trên bảng tổng hợp)
+- **Vị trí code:**
+  - [`frontend/src/types.ts`](file:///f:/Projects/QualityManagement/frontend/src/types.ts#L380-L384) (`BM0402SummaryStats`)
+  - [`frontend/src/components/QualityReportBookPage.tsx`](file:///f:/Projects/QualityManagement/frontend/src/components/QualityReportBookPage.tsx#L454-L460) (`stats0402` & cột `violations`)
+  - [`frontend/src/components/BM0402CastingWorkspace.tsx`](file:///f:/Projects/QualityManagement/frontend/src/components/BM0402CastingWorkspace.tsx#L405-L409) (banner lưu báo cáo)
+- **Mô tả:** Backend `BM0402SummaryStats` (`backend/app/schemas.py:743`) trả về trường JSON `violation_count`, nhưng Frontend khai báo và cộng dồn `summary_stats.violation_line_count` (`undefined`), dẫn tới thẻ KPI trên trang `Tổng hợp báo cáo công nghệ đúc` hiển thị `Vượt ngưỡng CN: NaN dòng — Chiếm NaN% tổng dòng rót` và banner lưu ca hiển thị `undefined dòng cảnh báo đỏ`.
+- **Khắc phục:** Đồng bộ tên trường `violation_count` trên `types.ts`, `BM0402CastingWorkspace.tsx` và `QualityReportBookPage.tsx`.
+- **Test kiểm chứng:** `qa/e2e/test_ui_forms_workflows.py::test_tc_ui_02_bm0402_casting_pour_group_and_cluster_calc`.

@@ -81,9 +81,12 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
   const canManageKb = Boolean(
     session.permissions['catalog.manage'] || session.permissions['kb.curate'],
   );
+  const canViewCatalog = Boolean(session.permissions['catalog.view']);
+  const canViewAiGovernance =
+    session.user.role_code === 'BAN_GIAM_DOC' ||
+    Boolean(session.permissions['system_settings.manage_rbac']);
   const canManageAiConfig = Boolean(
-    session.permissions['system_settings.manage_rbac'] ||
-      session.permissions['catalog.manage'],
+    session.permissions['system_settings.manage_rbac'],
   );
 
   const [subTab, setSubTab] = useState<SubTabKey>('kb');
@@ -196,12 +199,18 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
     setRefreshing(true);
     try {
       const [prods, kbs, prof, rules, aiCfg, evCases] = await Promise.all([
-        apiFetch<ProductItem[]>('/api/products'),
+        canViewCatalog
+          ? apiFetch<ProductItem[]>('/api/products')
+          : Promise.resolve([] as ProductItem[]),
         apiFetch<KnowledgeEntryItem[]>('/api/kb/entries'),
         apiFetch<PlantProfileData>('/api/kb/plant-profile'),
         apiFetch<FoundryOntologyRuleItem[]>('/api/kb/ontology'),
-        apiFetch<AiProviderConfigData>('/api/kb/ai-config'),
-        apiFetch<KbEvalCaseItem[]>('/api/kb/eval-cases'),
+        canViewAiGovernance
+          ? apiFetch<AiProviderConfigData>('/api/kb/ai-config')
+          : Promise.resolve(null),
+        canViewCatalog
+          ? apiFetch<KbEvalCaseItem[]>('/api/kb/eval-cases')
+          : Promise.resolve([] as KbEvalCaseItem[]),
       ]);
       const approvedProds = prods.filter((p) => p.approval_status === 'APPROVED');
       setProducts(approvedProds);
@@ -215,12 +224,14 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
 
       setOntologyRules(rules);
       setAiConfig(aiCfg);
-      setCfgOcrModel(aiCfg.ocr_model);
-      setCfgEmbedModel(aiCfg.embedding_model);
-      setCfgChatModel(aiCfg.primary_chat_model);
-      setCfgBudgetCap(String(aiCfg.monthly_budget_limit_usd));
-      setCfgWarnUsd(String(aiCfg.warn_threshold_usd));
-      setCfgFlashUsd(String(aiCfg.flash_only_threshold_usd));
+      if (aiCfg) {
+        setCfgOcrModel(aiCfg.ocr_model);
+        setCfgEmbedModel(aiCfg.embedding_model);
+        setCfgChatModel(aiCfg.primary_chat_model);
+        setCfgBudgetCap(String(aiCfg.monthly_budget_limit_usd));
+        setCfgWarnUsd(String(aiCfg.warn_threshold_usd));
+        setCfgFlashUsd(String(aiCfg.flash_only_threshold_usd));
+      }
       setEvalCases(evCases);
     } finally {
       setRefreshing(false);
@@ -798,22 +809,24 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
             Hồ Sơ Nền Nhà Máy &amp; Ontology ({ontologyRules.length})
           </button>
 
-          <button
-            type="button"
-            onClick={() => setSubTab('governance')}
-            className={`flex items-center gap-1.5 pb-2.5 -mb-px border-b-2 text-[13.5px] whitespace-nowrap transition-colors ${
-              subTab === 'governance'
-                ? 'border-[#4F46E5] text-[#4F46E5] font-semibold'
-                : 'border-transparent text-[#667085] hover:text-[#101828] font-medium'
-            }`}
-          >
-            <ShieldCheck className="w-4 h-4" />
-            Ngân Sách AI (
-            {aiConfig
-              ? `${aiConfig.monthly_cost_usd.toFixed(2)}/${aiConfig.monthly_budget_limit_usd} USD`
-              : '≤ 300 USD'}
-            ) &amp; Kiểm Chuẩn
-          </button>
+          {canViewAiGovernance && (
+            <button
+              type="button"
+              onClick={() => setSubTab('governance')}
+              className={`flex items-center gap-1.5 pb-2.5 -mb-px border-b-2 text-[13.5px] whitespace-nowrap transition-colors ${
+                subTab === 'governance'
+                  ? 'border-[#4F46E5] text-[#4F46E5] font-semibold'
+                  : 'border-transparent text-[#667085] hover:text-[#101828] font-medium'
+              }`}
+            >
+              <ShieldCheck className="w-4 h-4" />
+              Ngân Sách AI (
+              {aiConfig
+                ? `${aiConfig.monthly_cost_usd.toFixed(2)}/${aiConfig.monthly_budget_limit_usd} USD`
+                : '≤ 300 USD'}
+              ) &amp; Kiểm Chuẩn
+            </button>
+          )}
         </div>
       </div>
 

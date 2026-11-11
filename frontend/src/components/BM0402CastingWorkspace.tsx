@@ -404,7 +404,7 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
       applyReportToDraft(saved);
       setBanner({
         type: 'ok',
-        text: `Đã lưu Báo cáo Đúc 1 ngày ${saved.report_date} (Tổng ${saved.summary_stats.total_cast_pcs} SP đúc, ${saved.summary_stats.violation_line_count} dòng cảnh báo đỏ)!`,
+        text: `Đã lưu Báo cáo Đúc 1 ngày ${saved.report_date} (Tổng ${saved.summary_stats.total_cast_pcs} SP đúc, ${saved.summary_stats.violation_count} dòng cảnh báo đỏ)!`,
       });
     } catch (err) {
       setBanner({ type: 'err', text: (err as Error).message });

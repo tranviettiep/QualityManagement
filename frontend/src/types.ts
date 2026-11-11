@@ -379,7 +379,7 @@ export interface BM0402LineItem {
 export interface BM0402SummaryStats {
   total_lines: number;
   total_cast_pcs: number;
-  violation_line_count: number;
+  violation_count: number;
   total_photos: number;
 }
 
