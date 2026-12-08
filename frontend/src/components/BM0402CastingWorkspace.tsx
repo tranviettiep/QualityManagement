@@ -1,13 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Activity,
   AlertTriangle,
   Camera,
   CheckCircle2,
   Download,
-  Layers,
+  Eye,
+  FileSpreadsheet,
+  Flame,
   Lock,
+  Pencil,
   Plus,
+  PlusCircle,
+  RefreshCw,
   Save,
   Trash2,
   Unlock,
@@ -16,12 +22,20 @@ import { apiFetch, apiFetchBlob, apiUploadFiles } from '../api';
 import {
   AuthSession,
   BM0402ReportItem,
+  LfcClusterBriefItem,
+  LfcSyncBm0402Result,
   ProductItem,
   ResolvedShift,
   ShiftItem,
+  ThingsBoardShiftSyncResult,
   WorkshopUnitItem,
 } from '../types';
 import { ShiftMoveControl } from './ShiftMoveControl';
+import { VacuumCurveModal } from './VacuumCurveModal';
+import {
+  BM0402CastingPlanImportModal,
+  ImportedPlanDraftRow,
+} from './BM0402CastingPlanImportModal';
 
 interface Props {
   session: AuthSession;
@@ -34,8 +48,13 @@ interface Props {
   activeProducts: ProductItem[];
   targetReportId?: number | null;
   onClearTargetReport?: () => void;
+  readOnlyView?: boolean;
+  onEnterEditMode?: () => void;
   headerBadgeEl?: HTMLDivElement | null;
   headerActionsEl?: HTMLDivElement | null;
+  canProposeProduct?: boolean;
+  showProposeForm?: boolean;
+  onToggleProposeForm?: () => void;
 }
 
 interface DraftPourGroup {
@@ -65,6 +84,15 @@ interface DraftCastLine {
   req_temp_text: string;
   req_speed_text: string;
   existing_photo_count?: number;
+  vacuum_batch_id?: number | null;
+  vacuum_window_start_at?: string | null;
+  vacuum_window_end_at?: string | null;
+  flask_no?: number | null;
+  pump_code?: number | null;
+  lfc_flask_id?: number | null;
+  lfc_line_key?: string | null;
+  lfc_clusters?: LfcClusterBriefItem[];
+  plan_hint?: string;
 }
 
 function evalCastClusterPreview(expr: string): number | null {
@@ -158,15 +186,32 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
   onReporterNameChange,
   activeProducts,
   targetReportId,
+  readOnlyView = false,
+  onEnterEditMode,
   headerBadgeEl,
   headerActionsEl,
+  canProposeProduct = false,
+  showProposeForm = false,
+  onToggleProposeForm,
 }) => {
   const [loadedReport, setLoadedReport] = useState<BM0402ReportItem | null>(null);
   const [pourGroups, setPourGroups] = useState<DraftPourGroup[]>([]);
   const [lines, setLines] = useState<DraftCastLine[]>([]);
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
+  const [syncingLfc, setSyncingLfc] = useState(false);
+  const [rematchingVac, setRematchingVac] = useState(false);
+  const [planImportOpen, setPlanImportOpen] = useState(false);
+  const [editingReqCell, setEditingReqCell] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [chartTarget, setChartTarget] = useState<{
+    batchId: number;
+    startAt?: string | null;
+    endAt?: string | null;
+    specMin?: number | null;
+    specMax?: number | null;
+    title?: string;
+  } | null>(null);
 
   const canUnlock = Boolean(session.permissions['reports.unlock_override_24h']);
 
@@ -221,35 +266,46 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
       })),
     );
     setLines(
-      rep.lines.map((ln) => ({
-        id: ln.id,
-        product_id: ln.product_id,
-        pour_group_code: ln.pour_group_id ? pgIdToCode[ln.pour_group_id] || '' : '',
-        heat_code: ln.heat_code || '',
-        cast_qty_text: ln.cast_qty_text || '1x1',
-        vacuum_actual_min_kgcm2:
-          ln.pour_group_id || ln.vacuum_actual_min_kgcm2 == null
-            ? ''
-            : String(ln.vacuum_actual_min_kgcm2),
-        vacuum_actual_max_kgcm2:
-          ln.pour_group_id || ln.vacuum_actual_max_kgcm2 == null
-            ? ''
-            : String(ln.vacuum_actual_max_kgcm2),
-        pour_temp_actual_c:
-          ln.pour_group_id || ln.pour_temp_actual_c == null
-            ? ''
-            : String(ln.pour_temp_actual_c),
-        pour_weight_kg:
-          ln.pour_group_id || ln.pour_weight_kg == null ? '' : String(ln.pour_weight_kg),
-        pour_time_s:
-          ln.pour_group_id || ln.pour_time_s == null ? '' : String(ln.pour_time_s),
-        pour_start_at: ln.pour_group_id ? '' : ln.pour_start_at || '',
-        anomaly_note: ln.anomaly_note || '',
-        req_vacuum_text: ln.req_vacuum_text || '',
-        req_temp_text: ln.req_temp_text || '',
-        req_speed_text: ln.req_speed_text || '',
-        existing_photo_count: ln.line_attachments?.length || 0,
-      })),
+      rep.lines.map((ln) => {
+        const inheritFromGroup = Boolean(ln.pour_group_id && !ln.lfc_flask_id);
+        return {
+          id: ln.id,
+          product_id: ln.product_id,
+          pour_group_code: ln.pour_group_id ? pgIdToCode[ln.pour_group_id] || '' : '',
+          heat_code: ln.heat_code || '',
+          cast_qty_text: ln.cast_qty_text || '1x1',
+          vacuum_actual_min_kgcm2:
+            inheritFromGroup || ln.vacuum_actual_min_kgcm2 == null
+              ? ''
+              : String(ln.vacuum_actual_min_kgcm2),
+          vacuum_actual_max_kgcm2:
+            inheritFromGroup || ln.vacuum_actual_max_kgcm2 == null
+              ? ''
+              : String(ln.vacuum_actual_max_kgcm2),
+          pour_temp_actual_c:
+            inheritFromGroup || ln.pour_temp_actual_c == null
+              ? ''
+              : String(ln.pour_temp_actual_c),
+          pour_weight_kg:
+            inheritFromGroup || ln.pour_weight_kg == null ? '' : String(ln.pour_weight_kg),
+          pour_time_s:
+            inheritFromGroup || ln.pour_time_s == null ? '' : String(ln.pour_time_s),
+          pour_start_at: inheritFromGroup ? '' : ln.pour_start_at || '',
+          anomaly_note: ln.anomaly_note || '',
+          req_vacuum_text: ln.req_vacuum_text || '',
+          req_temp_text: ln.req_temp_text || '',
+          req_speed_text: ln.req_speed_text || '',
+          existing_photo_count: ln.line_attachments?.length || 0,
+          vacuum_batch_id: ln.vacuum_batch_id ?? null,
+          vacuum_window_start_at: ln.vacuum_window_start_at ?? null,
+          vacuum_window_end_at: ln.vacuum_window_end_at ?? null,
+          flask_no: ln.flask_no ?? null,
+          pump_code: ln.pump_code ?? null,
+          lfc_flask_id: ln.lfc_flask_id ?? null,
+          lfc_line_key: ln.lfc_line_key ?? null,
+          lfc_clusters: ln.lfc_clusters || [],
+        };
+      }),
     );
   };
 
@@ -259,6 +315,9 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
         .then((rep) => {
           applyReportToDraft(rep);
           onShiftContextChange(rep.report_date, rep.shift_code);
+          if (rep.reporter_name) {
+            onReporterNameChange(rep.reporter_name);
+          }
         })
         .catch((err) => setBanner({ type: 'err', text: (err as Error).message }));
       return;
@@ -286,7 +345,8 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
     return null;
   }
 
-  const isLocked = Boolean(loadedReport && !loadedReport.is_editable_now);
+  const isServerLocked = Boolean(loadedReport && !loadedReport.is_editable_now);
+  const isLocked = isServerLocked || Boolean(readOnlyView);
 
   const numOrNull = (s: string): number | null => {
     const t = s.trim().replace(',', '.');
@@ -373,6 +433,13 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
         req_vacuum_text: l.req_vacuum_text.trim() || null,
         req_temp_text: l.req_temp_text.trim() || null,
         req_speed_text: l.req_speed_text.trim() || null,
+        vacuum_batch_id: l.vacuum_batch_id ?? null,
+        vacuum_window_start_at: l.vacuum_window_start_at ?? null,
+        vacuum_window_end_at: l.vacuum_window_end_at ?? null,
+        flask_no: l.flask_no ?? null,
+        pump_code: l.pump_code ?? null,
+        lfc_flask_id: l.lfc_flask_id ?? null,
+        lfc_line_key: l.lfc_line_key ?? null,
       }));
 
       let saved: BM0402ReportItem;
@@ -445,6 +512,104 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
     }
   };
 
+  const handleApplyPlanRows = (
+    importedRows: ImportedPlanDraftRow[],
+    mode: 'replace' | 'append',
+    planMetaLabel: string,
+  ) => {
+    const newDraftLines: DraftCastLine[] = importedRows.map((r) => {
+      const expr = r.plan_expr?.trim() || `${r.planned_clusters}x${r.pcs_per_cluster}`;
+      const hintParts = [r.process_type, `KH: ${expr}`];
+      if (r.serial_range_text) hintParts.push(r.serial_range_text);
+      return {
+        product_id: r.product_id,
+        pour_group_code: '',
+        heat_code: r.heat_batch_no || '',
+        cast_qty_text: expr,
+        vacuum_actual_min_kgcm2: '',
+        vacuum_actual_max_kgcm2: '',
+        pour_temp_actual_c: '',
+        pour_weight_kg: r.weight_per_cluster_kg != null ? String(r.weight_per_cluster_kg) : '',
+        pour_time_s: '',
+        pour_start_at: '',
+        anomaly_note: '',
+        req_vacuum_text: '',
+        req_temp_text: '',
+        req_speed_text: '',
+        plan_hint: hintParts.join(' · '),
+      };
+    });
+
+    const isPlaceholderSingleRow =
+      lines.length === 1 &&
+      !lines[0].id &&
+      !lines[0].cast_qty_text.trim() &&
+      !lines[0].pour_weight_kg.trim() &&
+      !lines[0].heat_code.trim();
+
+    if (mode === 'replace' || isPlaceholderSingleRow) {
+      setLines(newDraftLines);
+    } else {
+      setLines([...lines, ...newDraftLines]);
+    }
+    setBanner({
+      type: 'ok',
+      text: `Đã nạp ${newDraftLines.length} sản phẩm từ Kế hoạch đúc (${planMetaLabel}). Phụ trách đúc có thể điền trực tiếp thông số hoặc nhập Giờ rót rồi bấm "Lấy dữ liệu ThingsBoard & Tạo BC".`,
+    });
+  };
+
+  const handleSyncShiftLfc = async () => {
+    if (!shiftInfo) return;
+    setSyncingLfc(true);
+    setBanner(null);
+    try {
+      const res = await apiFetch<ThingsBoardShiftSyncResult>(
+        '/api/vacuum/thingsboard/sync-shift',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            report_date: shiftInfo.report_date,
+            shift_code: shiftInfo.shift_code,
+          }),
+        },
+      );
+      const fresh = await apiFetch<BM0402ReportItem>(`/api/reports/bm0402/${res.daily_report_id}`);
+      applyReportToDraft(fresh);
+      setBanner({
+        type: 'ok',
+        text:
+          res.message ||
+          `Đã tổng hợp ${res.synced_lines} dòng từ ThingsBoard & Kế hoạch đúc!`,
+      });
+    } catch (err) {
+      setBanner({ type: 'err', text: (err as Error).message });
+    } finally {
+      setSyncingLfc(false);
+    }
+  };
+
+  const handleRematchVacuum = async () => {
+    if (!loadedReport) return;
+    setRematchingVac(true);
+    setBanner(null);
+    try {
+      const res = await apiFetch<LfcSyncBm0402Result>(
+        `/api/lfc/reports/${loadedReport.id}/rematch-vacuum`,
+        { method: 'POST' },
+      );
+      const fresh = await apiFetch<BM0402ReportItem>(`/api/reports/bm0402/${loadedReport.id}`);
+      applyReportToDraft(fresh);
+      setBanner({
+        type: 'ok',
+        text: `Đã khớp lại đường cong chân không 1 Hz từ MiniPC cho ${res.synced_lines} dòng LFC!`,
+      });
+    } catch (err) {
+      setBanner({ type: 'err', text: (err as Error).message });
+    } finally {
+      setRematchingVac(false);
+    }
+  };
+
   const handleUploadLinePhotos = async (lineId: number, fileList: FileList | null) => {
     if (!fileList || fileList.length === 0 || !loadedReport) return;
     try {
@@ -463,35 +628,83 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
     const def = prod ? fmtReq(prod[kMin], prod[kMax]) : '';
     const listId = `bm0402-req-${kind}-${idx}`;
     const custom = Boolean(ln[key].trim());
-    return (
-      <div className="flex items-center gap-1.5">
-        <span className="text-[11px] text-[#667085] shrink-0">YC:</span>
-        <input
-          list={listId}
-          disabled={isLocked}
-          value={ln[key]}
-          placeholder={def || 'Chọn / nhập'}
-          title={custom ? 'YC riêng của dòng này' : 'Đang theo danh mục SP — chọn hoặc gõ để thay đổi'}
-          onChange={(e) => {
-            const next = [...lines];
-            next[idx] = { ...ln, [key]: e.target.value };
-            setLines(next);
-          }}
-          className={`h-7 w-full min-w-0 bg-white border rounded-lg px-2 font-mono text-[11px] text-[#101828] placeholder:text-[#98A2B3] focus:outline-none focus:border-[#4F46E5] ${
-            custom ? 'border-[#A5B4FC] bg-[#EEF2FF]' : 'border-[#D0D5DD]'
+    const cellKey = `${idx}:${kind}`;
+    const displayValue = ln[key].trim() || def;
+    const isEditing = editingReqCell === cellKey && !isLocked;
+
+    if (isEditing) {
+      return (
+        <div className="flex items-center gap-1">
+          <span className="text-[11px] text-[#667085] shrink-0">YC:</span>
+          <input
+            list={listId}
+            autoFocus
+            value={ln[key]}
+            placeholder={def || 'Chọn / nhập'}
+            onBlur={() => setEditingReqCell(null)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === 'Escape') {
+                e.preventDefault();
+                setEditingReqCell(null);
+              }
+            }}
+            onChange={(e) => {
+              const next = [...lines];
+              next[idx] = { ...ln, [key]: e.target.value };
+              setLines(next);
+            }}
+            className={`h-7 w-full min-w-0 bg-white border rounded-md px-1.5 font-mono text-[11px] text-[#101828] placeholder:text-[#98A2B3] focus:outline-none focus:border-[#4F46E5] ${
+              custom ? 'border-[#A5B4FC] bg-[#EEF2FF]' : 'border-[#4F46E5]'
+            }`}
+          />
+          <datalist id={listId}>
+            {reqSuggestions(kind, prod, activeProducts).map((o) => (
+              <option key={o.value} value={o.value} label={o.label} />
+            ))}
+          </datalist>
+        </div>
+      );
+    }
+
+    if (isLocked) {
+      return (
+        <div
+          className={`inline-flex items-center gap-1 text-[11px] font-mono whitespace-nowrap ${
+            custom ? 'bg-[#EEF2FF] text-[#4338CA] px-1.5 py-0.5 rounded font-medium' : 'text-[#475467]'
           }`}
-        />
-        <datalist id={listId}>
-          {reqSuggestions(kind, prod, activeProducts).map((o) => (
-            <option key={o.value} value={o.value} label={o.label} />
-          ))}
-        </datalist>
-      </div>
+        >
+          <span>YC: {displayValue || '—'}</span>
+        </div>
+      );
+    }
+
+    return (
+      <button
+        type="button"
+        onClick={() => setEditingReqCell(cellKey)}
+        title={
+          custom
+            ? 'YC riêng của dòng này — bấm để sửa'
+            : 'Đang theo danh mục SP — bấm để sửa'
+        }
+        className={`group inline-flex items-center gap-1 text-[11px] font-mono whitespace-nowrap rounded px-1 py-0.5 -mx-1 transition ${
+          custom
+            ? 'bg-[#EEF2FF] text-[#4338CA] font-medium hover:bg-[#E0E7FF]'
+            : displayValue
+              ? 'text-[#475467] hover:bg-[#F2F4F7]'
+              : 'text-[#98A2B3] hover:bg-[#F2F4F7]'
+        }`}
+      >
+        <span>YC: {displayValue || 'Chưa có'}</span>
+        <Pencil className="w-2.5 h-2.5 opacity-40 group-hover:opacity-100 shrink-0" />
+      </button>
     );
   };
 
+  const totalCastPcs = lines.reduce((sum, ln) => sum + (evalCastClusterPreview(ln.cast_qty_text) || 0), 0);
+
   return (
-    <div className="bg-white rounded-xl border border-[#EAECF0] shadow-[0_1px_2px_rgba(16,24,40,0.03)] p-4 sm:p-5 space-y-5">
+    <div className="bg-white rounded-xl border border-[#EAECF0] shadow-[0_1px_2px_rgba(16,24,40,0.03)] p-4 space-y-4">
       {headerBadgeEl &&
         createPortal(
           <>
@@ -501,17 +714,25 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
             {loadedReport ? (
               <span
                 className={`text-xs px-2.5 py-0.5 rounded-full font-medium inline-flex items-center gap-1.5 ${
-                  !isLocked
-                    ? 'bg-[#ECFDF3] text-[#027A48]'
-                    : 'bg-[#F2F4F7] text-[#475467]'
+                  isServerLocked
+                    ? 'bg-[#F2F4F7] text-[#475467]'
+                    : readOnlyView
+                      ? 'bg-[#EFF4FF] text-[#1D4ED8]'
+                      : 'bg-[#ECFDF3] text-[#027A48]'
                 }`}
               >
-                {!isLocked ? (
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#12B76A]" />
-                ) : (
+                {isServerLocked ? (
                   <Lock className="w-3 h-3 text-[#667085]" />
+                ) : readOnlyView ? (
+                  <Eye className="w-3 h-3" />
+                ) : (
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#12B76A]" />
                 )}
-                {!isLocked ? 'Đang mở sửa (<24h)' : 'Đã khóa sửa'}
+                {isServerLocked
+                  ? 'Đã khóa sửa'
+                  : readOnlyView
+                    ? 'Chỉ đọc'
+                    : 'Đang mở sửa (<24h)'}
               </span>
             ) : (
               <span className="text-xs px-2.5 py-0.5 rounded-full bg-[#FFFAEB] text-[#B54708] font-medium inline-flex items-center gap-1.5">
@@ -526,48 +747,41 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
       {headerActionsEl &&
         createPortal(
           <>
-            {loadedReport && !isLocked && (
-              <ShiftMoveControl
-                reportId={loadedReport.id}
-                reportDate={loadedReport.report_date}
-                shiftCode={loadedReport.shift_code}
-                shiftOptions={shiftOptions}
-                onMoved={(res) => {
-                  setLoadedReport({
-                    ...loadedReport,
-                    report_date: res.report_date,
-                    shift_code: res.shift_code,
-                    shift_label: res.shift_label,
-                  });
-                  onShiftContextChange(res.report_date, res.shift_code);
-                  setBanner({ type: 'ok', text: `Đã chuyển phiếu sang ${res.shift_label}.` });
-                }}
-              />
-            )}
-
             {loadedReport && (
               <button
                 type="button"
                 onClick={handleExportPng}
-                className="h-9 flex items-center gap-1.5 bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-[#344054] text-[13px] font-medium px-3.5 rounded-lg transition"
+                title="Xuất ảnh 13 cột gửi Zalo"
+                className="h-9 flex items-center gap-1.5 bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-[#344054] text-[13px] font-medium px-3 rounded-lg transition"
               >
-                <Download className="w-4 h-4 text-[#667085]" />
-                <span>Xuất ảnh 13 cột gửi Zalo</span>
+                <Download className="w-3.5 h-3.5 text-[#667085]" />
+                <span>Xuất ảnh Zalo</span>
               </button>
             )}
 
-            {!isLocked && (
+            {readOnlyView && loadedReport && !isServerLocked && onEnterEditMode ? (
               <button
                 type="button"
-                disabled={saving}
-                onClick={handleSave}
-                className="h-9 flex items-center gap-1.5 bg-[#4F46E5] hover:bg-[#4338CA] text-white text-[13px] font-semibold px-4 rounded-lg shadow-2xs transition disabled:opacity-50"
+                onClick={onEnterEditMode}
+                className="h-9 flex items-center gap-1.5 bg-[#4F46E5] hover:bg-[#4338CA] text-white text-[13px] font-semibold px-4 rounded-lg shadow-2xs transition"
               >
-                <Save className="w-3.5 h-3.5" />
-                <span>
-                  {saving ? 'Đang lưu...' : loadedReport ? 'Cập nhật BM.04.02' : 'Lưu báo cáo ca'}
-                </span>
+                <Pencil className="w-3.5 h-3.5" />
+                <span>Sửa nội dung</span>
               </button>
+            ) : (
+              !isLocked && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={handleSave}
+                  className="h-9 flex items-center gap-1.5 bg-[#4F46E5] hover:bg-[#4338CA] text-white text-[13px] font-semibold px-4 rounded-lg shadow-2xs transition disabled:opacity-50"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>
+                    {saving ? 'Đang lưu...' : loadedReport ? 'Cập nhật BM.04.02' : 'Lưu báo cáo ca'}
+                  </span>
+                </button>
+              )
             )}
           </>,
           headerActionsEl,
@@ -590,7 +804,7 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
         </div>
       )}
 
-      {isLocked && loadedReport && (
+      {isServerLocked && loadedReport && (
         <div className="bg-[#FFFAEB] border border-[#FEDF89] rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-[13px] text-[#B54708]">
           <span className="flex items-center gap-1.5 font-medium">
             <Lock className="w-4 h-4 text-[#F79009]" />
@@ -609,179 +823,119 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Khối 1: Nhóm Rót Chung Thùng */}
-      <div className="bg-[#F9FAFB] border border-[#EAECF0] rounded-xl p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="text-[13px] font-semibold text-[#101828] flex items-center gap-1.5">
-            <Layers className="w-4 h-4 text-[#4F46E5]" />
-            Nhóm thùng rót chung (tự áp dụng thông số cho các mã rót chung thùng)
-          </div>
-          {!isLocked && (
-            <button
-              type="button"
-              onClick={() =>
-                setPourGroups([
-                  ...pourGroups,
-                  {
-                    group_code: `THUNG-${pourGroups.length + 1}`,
-                    vacuum_actual_min_kgcm2: '',
-                    vacuum_actual_max_kgcm2: '',
-                    pour_temp_c: '',
-                    pour_weight_kg: '',
-                    pour_time_s: '',
-                    pour_start_at: '',
-                  },
-                ])
-              }
-              className="h-8 px-3 rounded-lg bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-xs font-medium text-[#344054] flex items-center gap-1 transition"
-            >
-              <Plus className="w-3.5 h-3.5 text-[#4F46E5]" /> Thêm thùng rót chung
-            </button>
-          )}
+      {/* Thanh công cụ đầu bảng: tóm tắt dòng + thao tác đồng bộ/tiện ích */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 pb-1">
+        <div className="flex items-center gap-2">
+          <h2 className="text-[14px] font-bold text-[#101828]">Chi tiết mẻ đúc</h2>
+          <span className="px-2 py-0.5 rounded-full bg-[#F2F4F7] border border-[#EAECF0] text-[11.5px] font-semibold text-[#475467] tabular-nums">
+            {lines.length} dòng · {totalCastPcs} SP
+          </span>
         </div>
 
-        {pourGroups.length > 0 && (
-          <div className="grid grid-cols-1 gap-2">
-            {pourGroups.map((pg, idx) => {
-              const wt = numOrNull(pg.pour_weight_kg);
-              const tm = numOrNull(pg.pour_time_s);
-              const spd = wt && tm && tm > 0 ? (wt / tm).toFixed(1) : '—';
-              return (
-                <div
-                  key={idx}
-                  className="grid grid-cols-2 md:grid-cols-8 gap-2.5 bg-white p-3 rounded-lg border border-[#EAECF0] items-end text-xs"
-                >
-                  <div>
-                    <label className="block text-[11px] font-medium text-[#475467] mb-1">Mã thùng chung</label>
-                    <input
-                      disabled={isLocked}
-                      value={pg.group_code}
-                      onChange={(e) => {
-                        const next = [...pourGroups];
-                        next[idx] = { ...pg, group_code: e.target.value };
-                        setPourGroups(next);
-                      }}
-                      className="h-8 w-full bg-white border border-[#D0D5DD] rounded-lg px-2.5 font-mono font-semibold text-[#101828] focus:outline-none focus:border-[#4F46E5]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-[#475467] mb-1">Áp min (kg/cm²)</label>
-                    <input
-                      disabled={isLocked}
-                      value={pg.vacuum_actual_min_kgcm2}
-                      placeholder="0.48"
-                      onChange={(e) => {
-                        const next = [...pourGroups];
-                        next[idx] = { ...pg, vacuum_actual_min_kgcm2: e.target.value };
-                        setPourGroups(next);
-                      }}
-                      className="h-8 w-full bg-white border border-[#D0D5DD] rounded-lg px-2.5 font-mono text-[#101828] focus:outline-none focus:border-[#4F46E5]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-[#475467] mb-1">Áp max (kg/cm²)</label>
-                    <input
-                      disabled={isLocked}
-                      value={pg.vacuum_actual_max_kgcm2}
-                      placeholder="0.60"
-                      onChange={(e) => {
-                        const next = [...pourGroups];
-                        next[idx] = { ...pg, vacuum_actual_max_kgcm2: e.target.value };
-                        setPourGroups(next);
-                      }}
-                      className="h-8 w-full bg-white border border-[#D0D5DD] rounded-lg px-2.5 font-mono text-[#101828] focus:outline-none focus:border-[#4F46E5]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-[#475467] mb-1">Nhiệt rót (°C)</label>
-                    <input
-                      disabled={isLocked}
-                      value={pg.pour_temp_c}
-                      onChange={(e) => {
-                        const next = [...pourGroups];
-                        next[idx] = { ...pg, pour_temp_c: e.target.value };
-                        setPourGroups(next);
-                      }}
-                      className="h-8 w-full bg-white border border-[#D0D5DD] rounded-lg px-2.5 font-mono text-[#101828] focus:outline-none focus:border-[#4F46E5]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-[#475467] mb-1">KL nước thép (kg)</label>
-                    <input
-                      disabled={isLocked}
-                      value={pg.pour_weight_kg}
-                      onChange={(e) => {
-                        const next = [...pourGroups];
-                        next[idx] = { ...pg, pour_weight_kg: e.target.value };
-                        setPourGroups(next);
-                      }}
-                      className="h-8 w-full bg-white border border-[#D0D5DD] rounded-lg px-2.5 font-mono text-[#101828] focus:outline-none focus:border-[#4F46E5]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-[#475467] mb-1">TG rót (giây)</label>
-                    <input
-                      disabled={isLocked}
-                      value={pg.pour_time_s}
-                      onChange={(e) => {
-                        const next = [...pourGroups];
-                        next[idx] = { ...pg, pour_time_s: e.target.value };
-                        setPourGroups(next);
-                      }}
-                      className="h-8 w-full bg-white border border-[#D0D5DD] rounded-lg px-2.5 font-mono text-[#101828] focus:outline-none focus:border-[#4F46E5]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-[#475467] mb-1">Vận tốc tự tính</label>
-                    <div className="h-8 px-2.5 bg-[#F9FAFB] border border-[#EAECF0] rounded-lg flex items-center font-mono font-semibold text-[#344054]">
-                      {spd} kg/s
-                    </div>
-                  </div>
-                  <div className="flex justify-end">
-                    {!isLocked && (
-                      <button
-                        type="button"
-                        onClick={() => setPourGroups(pourGroups.filter((_, i) => i !== idx))}
-                        className="h-8 w-8 inline-flex items-center justify-center text-[#667085] hover:text-[#B42318] hover:bg-[#FEF3F2] rounded-lg transition"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
+        {!isLocked && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {shiftInfo && (
+              <button
+                type="button"
+                onClick={() => setPlanImportOpen(true)}
+                className="h-8 flex items-center gap-1.5 bg-[#EEF2FF] border border-[#C7D2FE] hover:bg-[#E0E7FF] text-[#4338CA] text-xs font-semibold px-2.5 rounded-lg transition"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>Import KH đúc</span>
+              </button>
+            )}
+
+            {shiftInfo && (
+              <button
+                type="button"
+                disabled={syncingLfc}
+                onClick={handleSyncShiftLfc}
+                title="Lấy dữ liệu ThingsBoard & Tạo BC"
+                className="h-8 flex items-center gap-1.5 bg-[#ECFDF3] border border-[#ABEFC6] hover:bg-[#D1FADF] text-[#027A48] text-xs font-semibold px-2.5 rounded-lg transition disabled:opacity-50"
+              >
+                <Flame className="w-3.5 h-3.5" />
+                <span>{syncingLfc ? 'Đang lấy...' : 'Đồng bộ ThingsBoard'}</span>
+              </button>
+            )}
+
+            {loadedReport && (
+              <button
+                type="button"
+                disabled={rematchingVac}
+                onClick={handleRematchVacuum}
+                className="h-8 flex items-center gap-1.5 bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-[#344054] text-xs font-medium px-2.5 rounded-lg transition disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 text-[#4F46E5] ${rematchingVac ? 'animate-spin' : ''}`}
+                />
+                <span>{rematchingVac ? 'Đang khớp...' : 'Khớp chân không'}</span>
+              </button>
+            )}
+
+            {loadedReport && (
+              <ShiftMoveControl
+                compact
+                reportId={loadedReport.id}
+                reportDate={loadedReport.report_date}
+                shiftCode={loadedReport.shift_code}
+                shiftOptions={shiftOptions}
+                onMoved={(res) => {
+                  setLoadedReport({
+                    ...loadedReport,
+                    report_date: res.report_date,
+                    shift_code: res.shift_code,
+                    shift_label: res.shift_label,
+                  });
+                  onShiftContextChange(res.report_date, res.shift_code);
+                  setBanner({ type: 'ok', text: `Đã chuyển phiếu sang ${res.shift_label}.` });
+                }}
+              />
+            )}
+
+            {canProposeProduct && onToggleProposeForm && (
+              <button
+                type="button"
+                onClick={onToggleProposeForm}
+                className={`h-8 flex items-center gap-1.5 border px-2.5 rounded-lg text-xs font-medium transition ${
+                  showProposeForm
+                    ? 'bg-[#EEF2FF] border-[#C7D2FE] text-[#4338CA]'
+                    : 'bg-white border-[#D0D5DD] hover:bg-[#F9FAFB] text-[#344054]'
+                }`}
+              >
+                <PlusCircle className="w-3.5 h-3.5 text-[#4F46E5] shrink-0" />
+                <span>Đề xuất SP mới</span>
+              </button>
+            )}
           </div>
         )}
       </div>
 
-      {/* Khối 2: Bảng nhập chuẩn BM.KTCN.04.02 đồng bộ XBuddy UI */}
+      {/* Bảng nhập chuẩn BM.KTCN.04.02 đồng bộ XBuddy UI */}
       <div className="overflow-x-auto border border-[#EAECF0] rounded-xl">
         <table className="w-full text-xs border-collapse bg-white">
           <thead>
             <tr className="bg-[#F9FAFB] border-b border-[#EAECF0] text-[12px] font-semibold text-[#475467]">
-              <th className="p-2.5 font-semibold text-center w-10">TT</th>
-              <th className="p-2.5 font-semibold text-left">Sản phẩm &amp; Mác thép</th>
-              <th className="p-2.5 font-semibold text-left">Thùng chung</th>
-              <th className="p-2.5 font-semibold text-center">SL đúc (Chùm → Cái)</th>
-              <th className="p-2.5 font-semibold text-left">Áp suất (YC vs Thực tế)</th>
-              <th className="p-2.5 font-semibold text-left">Nhiệt độ rót (°C)</th>
-              <th className="p-2.5 font-semibold text-left">Vận tốc rót (kg/s)</th>
-              <th className="p-2.5 font-semibold text-left">Ghi chú hiện tượng &amp; Ảnh</th>
-              <th className="p-2.5 font-semibold text-center w-10">Xóa</th>
+              <th className="p-2 font-semibold text-center w-9">TT</th>
+              <th className="p-2 font-semibold text-left">Sản phẩm &amp; Mác thép</th>
+              <th className="p-2 font-semibold text-center w-[88px]">SL đúc</th>
+              <th className="p-2 font-semibold text-left">Áp suất (kg/cm²)</th>
+              <th className="p-2 font-semibold text-left">Nhiệt độ (°C)</th>
+              <th className="p-2 font-semibold text-left">Vận tốc rót (kg/s)</th>
+              <th className="p-2 font-semibold text-left">Ghi chú &amp; Ảnh</th>
+              <th className="p-2 font-semibold text-center w-9">Xóa</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[#F2F4F7] bg-white">
             {lines.map((ln, idx) => {
               const eff = computeEffectiveLinePreview(ln);
               const totalPcs = evalCastClusterPreview(ln.cast_qty_text);
-              const usingGroup = Boolean(ln.pour_group_code.trim());
+              const usingGroup = Boolean(ln.pour_group_code.trim() && !ln.lfc_flask_id);
               return (
                 <tr key={idx} className="bg-white hover:bg-[#F9FAFB]/60 align-top transition-colors">
-                  <td className="p-2.5 text-center font-semibold text-[#667085] tabular-nums">
+                  <td className="p-2 text-center font-semibold text-[#667085] tabular-nums pt-3">
                     {idx + 1}
                   </td>
-                  <td className="p-2.5 min-w-[210px] space-y-1.5">
+                  <td className="p-2 min-w-[195px] w-[22%] space-y-1.5">
                     <select
                       disabled={isLocked}
                       value={ln.product_id}
@@ -805,45 +959,19 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
                       ))}
                     </select>
                     {eff.prod && (
-                      <div className="text-[11px] text-[#667085]">
+                      <div className="text-[11px] text-[#667085] truncate">
                         KH: <strong className="text-[#344054] font-medium">{eff.prod.customer?.code}</strong> · Mác:{' '}
                         <strong className="text-[#344054] font-medium">{eff.prod.steel_grade}</strong>
                       </div>
                     )}
-                    <input
-                      disabled={isLocked}
-                      value={ln.heat_code}
-                      placeholder="Mã mẻ (VD: ME-1024-A)"
-                      onChange={(e) => {
-                        const next = [...lines];
-                        next[idx] = { ...ln, heat_code: e.target.value };
-                        setLines(next);
-                      }}
-                      className="h-8 w-full bg-white border border-[#D0D5DD] rounded-lg px-2 font-mono text-[11px] text-[#101828] placeholder:text-[#98A2B3] focus:outline-none focus:border-[#4F46E5]"
-                    />
+                    {ln.plan_hint && (
+                      <div className="px-2 py-0.5 rounded bg-[#EEF2FF] text-[#4338CA] font-mono text-[10.5px] font-semibold inline-block">
+                        {ln.plan_hint}
+                      </div>
+                    )}
                   </td>
 
-                  <td className="p-2.5 min-w-[125px]">
-                    <select
-                      disabled={isLocked}
-                      value={ln.pour_group_code}
-                      onChange={(e) => {
-                        const next = [...lines];
-                        next[idx] = { ...ln, pour_group_code: e.target.value };
-                        setLines(next);
-                      }}
-                      className="h-8 w-full border border-[#D0D5DD] rounded-lg px-2 bg-white font-mono text-[11px] text-[#101828] focus:outline-none focus:border-[#4F46E5]"
-                    >
-                      <option value="">-- Rót riêng --</option>
-                      {pourGroups.map((pg, i) => (
-                        <option key={i} value={pg.group_code}>
-                          {pg.group_code}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-
-                  <td className="p-2.5 min-w-[120px] space-y-1">
+                  <td className="p-2 w-[88px] space-y-1">
                     <input
                       disabled={isLocked}
                       value={ln.cast_qty_text}
@@ -853,17 +981,16 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
                         next[idx] = { ...ln, cast_qty_text: e.target.value };
                         setLines(next);
                       }}
-                      className="h-8 w-full bg-white border border-[#D0D5DD] rounded-lg px-2 font-mono font-semibold text-center text-[#101828] placeholder:text-[#98A2B3] focus:outline-none focus:border-[#4F46E5]"
+                      className="h-8 w-full bg-white border border-[#D0D5DD] rounded-lg px-1.5 font-mono font-semibold text-center text-[#101828] placeholder:text-[#98A2B3] focus:outline-none focus:border-[#4F46E5]"
                     />
                     <div className="text-center text-[11px] font-medium text-[#475467] tabular-nums">
                       = {totalPcs ?? '?'} SP
                     </div>
                   </td>
 
-                  <td className="p-2.5 min-w-[175px] space-y-1.5">
-                    {renderReqInput(idx, ln, 'vac', eff.prod)}
+                  <td className="p-2 min-w-[144px] w-[15%] space-y-1">
                     {!usingGroup ? (
-                      <div className="flex gap-1.5">
+                      <div className="flex gap-1">
                         <input
                           disabled={isLocked}
                           placeholder="Min"
@@ -873,7 +1000,7 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
                             next[idx] = { ...ln, vacuum_actual_min_kgcm2: e.target.value };
                             setLines(next);
                           }}
-                          className="h-8 w-1/2 bg-white border border-[#D0D5DD] rounded-lg px-2 font-mono text-[#101828] placeholder:text-[#98A2B3] focus:outline-none focus:border-[#4F46E5]"
+                          className="h-8 w-1/2 bg-white border border-[#D0D5DD] rounded-lg px-1.5 font-mono text-[#101828] placeholder:text-[#98A2B3] focus:outline-none focus:border-[#4F46E5]"
                         />
                         <input
                           disabled={isLocked}
@@ -884,12 +1011,15 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
                             next[idx] = { ...ln, vacuum_actual_max_kgcm2: e.target.value };
                             setLines(next);
                           }}
-                          className="h-8 w-1/2 bg-white border border-[#D0D5DD] rounded-lg px-2 font-mono text-[#101828] placeholder:text-[#98A2B3] focus:outline-none focus:border-[#4F46E5]"
+                          className="h-8 w-1/2 bg-white border border-[#D0D5DD] rounded-lg px-1.5 font-mono text-[#101828] placeholder:text-[#98A2B3] focus:outline-none focus:border-[#4F46E5]"
                         />
                       </div>
                     ) : (
-                      <div className="text-[11px] text-[#475467]">Theo thùng {ln.pour_group_code}</div>
+                      <div className="h-8 flex items-center text-[11px] text-[#475467]">
+                        Theo thùng {ln.pour_group_code}
+                      </div>
                     )}
+                    {renderReqInput(idx, ln, 'vac', eff.prod)}
                     <div
                       className={`font-mono text-[11px] ${
                         eff.vacBad ? 'font-bold text-[#B42318]' : 'font-medium text-[#344054]'
@@ -897,23 +1027,55 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
                     >
                       TT: {fmtNegVac(eff.vmin, eff.vmax)} {eff.vacBad && '(Vượt ngưỡng)'}
                     </div>
+                    {ln.vacuum_batch_id && (
+                      <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                        {ln.flask_no && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#EEF2FF] text-[#4338CA] font-mono text-[10.5px] font-semibold">
+                            Thùng #{ln.flask_no}
+                            {ln.pump_code ? ` · Bơm ${ln.pump_code}` : ''}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setChartTarget({
+                              batchId: ln.vacuum_batch_id!,
+                              startAt: ln.vacuum_window_start_at,
+                              endAt: ln.vacuum_window_end_at,
+                              specMin: eff.prod?.vacuum_min_kgcm2 ?? null,
+                              specMax: eff.prod?.vacuum_max_kgcm2 ?? null,
+                              title: `${eff.prod?.code || ''} — ${eff.prod?.name || ''} (Thùng #${ln.flask_no ?? '?'})`,
+                            })
+                          }
+                          className="h-6 px-2 rounded-md bg-white border border-[#C7D2FE] hover:bg-[#EEF2FF] text-[#4338CA] text-[11px] font-semibold inline-flex items-center gap-1"
+                        >
+                          <Activity className="w-3 h-3" />
+                          Biểu đồ 1 Hz
+                        </button>
+                      </div>
+                    )}
                   </td>
 
-                  <td className="p-2.5 min-w-[140px] space-y-1.5">
-                    {renderReqInput(idx, ln, 'temp', eff.prod)}
+                  <td className="p-2 min-w-[122px] w-[12%] space-y-1">
                     {!usingGroup && (
-                      <input
-                        disabled={isLocked}
-                        placeholder="°C"
-                        value={ln.pour_temp_actual_c}
-                        onChange={(e) => {
-                          const next = [...lines];
-                          next[idx] = { ...ln, pour_temp_actual_c: e.target.value };
-                          setLines(next);
-                        }}
-                        className="h-8 w-full bg-white border border-[#D0D5DD] rounded-lg px-2 font-mono text-[#101828] placeholder:text-[#98A2B3] focus:outline-none focus:border-[#4F46E5]"
-                      />
+                      <div className="flex items-center h-8 bg-white border border-[#D0D5DD] rounded-lg overflow-hidden focus-within:border-[#4F46E5]">
+                        <input
+                          disabled={isLocked}
+                          placeholder="Nhiệt"
+                          value={ln.pour_temp_actual_c}
+                          onChange={(e) => {
+                            const next = [...lines];
+                            next[idx] = { ...ln, pour_temp_actual_c: e.target.value };
+                            setLines(next);
+                          }}
+                          className="h-full w-full min-w-0 bg-white px-2 font-mono text-[#101828] placeholder:text-[#98A2B3] focus:outline-none"
+                        />
+                        <span className="pr-2 text-[11px] font-medium text-[#667085] shrink-0">
+                          °C
+                        </span>
+                      </div>
                     )}
+                    {renderReqInput(idx, ln, 'temp', eff.prod)}
                     <div
                       className={`font-mono text-[11px] ${
                         eff.tempBad ? 'font-bold text-[#B42318]' : 'font-medium text-[#344054]'
@@ -923,34 +1085,80 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
                     </div>
                   </td>
 
-                  <td className="p-2.5 min-w-[160px] space-y-1.5">
-                    {renderReqInput(idx, ln, 'speed', eff.prod)}
+                  <td className="p-2 min-w-[188px] w-[19%] space-y-1">
                     {!usingGroup && (
-                      <div className="flex gap-1.5">
-                        <input
-                          disabled={isLocked}
-                          placeholder="kg"
-                          value={ln.pour_weight_kg}
-                          onChange={(e) => {
-                            const next = [...lines];
-                            next[idx] = { ...ln, pour_weight_kg: e.target.value };
-                            setLines(next);
-                          }}
-                          className="h-8 w-1/2 bg-white border border-[#D0D5DD] rounded-lg px-2 font-mono text-[#101828] placeholder:text-[#98A2B3] focus:outline-none focus:border-[#4F46E5]"
-                        />
-                        <input
-                          disabled={isLocked}
-                          placeholder="giây"
-                          value={ln.pour_time_s}
-                          onChange={(e) => {
-                            const next = [...lines];
-                            next[idx] = { ...ln, pour_time_s: e.target.value };
-                            setLines(next);
-                          }}
-                          className="h-8 w-1/2 bg-white border border-[#D0D5DD] rounded-lg px-2 font-mono text-[#101828] placeholder:text-[#98A2B3] focus:outline-none focus:border-[#4F46E5]"
-                        />
+                      <div className="space-y-1">
+                        <div className="flex gap-1">
+                          <div className="flex items-center h-8 w-1/2 bg-white border border-[#D0D5DD] rounded-lg overflow-hidden focus-within:border-[#4F46E5]">
+                            <input
+                              disabled={isLocked}
+                              placeholder="KL"
+                              title="Khối lượng nước thép (kg)"
+                              value={ln.pour_weight_kg}
+                              onChange={(e) => {
+                                const next = [...lines];
+                                next[idx] = { ...ln, pour_weight_kg: e.target.value };
+                                setLines(next);
+                              }}
+                              className="h-full w-full min-w-0 bg-white px-1.5 font-mono text-[#101828] placeholder:text-[#98A2B3] focus:outline-none"
+                            />
+                            <span className="pr-1.5 text-[11px] font-medium text-[#667085] shrink-0">
+                              kg
+                            </span>
+                          </div>
+                          <div className="flex items-center h-8 w-1/2 bg-white border border-[#D0D5DD] rounded-lg overflow-hidden focus-within:border-[#4F46E5]">
+                            <input
+                              disabled={isLocked}
+                              placeholder="TG"
+                              title="Thời gian rót (giây)"
+                              value={ln.pour_time_s}
+                              onChange={(e) => {
+                                const next = [...lines];
+                                next[idx] = { ...ln, pour_time_s: e.target.value };
+                                setLines(next);
+                              }}
+                              className="h-full w-full min-w-0 bg-white px-1.5 font-mono text-[#101828] placeholder:text-[#98A2B3] focus:outline-none"
+                            />
+                            <span className="pr-1.5 text-[11px] font-medium text-[#667085] shrink-0">
+                              s
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex gap-1">
+                          <input
+                            disabled={isLocked}
+                            placeholder="HH:MM:SS"
+                            title="Nhập Giờ rót (VD: 22:15:10) để đồng bộ ThingsBoard tự động"
+                            value={ln.pour_start_at}
+                            onChange={(e) => {
+                              const next = [...lines];
+                              next[idx] = { ...ln, pour_start_at: e.target.value };
+                              setLines(next);
+                            }}
+                            className="h-7 flex-1 min-w-0 bg-white border border-[#D0D5DD] rounded-lg px-2 font-mono text-[11px] text-[#101828] placeholder:text-[#98A2B3] focus:outline-none focus:border-[#4F46E5]"
+                          />
+                          <select
+                            disabled={isLocked}
+                            value={ln.pump_code ?? ''}
+                            onChange={(e) => {
+                              const next = [...lines];
+                              next[idx] = {
+                                ...ln,
+                                pump_code: e.target.value ? Number(e.target.value) : null,
+                              };
+                              setLines(next);
+                            }}
+                            title="Chọn Hệ Bơm (Auto tự nhận diện bơm đang hút)"
+                            className="h-7 w-[70px] bg-white border border-[#D0D5DD] rounded-lg px-1 font-mono text-[11px] text-[#344054]"
+                          >
+                            <option value="">Auto</option>
+                            <option value="1">Bơm 1</option>
+                            <option value="2">Bơm 2</option>
+                          </select>
+                        </div>
                       </div>
                     )}
+                    {renderReqInput(idx, ln, 'speed', eff.prod)}
                     <div
                       className={`font-mono text-[11px] ${
                         eff.spdBad ? 'font-bold text-[#B42318]' : 'font-medium text-[#344054]'
@@ -960,7 +1168,7 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
                     </div>
                   </td>
 
-                  <td className="p-2.5 min-w-[220px] space-y-1.5">
+                  <td className="p-2 min-w-[165px] w-[18%] space-y-1.5">
                     <textarea
                       disabled={isLocked}
                       rows={2}
@@ -971,7 +1179,7 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
                         next[idx] = { ...ln, anomaly_note: e.target.value };
                         setLines(next);
                       }}
-                      className="w-full bg-white border border-[#D0D5DD] rounded-lg px-2.5 py-1.5 text-xs text-[#101828] placeholder:text-[#98A2B3] focus:outline-none focus:border-[#4F46E5]"
+                      className="w-full bg-white border border-[#D0D5DD] rounded-lg px-2 py-1.5 text-xs text-[#101828] placeholder:text-[#98A2B3] focus:outline-none focus:border-[#4F46E5]"
                     />
                     {ln.id && !isLocked && (
                       <label className="h-7 px-2.5 rounded-lg border border-[#D0D5DD] hover:bg-[#F9FAFB] bg-white inline-flex items-center gap-1 text-[11px] font-medium text-[#344054] cursor-pointer transition">
@@ -988,11 +1196,12 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
                     )}
                   </td>
 
-                  <td className="p-2.5 text-center">
+                  <td className="p-2 text-center pt-2">
                     {!isLocked && lines.length > 1 && (
                       <button
                         type="button"
                         onClick={() => setLines(lines.filter((_, i) => i !== idx))}
+                        title="Xóa dòng này"
                         className="h-8 w-8 inline-flex items-center justify-center text-[#667085] hover:text-[#B42318] hover:bg-[#FEF3F2] rounded-lg transition"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -1015,7 +1224,7 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
                 ...lines,
                 {
                   product_id: activeProducts[0]?.id || 0,
-                  pour_group_code: pourGroups[0]?.group_code || '',
+                  pour_group_code: '',
                   heat_code: '',
                   cast_qty_text: '',
                   vacuum_actual_min_kgcm2: '',
@@ -1036,14 +1245,42 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
             <Plus className="w-4 h-4 text-[#4F46E5]" /> Thêm dòng sản phẩm đúc
           </button>
 
-          <input
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder="Ghi chú chung ca đúc (lò nấu, cát tuần hoàn, thiết bị hút chân không)..."
-            className="h-9 flex-1 min-w-[260px] bg-white border border-[#D0D5DD] rounded-lg px-3 text-[13px] text-[#101828] placeholder:text-[#98A2B3] focus:outline-none focus:border-[#4F46E5]"
-          />
+          <div className="flex items-center h-9 w-full sm:flex-1 sm:min-w-[260px] bg-white border border-[#D0D5DD] rounded-lg overflow-hidden focus-within:border-[#4F46E5]">
+            <span className="h-full px-3 bg-[#F9FAFB] border-r border-[#EAECF0] flex items-center text-[12px] font-semibold text-[#475467] shrink-0">
+              Ghi chú ca
+            </span>
+            <input
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Lò nấu, cát tuần hoàn, thiết bị hút chân không..."
+              className="h-full w-full min-w-0 bg-white px-3 text-[13px] text-[#101828] placeholder:text-[#98A2B3] focus:outline-none"
+            />
+          </div>
         </div>
       )}
+
+      <VacuumCurveModal
+        open={Boolean(chartTarget)}
+        batchId={chartTarget?.batchId ?? null}
+        highlightStartAt={chartTarget?.startAt}
+        highlightEndAt={chartTarget?.endAt}
+        specMinKgcm2={chartTarget?.specMin}
+        specMaxKgcm2={chartTarget?.specMax}
+        titleHint={chartTarget?.title}
+        onClose={() => setChartTarget(null)}
+      />
+
+      <BM0402CastingPlanImportModal
+        open={planImportOpen}
+        reportDate={shiftInfo?.report_date || new Date().toISOString().slice(0, 10)}
+        shiftCode={shiftInfo?.shift_code || 'DUC1_CA_DEM'}
+        activeProducts={activeProducts}
+        hasExistingNonEmptyLines={lines.some(
+          (l) => Boolean(l.id || l.cast_qty_text.trim() || l.pour_weight_kg.trim()),
+        )}
+        onClose={() => setPlanImportOpen(false)}
+        onApplyPlanRows={handleApplyPlanRows}
+      />
     </div>
   );
 };

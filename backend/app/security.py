@@ -1,4 +1,7 @@
 from datetime import UTC, datetime, timedelta
+import hashlib
+import hmac
+import secrets
 from typing import Annotated
 
 import jwt
@@ -360,12 +363,96 @@ PERMISSION_DEFINITIONS: list[dict[str, object]] = [
             "ADMIN": True,
         },
     },
+    {
+        "key": "lfc_ops.view",
+        "module": "Đúc 1 LFC & Chân không",
+        "label": "Xem kế hoạch đúc, rung chèn LFC, bãi rót & biểu đồ chân không 1 Hz",
+        "defaults": {
+            "PHAN_XUONG": True,
+            "PHONG_KSCL": True,
+            "QT_DU_LIEU_NCCN": True,
+            "KY_SU_NCCN": True,
+            "GIAM_DOC_KY_THUAT": True,
+            "BAN_GIAM_DOC": True,
+            "ADMIN": True,
+        },
+    },
+    {
+        "key": "lfc_ops.operate",
+        "module": "Đúc 1 LFC & Chân không",
+        "label": "Import kế hoạch đúc, xếp thùng rung chèn & thao tác bấm giờ bãi rót LFC",
+        "defaults": {
+            "PHAN_XUONG": True,
+            "PHONG_KSCL": False,
+            "QT_DU_LIEU_NCCN": True,
+            "KY_SU_NCCN": True,
+            "GIAM_DOC_KY_THUAT": False,
+            "BAN_GIAM_DOC": False,
+            "ADMIN": True,
+        },
+    },
 ]
 
 ALL_ROLE_CODES = {r["code"] for r in ROLE_DEFINITIONS}
 ALL_PERMISSION_KEYS = {str(p["key"]) for p in PERMISSION_DEFINITIONS}
 
 bearer_scheme = HTTPBearer(auto_error=False)
+
+PASSWORD_HASH_SCHEME = "pbkdf2_sha256"
+PASSWORD_HASH_ITERATIONS = 600_000
+MIN_PASSWORD_LENGTH = 6
+MAX_PASSWORD_LENGTH = 128
+
+
+def validate_password_strength(raw_password: str) -> str:
+    """Kiểm tra độ dài hợp lệ của mật khẩu người dùng."""
+    if not raw_password or not raw_password.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Mật khẩu không được để trống.",
+        )
+    if len(raw_password) < MIN_PASSWORD_LENGTH:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Mật khẩu phải có ít nhất {MIN_PASSWORD_LENGTH} ký tự.",
+        )
+    if len(raw_password) > MAX_PASSWORD_LENGTH:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Mật khẩu không được vượt quá {MAX_PASSWORD_LENGTH} ký tự.",
+        )
+    return raw_password
+
+
+def hash_password(password: str, iterations: int = PASSWORD_HASH_ITERATIONS) -> str:
+    """Băm mật khẩu bằng PBKDF2-HMAC-SHA256 với salt ngẫu nhiên 16 byte."""
+    salt = secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
+    return f"{PASSWORD_HASH_SCHEME}${iterations}${salt.hex()}${dk.hex()}"
+
+
+def verify_password(password: str, stored_hash: str | None) -> bool:
+    """Kiểm tra mật khẩu khớp với chuỗi băm PBKDF2 đã lưu."""
+    if not stored_hash or not password:
+        return False
+    parts = stored_hash.split("$")
+    if len(parts) != 4:
+        return False
+    scheme, iter_str, salt_hex, hash_hex = parts
+    if scheme != PASSWORD_HASH_SCHEME:
+        return False
+    try:
+        iterations = int(iter_str)
+        salt = bytes.fromhex(salt_hex)
+        expected_dk = bytes.fromhex(hash_hex)
+    except ValueError:
+        return False
+    if iterations <= 0:
+        return False
+    candidate_dk = hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), salt, iterations
+    )
+    return hmac.compare_digest(candidate_dk, expected_dk)
 
 
 def create_access_token(user: User, expires_hours: int = 24 * 7) -> str:

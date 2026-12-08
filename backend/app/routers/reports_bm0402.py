@@ -20,6 +20,7 @@ from app.database import get_db
 from app.models import (
     Attachment,
     DailyReport,
+    LfcFlaskCluster,
     PourGroup,
     Product,
     ReportLine,
@@ -91,6 +92,7 @@ def _bm0402_query_options():
         selectinload(DailyReport.lines)
         .selectinload(ReportLine.product)
         .selectinload(Product.aliases),
+        selectinload(DailyReport.lines).selectinload(ReportLine.lfc_clusters),
         selectinload(DailyReport.lines).selectinload(ReportLine.line_attachments),
     ]
 
@@ -131,6 +133,7 @@ def _populate_bm0402_lines(
     lines_in: list[BM0402LineIn],
     actor_email: str,
     preserved_atts_by_old_line_id: dict[int, list[Attachment]] | None = None,
+    preserved_lfc_by_old_line_id: dict[int, dict[str, Any]] | None = None,
 ) -> None:
     if not lines_in:
         raise HTTPException(
@@ -233,6 +236,11 @@ def _populate_bm0402_lines(
             pour_speed_actual_kgs=spd_kgs,
         )
 
+        pres_lfc = (
+            preserved_lfc_by_old_line_id.pop(line_in.id, None)
+            if (preserved_lfc_by_old_line_id and line_in.id)
+            else None
+        )
         new_line = ReportLine(
             daily_report_id=report.id,
             line_no=idx,
@@ -254,10 +262,46 @@ def _populate_bm0402_lines(
             req_speed_text=req_spd,
             has_spec_violation=any(flags.values()),
             violation_flags_json=flags,
+            vacuum_batch_id=(
+                line_in.vacuum_batch_id
+                if line_in.vacuum_batch_id is not None
+                else (pres_lfc["vacuum_batch_id"] if pres_lfc else None)
+            ),
+            vacuum_window_start_at=(
+                line_in.vacuum_window_start_at
+                or (pres_lfc["vacuum_window_start_at"] if pres_lfc else None)
+            ),
+            vacuum_window_end_at=(
+                line_in.vacuum_window_end_at
+                or (pres_lfc["vacuum_window_end_at"] if pres_lfc else None)
+            ),
+            flask_no=(
+                line_in.flask_no
+                if line_in.flask_no is not None
+                else (pres_lfc["flask_no"] if pres_lfc else None)
+            ),
+            pump_code=(
+                line_in.pump_code
+                if line_in.pump_code is not None
+                else (pres_lfc["pump_code"] if pres_lfc else None)
+            ),
+            lfc_flask_id=(
+                line_in.lfc_flask_id
+                if line_in.lfc_flask_id is not None
+                else (pres_lfc["lfc_flask_id"] if pres_lfc else None)
+            ),
+            lfc_line_key=(
+                line_in.lfc_line_key
+                or (pres_lfc["lfc_line_key"] if pres_lfc else None)
+            ),
             created_by=actor_email,
         )
         db.add(new_line)
         db.flush()
+
+        if pres_lfc and pres_lfc.get("clusters"):
+            for cl in pres_lfc["clusters"]:
+                cl.report_line_id = new_line.id
 
         if (
             preserved_atts_by_old_line_id
@@ -433,9 +477,27 @@ def update_bm0402_report(
     is_override = enforce_report_edit_permission(db, user=actor, report=report)
 
     preserved: dict[int, list[Attachment]] = {}
+    preserved_lfc: dict[int, dict[str, Any]] = {}
     for old_line in report.lines:
         if old_line.line_attachments:
             preserved[old_line.id] = list(old_line.line_attachments)
+        if (
+            old_line.vacuum_batch_id is not None
+            or old_line.lfc_flask_id is not None
+            or old_line.lfc_clusters
+        ):
+            preserved_lfc[old_line.id] = {
+                "vacuum_batch_id": old_line.vacuum_batch_id,
+                "vacuum_window_start_at": old_line.vacuum_window_start_at,
+                "vacuum_window_end_at": old_line.vacuum_window_end_at,
+                "flask_no": old_line.flask_no,
+                "pump_code": old_line.pump_code,
+                "lfc_flask_id": old_line.lfc_flask_id,
+                "lfc_line_key": old_line.lfc_line_key,
+                "clusters": list(old_line.lfc_clusters),
+            }
+            for cl in old_line.lfc_clusters:
+                cl.report_line_id = None
 
     report.reporter_name = payload.reporter_name.strip()
     report.notes = payload.notes
@@ -453,6 +515,7 @@ def update_bm0402_report(
         lines_in=payload.lines,
         actor_email=actor.email,
         preserved_atts_by_old_line_id=preserved,
+        preserved_lfc_by_old_line_id=preserved_lfc,
     )
     db.expire(report, ["lines", "pour_groups"])
     record_audit_log(

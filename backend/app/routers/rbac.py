@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -7,10 +8,12 @@ from sqlalchemy.orm import Session, joinedload
 from app.database import get_db
 from app.models import AuditLog, RolePermission, User
 from app.schemas import (
+    AdminResetPasswordRequest,
     AuditLogOut,
     BulkPermissionUpdateRequest,
     UserCreateUpdate,
     UserOut,
+    UserStatusUpdate,
 )
 from app.security import (
     ALL_PERMISSION_KEYS,
@@ -18,7 +21,9 @@ from app.security import (
     PERMISSION_DEFINITIONS,
     ROLE_DEFINITIONS,
     get_permissions_for_role,
+    hash_password,
     require_permission,
+    validate_password_strength,
 )
 from app.services.audit import record_audit_log
 
@@ -183,11 +188,23 @@ def create_user(
             detail=f"Email '{email}' đã tồn tại.",
         )
 
+    password_hash: str | None = None
+    must_change_password = False
+    password_updated_at: datetime | None = None
+    if payload.password is not None and payload.password != "":
+        validated_pw = validate_password_strength(payload.password)
+        password_hash = hash_password(validated_pw)
+        must_change_password = bool(payload.must_change_password)
+        password_updated_at = datetime.now(UTC)
+
     user = User(
         email=email,
         full_name=payload.full_name.strip(),
         role_code=payload.role_code,
         workshop_unit_id=payload.workshop_unit_id,
+        password_hash=password_hash,
+        must_change_password=must_change_password,
+        password_updated_at=password_updated_at,
         is_active=payload.is_active,
         created_by=actor.email,
     )
@@ -199,7 +216,11 @@ def create_user(
         entity_id=user.id,
         action="CREATE",
         actor=actor,
-        after_json={"email": user.email, "role_code": user.role_code},
+        after_json={
+            "email": user.email,
+            "role_code": user.role_code,
+            "has_password": bool(user.password_hash),
+        },
     )
     db.commit()
     return db.scalar(
@@ -223,17 +244,53 @@ def update_user(
     if user is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy người dùng.")
 
+    new_email = payload.email.strip().lower()
+    if new_email != user.email:
+        conflict = db.scalar(select(User).where(User.email == new_email, User.id != user.id))
+        if conflict is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Email '{new_email}' đã tồn tại.",
+            )
+
+    if user.id == actor.id:
+        if not payload.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Không thể tự khóa tài khoản của chính mình.",
+            )
+        if payload.role_code != "ADMIN":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Không thể tự thay đổi vai trò ADMIN của chính mình.",
+            )
+
     before = {
+        "full_name": user.full_name,
         "email": user.email,
         "role_code": user.role_code,
         "workshop_unit_id": user.workshop_unit_id,
         "is_active": user.is_active,
     }
-    user.email = payload.email.strip().lower()
+    user.email = new_email
     user.full_name = payload.full_name.strip()
     user.role_code = payload.role_code
     user.workshop_unit_id = payload.workshop_unit_id
     user.is_active = payload.is_active
+
+    after: dict[str, Any] = {
+        "full_name": user.full_name,
+        "email": user.email,
+        "role_code": user.role_code,
+        "workshop_unit_id": user.workshop_unit_id,
+        "is_active": user.is_active,
+    }
+    if payload.password is not None and payload.password != "":
+        validated_pw = validate_password_strength(payload.password)
+        user.password_hash = hash_password(validated_pw)
+        user.must_change_password = bool(payload.must_change_password)
+        user.password_updated_at = datetime.now(UTC)
+        after["password_updated"] = True
 
     record_audit_log(
         db,
@@ -242,12 +299,70 @@ def update_user(
         action="UPDATE",
         actor=actor,
         before_json=before,
-        after_json={
-            "email": user.email,
-            "role_code": user.role_code,
-            "workshop_unit_id": user.workshop_unit_id,
-            "is_active": user.is_active,
-        },
+        after_json=after,
+    )
+    db.commit()
+    return db.scalar(
+        select(User).options(joinedload(User.workshop_unit)).where(User.id == user.id)
+    )  # type: ignore[return-value]
+
+
+@router.patch("/users/{user_id}/status", response_model=UserOut)
+def update_user_status(
+    user_id: int,
+    payload: UserStatusUpdate,
+    actor: Annotated[User, Depends(require_permission("system_settings.manage_rbac"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> User:
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy người dùng.")
+    if user.id == actor.id and not payload.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Không thể tự khóa tài khoản của chính mình.",
+        )
+
+    old_active = user.is_active
+    user.is_active = payload.is_active
+    record_audit_log(
+        db,
+        entity_type="USER",
+        entity_id=user.id,
+        action="UNLOCK" if payload.is_active else "LOCK",
+        actor=actor,
+        before_json={"is_active": old_active},
+        after_json={"is_active": user.is_active},
+    )
+    db.commit()
+    return db.scalar(
+        select(User).options(joinedload(User.workshop_unit)).where(User.id == user.id)
+    )  # type: ignore[return-value]
+
+
+@router.post("/users/{user_id}/reset-password", response_model=UserOut)
+def admin_reset_user_password(
+    user_id: int,
+    payload: AdminResetPasswordRequest,
+    actor: Annotated[User, Depends(require_permission("system_settings.manage_rbac"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> User:
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy người dùng.")
+
+    new_password = validate_password_strength(payload.new_password)
+    user.password_hash = hash_password(new_password)
+    user.must_change_password = bool(payload.must_change_password)
+    user.password_updated_at = datetime.now(UTC)
+
+    record_audit_log(
+        db,
+        entity_type="USER",
+        entity_id=user.id,
+        action="RESET_PASSWORD",
+        actor=actor,
+        after_json={"must_change_password": user.must_change_password},
     )
     db.commit()
     return db.scalar(

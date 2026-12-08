@@ -1,30 +1,90 @@
 """
-Công cụ Read-only truy xuất Hồ sơ Bệnh án Sản phẩm Đúc VICO từ PostgreSQL (tài khoản vico_readonly)
-kết hợp liệt kê file thực tế trong Folder Sản phẩm (khóa cứng thư mục 'Hợp đồng').
+Công cụ Read-only đa máy trạm truy xuất Hồ sơ Bệnh án Sản phẩm Đúc VICO từ PostgreSQL (vico_readonly)
+kết hợp liệt kê file thực tế trong Folder Sản phẩm (khóa cứng các thư mục thương mại 'Hợp đồng', 'ĐH,HĐ', 'Báo giá').
 
-Cách chạy:
-  F:/Projects/QualityManagement/.venv/Scripts/python.exe qms_dossier.py list
-  F:/Projects/QualityManagement/.venv/Scripts/python.exe qms_dossier.py dossier AL.WW02
-  F:/Projects/QualityManagement/.venv/Scripts/python.exe qms_dossier.py dossier .
+Hỗ trợ mô hình Nhiều Kỹ sư NCCN — Mỗi kỹ sư mở trực tiếp 1 thư mục sản phẩm riêng trên máy cá nhân:
+  powershell -ExecutionPolicy Bypass -File run_dossier.ps1 list
+  powershell -ExecutionPolicy Bypass -File run_dossier.ps1 dossier .
+  powershell -ExecutionPolicy Bypass -File run_dossier.ps1 dossier AL.WW02
 """
 from __future__ import annotations
 
-from datetime import timedelta
 import math
 import os
 from pathlib import Path
 import re
 import sys
-
-import psycopg
-from psycopg.rows import dict_row
+import unicodedata
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
-DEFAULT_READONLY_DSN = "postgresql://vico_readonly:vico_readonly_2026@localhost:5433/vico_qms"
-DEFAULT_DRIVE_ROOT = Path(r"F:\Projects\QualityManagement\drive_sandbox\Ho_so_ky_thuat_VICO")
+DEFAULT_READONLY_DSN = "postgresql://vico_readonly:vico_readonly_2026@127.0.0.1:5433/vico_qms"
 ALLOWED_SUBFOLDERS = ("HDCN", "Ảnh lỗi", "Báo cáo chất lượng")
+DIRECT_DOC_EXTENSIONS = {".pdf", ".docx", ".xlsx", ".xlsm", ".pptx", ".md", ".txt", ".csv"}
+FORBIDDEN_KEYWORDS_ASCII = ("hop dong", "hop_dong", "dh,hd", "dh_hd", "don hang", "don_hang", "bao gia", "bao_gia")
+
+
+def _load_user_config() -> None:
+    """Tự động nạp ~/.vico-nccn/config.env trên máy từng Kỹ sư NCCN mà không cần khởi động lại IDE."""
+    cfg = Path.home() / ".vico-nccn" / "config.env"
+    if not cfg.is_file():
+        return
+    for raw_line in cfg.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k = k.strip()
+        v = v.strip().strip('"').strip("'")
+        if k and v and k not in os.environ:
+            os.environ[k] = v
+
+
+def _strip_accents(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", (text or "").replace("đ", "d").replace("Đ", "D"))
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).lower()
+
+
+def _is_commercial_filename(name: str) -> bool:
+    norm = _strip_accents(name)
+    return any(kw in norm for kw in FORBIDDEN_KEYWORDS_ASCII)
+
+
+def _detect_drive_root() -> Path | None:
+    """Tự động dò thư mục gốc Ho_so_ky_thuat_VICO trên máy bất kỳ (qua config, CWD hoặc NTFS Junction)."""
+    env_val = os.getenv("VICO_DRIVE_ROOT", "").strip()
+    if env_val and Path(env_val).is_dir():
+        return Path(env_val).resolve()
+
+    cwd = Path.cwd().resolve()
+    for p in (cwd, *cwd.parents):
+        if _strip_accents(p.name) in {"ho_so_ky_thuat_vico", "ho so ky thuat vico"}:
+            return p
+
+    script_real = Path(__file__).resolve()
+    for p in script_real.parents:
+        if _strip_accents(p.name) in {"ho_so_ky_thuat_vico", "ho so ky thuat vico"}:
+            return p
+        sandbox_cand = p / "drive_sandbox" / "Ho_so_ky_thuat_VICO"
+        if sandbox_cand.is_dir():
+            return sandbox_cand
+    return None
+
+
+def _find_local_product_dir(target_path: Path) -> Path | None:
+    """Nếu kỹ sư mở thẳng folder 1 sản phẩm (hoặc đứng trong Ảnh lỗi/HDCN), dò ra đúng gốc folder SP đó."""
+    cur = target_path.resolve()
+    if cur.is_file():
+        cur = cur.parent
+    for cand in (cur, *list(cur.parents)[:2]):
+        if _strip_accents(cand.name) in {"ho_so_ky_thuat_vico", "ho so ky thuat vico"}:
+            break
+        if any((cand / sub).is_dir() for sub in ALLOWED_SUBFOLDERS):
+            return cand
+    if cur.is_dir() and _strip_accents(cur.name) not in {"ho_so_ky_thuat_vico", "ho so ky thuat vico"}:
+        return cur
+    return None
 
 
 def _fmt_vac(vmin: float | None, vmax: float | None) -> str:
@@ -54,12 +114,236 @@ def _wilson_upper_95(k: int, n: int) -> float:
 
 
 def _connect():
+    import psycopg
+    from psycopg.rows import dict_row
+
     dsn = os.getenv("VICO_QMS_READONLY_DSN", DEFAULT_READONLY_DSN)
-    return psycopg.connect(dsn, autocommit=True, row_factory=dict_row)
+    timeout_sec = int(os.getenv("VICO_QMS_CONNECT_TIMEOUT", "2"))
+    return psycopg.connect(dsn, autocommit=True, row_factory=dict_row, connect_timeout=timeout_sec)
+
+
+def _mask_dsn(dsn: str) -> str:
+    return re.sub(r"://([^:/@]+):([^@]+)@", r"://\1:***@", dsn)
+
+
+KB_AUTHORITY_BOOST = {
+    "HDCN_DOC": 3.0,
+    "HDCN": 3.0,
+    "SOP": 2.4,
+    "RD_EXPERIMENT": 1.8,
+    "LESSON_CARD": 1.8,
+}
+DEFECT_STOPWORDS = {"cua", "cho", "tai", "cac", "khong", "khi", "theo", "trong", "sau", "truoc", "nhu", "bi", "va", "hay"}
+
+
+def _contains_phrase(haystack_norm: str, phrase_norm: str) -> bool:
+    if not phrase_norm or not haystack_norm:
+        return False
+    return bool(re.search(rf"(?<!\w){re.escape(phrase_norm)}(?!\w)", haystack_norm))
+
+
+def _build_defect_context(prod: dict, eval_rows: list[dict], tickets: list[dict]) -> tuple[list[str], str]:
+    phrase_candidates: list[str] = []
+    extra_notes: list[str] = [str(prod.get("casting_process") or ""), str(prod.get("steel_grade") or "")]
+    for r in eval_rows[:15]:
+        for key in ("rework_name", "scrap_name"):
+            val = (r.get(key) or "").strip()
+            if val and val != "—":
+                phrase_candidates.append(val)
+        for key in ("loc_name", "note"):
+            val = (r.get(key) or "").strip()
+            if val and val != "—":
+                extra_notes.append(val)
+    for t in tickets[:10]:
+        for key in ("symptom_name", "metallurgical_defect_class"):
+            val = (t.get(key) or "").strip()
+            if val:
+                phrase_candidates.append(val)
+        if t.get("verified_root_cause"):
+            extra_notes.append(str(t["verified_root_cause"]))
+
+    seen: set[str] = set()
+    phrases_norm: list[str] = []
+    for p in phrase_candidates:
+        pn = _strip_accents(p).strip()
+        if len(pn) >= 4 and pn not in seen:
+            seen.add(pn)
+            phrases_norm.append(pn)
+    ctx_norm = _strip_accents(" ".join([*phrase_candidates, *extra_notes]))
+    return phrases_norm, ctx_norm
+
+
+def _match_ontology_rules(
+    conn,
+    *,
+    excluded_scope: str,
+    defect_phrases: list[str],
+    defect_ctx_norm: str,
+) -> tuple[list[dict], list[str]]:
+    if not defect_phrases and not defect_ctx_norm.strip():
+        return [], []
+    try:
+        rules = conn.execute(
+            """
+            SELECT concept_code, canonical_name, metallurgical_class, process_scope,
+                   shop_synonyms_json, linked_process_params_json, recommended_checks_markdown
+            FROM foundry_ontology_rules
+            WHERE is_active = true
+            ORDER BY id ASC
+            """
+        ).fetchall()
+    except Exception:
+        return [], []
+
+    matched: list[dict] = []
+    expanded: list[str] = []
+    for r in rules:
+        r_scope = (r.get("process_scope") or "ALL").strip()
+        if excluded_scope and r_scope == excluded_scope:
+            continue
+        terms = [r.get("canonical_name") or "", r.get("metallurgical_class") or "", *(r.get("shop_synonyms_json") or [])]
+        hit = False
+        for t in terms:
+            tn = _strip_accents(str(t)).strip()
+            if len(tn) >= 3 and _contains_phrase(defect_ctx_norm, tn):
+                hit = True
+                break
+            if len(tn) >= 4 and any(_contains_phrase(tn, dp) for dp in defect_phrases):
+                hit = True
+                break
+        if hit:
+            matched.append(r)
+            expanded.append(str(r.get("canonical_name") or ""))
+            expanded.append(str(r.get("metallurgical_class") or ""))
+            expanded.extend(str(p) for p in (r.get("linked_process_params_json") or [])[:4])
+            expanded.extend(str(s) for s in (r.get("shop_synonyms_json") or [])[:4])
+    return matched, expanded
+
+
+def _select_top_kb_entries(
+    conn,
+    *,
+    pid: int,
+    group_code: str,
+    excluded_scope: str,
+    defect_phrases: list[str],
+    defect_ctx_norm: str,
+    expanded_terms: list[str],
+    limit: int = 6,
+) -> list[dict]:
+    try:
+        candidates = conn.execute(
+            """
+            SELECT id, source_type, doc_code, title, page_label,
+                   product_id, product_group_code, process_scope, raw_text
+            FROM knowledge_entries
+            WHERE (product_id = %s OR product_group_code = %s OR product_id IS NULL)
+              AND sync_status != 'OBSOLETE'
+              AND NOT (source_type IN ('RD_EXPERIMENT', 'LESSON_CARD') AND sync_status = 'NEEDS_REVIEW')
+              AND id NOT IN (
+                  SELECT DISTINCT parent_entry_id
+                  FROM knowledge_entries
+                  WHERE parent_entry_id IS NOT NULL
+              )
+              AND (%s = '' OR COALESCE(process_scope, 'ALL') != %s)
+            ORDER BY
+              CASE WHEN product_id = %s THEN 0 WHEN product_group_code = %s THEN 1 ELSE 2 END,
+              CASE source_type
+                WHEN 'HDCN_DOC' THEN 1
+                WHEN 'SOP' THEN 2
+                WHEN 'RD_EXPERIMENT' THEN 3
+                WHEN 'LESSON_CARD' THEN 3
+                ELSE 5
+              END,
+              id DESC
+            LIMIT 60
+            """,
+            (pid, group_code, excluded_scope, excluded_scope, pid, group_code),
+        ).fetchall()
+    except Exception:
+        return []
+
+    search_blob = _strip_accents(" ".join([defect_ctx_norm, *expanded_terms]))
+    tokens = sorted({t for t in re.findall(r"[a-z0-9]{3,}", search_blob) if t not in DEFECT_STOPWORDS})
+
+    scored: list[tuple[float, int, dict]] = []
+    for k in candidates:
+        score = 0.0
+        if k.get("product_id") == pid:
+            score += 10.0
+        elif group_code and k.get("product_group_code") == group_code:
+            score += 4.0
+
+        score += KB_AUTHORITY_BOOST.get(k.get("source_type") or "", 0.8)
+
+        hay_norm = _strip_accents(
+            f"{k.get('title') or ''} {k.get('doc_code') or ''} {k.get('page_label') or ''} {k.get('raw_text') or ''}"
+        )
+        for dp in defect_phrases:
+            if _contains_phrase(hay_norm, dp):
+                score += 2.2
+        if tokens:
+            hits = sum(1 for tok in tokens if _contains_phrase(hay_norm, tok))
+            score += min(5.0, (hits / max(1, len(tokens))) * 4.5 + min(hits, 6) * 0.25)
+
+        scored.append((round(score, 3), int(k.get("id") or 0), k))
+
+    scored.sort(key=lambda item: (-item[0], -item[1]))
+    return [item[2] for item in scored[:limit]]
+
+
+def _print_local_files_section(prod_dir: Path | None) -> None:
+    print("\n## 5. Tệp Kỹ thuật Thực tế trong Folder Sản phẩm (Đã khóa cứng `Hợp đồng` / `ĐH,HĐ` / `Báo giá`)")
+    if not prod_dir or not prod_dir.is_dir():
+        print("- Chưa xác định được thư mục sản phẩm cục bộ trên máy này (kiểm tra đồng bộ Google Drive for Desktop).")
+        return
+
+    print(f"- **Đường dẫn gốc SP trên máy này:** `{prod_dir}`")
+    direct_docs = sorted(
+        [
+            p
+            for p in prod_dir.iterdir()
+            if p.is_file()
+            and p.suffix.lower() in DIRECT_DOC_EXTENSIONS
+            and not _is_commercial_filename(p.name)
+        ]
+    )
+    if direct_docs:
+        print(f"- **Tài liệu kỹ thuật đặt trực tiếp tại gốc SP ({len(direct_docs)} tệp):**")
+        for fp in direct_docs[:15]:
+            print(f"  - `{fp}`")
+
+    for sub in ALLOWED_SUBFOLDERS:
+        sub_dir = prod_dir / sub
+        files = (
+            sorted([p for p in sub_dir.rglob("*") if p.is_file() and not _is_commercial_filename(p.name)])
+            if sub_dir.exists()
+            else []
+        )
+        print(f"- **Thư mục `{sub}/` ({len(files)} tệp):**")
+        for fp in files[:15]:
+            print(f"  - `{fp}`")
 
 
 def cmd_list() -> None:
-    with _connect() as conn:
+    _load_user_config()
+    try:
+        conn_ctx = _connect()
+    except Exception as exc:
+        dsn_masked = _mask_dsn(os.getenv("VICO_QMS_READONLY_DSN", DEFAULT_READONLY_DSN))
+        print(
+            f"⚠️ Không kết nối được CSDL QMS (`{dsn_masked}`): {exc}\n"
+            "Hãy kiểm tra kết nối mạng nội bộ / Tailscale VPN tới VPS VICO (hoặc cấu hình trong `~/.vico-nccn/config.env`)."
+        )
+        drive_root = _detect_drive_root()
+        if drive_root and drive_root.is_dir():
+            print(f"\n### Danh sách Folder Sản phẩm Cục bộ trên Shared Drive (`{drive_root}`)\n")
+            for cust_dir in sorted([d for d in drive_root.iterdir() if d.is_dir() and not d.name.startswith((".", "_"))]):
+                for sp_dir in sorted([d for d in cust_dir.iterdir() if d.is_dir() and not d.name.startswith(".")]):
+                    print(f"- `{cust_dir.name}/{sp_dir.name}`")
+        return
+
+    with conn_ctx as conn:
         rows = conn.execute(
             """
             SELECT p.id, p.code, p.name, p.steel_grade, p.casting_process,
@@ -83,7 +367,7 @@ def cmd_list() -> None:
         ).fetchall()
 
     print("### Danh mục Sản phẩm VICO (Read-only QMS DB)\n")
-    print("| Mã SP | Tên sản phẩm | Đang SX | Mác thép | Công nghệ | Tổng SL ĐG (04.03) | Số mẻ Đúc 1 (04.02) | Thư mục Drive/Sandbox |")
+    print("| Mã SP | Tên sản phẩm | Đang SX | Mác thép | Công nghệ | Tổng SL ĐG (04.03) | Số mẻ Đúc 1 (04.02) | Thư mục Drive |")
     print("| :--- | :--- | :---: | :--- | :---: | ---: | ---: | :--- |")
     for r in rows:
         flag = "Có" if r["is_active_production"] else "Tạm dừng"
@@ -93,35 +377,60 @@ def cmd_list() -> None:
         )
 
 
-def _resolve_product(conn, target: str) -> dict:
+def _resolve_product(conn, target: str, local_prod_dir: Path | None) -> dict:
     raw = target.strip()
-    if raw in {".", "./", ".\\"} or os.path.exists(raw):
-        folder_name = Path(raw).resolve().name
+    candidates: list[str] = []
+    if local_prod_dir is not None:
+        folder_name = local_prod_dir.name
         m = re.match(r"^([A-Za-z]{1,2}\.[A-Za-z0-9.]+)", folder_name)
-        raw = m.group(1) if m else folder_name
+        if m:
+            candidates.append(m.group(1))
+        candidates.append(folder_name)
+    else:
+        candidates.append(raw)
 
-    prod = conn.execute(
-        """
-        SELECT p.*, c.name AS customer_name, c.code AS customer_code
-        FROM products p
-        LEFT JOIN customers c ON c.id = p.customer_id
-        WHERE LOWER(p.code) = LOWER(%s)
-           OR LOWER(p.name) LIKE LOWER(%s)
-           OR LOWER(COALESCE(p.drive_folder_ref, '')) LIKE LOWER(%s)
-        ORDER BY CASE WHEN LOWER(p.code) = LOWER(%s) THEN 0 ELSE 1 END, p.id
-        LIMIT 1
-        """,
-        (raw, f"%{raw}%", f"%{raw}%", raw),
-    ).fetchone()
-    if not prod:
-        sys.exit(f"Không tìm thấy sản phẩm khớp '{target}' trong CSDL QMS.")
-    return prod
+    for cand in candidates:
+        prod = conn.execute(
+            """
+            SELECT p.*, c.name AS customer_name, c.code AS customer_code
+            FROM products p
+            LEFT JOIN customers c ON c.id = p.customer_id
+            WHERE LOWER(p.code) = LOWER(%s)
+               OR LOWER(p.name) LIKE LOWER(%s)
+               OR LOWER(COALESCE(p.drive_folder_ref, '')) LIKE LOWER(%s)
+            ORDER BY CASE WHEN LOWER(p.code) = LOWER(%s) THEN 0 ELSE 1 END, p.id
+            LIMIT 1
+            """,
+            (cand, f"%{cand}%", f"%{cand}%", cand),
+        ).fetchone()
+        if prod:
+            return prod
+
+    sys.exit(f"Không tìm thấy sản phẩm khớp '{target}' trong CSDL QMS.")
 
 
 def cmd_dossier(target: str) -> None:
-    drive_root = Path(os.getenv("VICO_DRIVE_ROOT", str(DEFAULT_DRIVE_ROOT)))
-    with _connect() as conn:
-        prod = _resolve_product(conn, target)
+    _load_user_config()
+    drive_root = _detect_drive_root()
+    local_prod_dir: Path | None = None
+    if target.strip() in {".", "./", ".\\"} or os.path.exists(target.strip()):
+        local_prod_dir = _find_local_product_dir(Path(target.strip()))
+
+    try:
+        conn_ctx = _connect()
+    except Exception as exc:
+        dsn_masked = _mask_dsn(os.getenv("VICO_QMS_READONLY_DSN", DEFAULT_READONLY_DSN))
+        label = local_prod_dir.name if local_prod_dir else target
+        print(f"# HỒ SƠ CỤC BỘ SẢN PHẨM VICO — `{label}` (Chế độ Offline DB)\n")
+        print(
+            f"- **⚠️ Tạm thời chưa kết nối được CSDL QMS (`{dsn_masked}`):** `{exc}`\n"
+            "- **Hướng xử lý:** Bật kết nối mạng nội bộ / Tailscale VPN tới VPS VICO để lấy thống kê `BM.KTCN.04.03` và mẻ đúc trễ 5 ngày `BM.KTCN.04.02`. Trong lúc chờ mạng, vẫn đọc được tài liệu `HDCN/` và ảnh lỗi cục bộ bên dưới:"
+        )
+        _print_local_files_section(local_prod_dir)
+        return
+
+    with conn_ctx as conn:
+        prod = _resolve_product(conn, target, local_prod_dir)
         pid = prod["id"]
 
         versions = conn.execute(
@@ -211,27 +520,30 @@ def cmd_dossier(target: str) -> None:
             (pid,),
         ).fetchall()
 
-        kb_docs = conn.execute(
-            """
-            SELECT source_type, doc_code, title, raw_text
-            FROM knowledge_entries
-            WHERE (product_id = %s OR product_group_code = %s OR product_id IS NULL)
-              AND sync_status != 'OBSOLETE'
-              AND NOT (source_type = 'RD_EXPERIMENT' AND sync_status = 'NEEDS_REVIEW')
-            ORDER BY
-              CASE WHEN product_id = %s THEN 0 WHEN product_group_code = %s THEN 1 ELSE 2 END,
-              CASE source_type
-                WHEN 'HDCN_DOC' THEN 1
-                WHEN 'SOP' THEN 2
-                WHEN 'RD_EXPERIMENT' THEN 3
-                WHEN 'LESSON_CARD' THEN 3
-                ELSE 5
-              END,
-              id DESC
-            LIMIT 8
-            """,
-            (pid, prod["code"].split(".")[0], pid, prod["code"].split(".")[0]),
-        ).fetchall()
+        group_code = prod["code"].split(".")[0] if "." in prod["code"] else ""
+        cast_proc = (prod.get("casting_process") or "").upper()
+        excluded_scope = (
+            "MOLDING_ALFASET"
+            if cast_proc == "LFC"
+            else ("MOLDING_LFC" if cast_proc == "ALFASET" else "")
+        )
+        defect_phrases, defect_ctx_norm = _build_defect_context(prod, eval_rows, tickets)
+        ontology_matches, expanded_terms = _match_ontology_rules(
+            conn,
+            excluded_scope=excluded_scope,
+            defect_phrases=defect_phrases,
+            defect_ctx_norm=defect_ctx_norm,
+        )
+        kb_docs = _select_top_kb_entries(
+            conn,
+            pid=pid,
+            group_code=group_code,
+            excluded_scope=excluded_scope,
+            defect_phrases=defect_phrases,
+            defect_ctx_norm=defect_ctx_norm,
+            expanded_terms=expanded_terms,
+            limit=6,
+        )
 
         plant_prof = None
         try:
@@ -241,7 +553,6 @@ def cmd_dossier(target: str) -> None:
         except Exception:
             plant_prof = None
 
-    # Tổng hợp thống kê BM.04.03 không cộng trùng giữa các dòng lỗi con của cùng 1 line
     by_line: dict[int, dict] = {}
     for r in eval_rows:
         lid = r["line_id"]
@@ -325,7 +636,7 @@ def cmd_dossier(target: str) -> None:
                 f"Đánh giá `{p['peer_eval_qty']}` SP → Tổng lỗi hạ nguồn `{p_pct}%`."
             )
 
-    print("\n## 4. Vấn đề Công nghệ, Dự án Kaizen & Kho Tri thức (`KnowledgeEntry`)")
+    print("\n## 4. Vấn đề Công nghệ, Dự án Kaizen & Kho Tri thức Dùng Chung Phòng NCCN (`KnowledgeEntry`)")
     for t in tickets:
         print(
             f"- **Ticket `{t['code']}` (`{t['status']}`):** Triệu chứng *{t['symptom_name']}* → "
@@ -337,22 +648,33 @@ def cmd_dossier(target: str) -> None:
             f"- **Dự án Kaizen `{kz['code']}` ({kz['name']} — `{kz['status']}`):** "
             f"Lỗi trước `{kz['before_defect_rate_pct']}%` → sau `{kz['after_defect_rate_pct']}%` | Kết luận: {kz['conclusion_note'] or '—'}"
         )
-    for k in kb_docs:
-        snippet = (k["raw_text"] or "").replace("\n", " ")[:280]
-        print(f"- **[{k['source_type']}] `{k['doc_code'] or k['title']}`:** {snippet}...")
+    if ontology_matches:
+        print("- **Quy tắc Ontology khớp ngữ cảnh lỗi thực tế (`FoundryOntologyRule`):**")
+        for r in ontology_matches[:5]:
+            params_str = ", ".join(str(p) for p in (r.get("linked_process_params_json") or []))
+            print(f"  - **`{r['concept_code']}` — {r['canonical_name']}** (`{r['metallurgical_class']}` | Phạm vi: `{r['process_scope']}`)")
+            if params_str:
+                print(f"    - *Biến công nghệ liên quan:* {params_str}")
+            if r.get("recommended_checks_markdown"):
+                print(f"    - *Kiểm tra khuyến nghị:* {r['recommended_checks_markdown']}")
 
-    print("\n## 5. Tệp Thực tế trong Folder Sản phẩm (Đã khóa cứng `Hợp đồng`)")
-    if prod["drive_folder_ref"]:
-        prod_dir = drive_root / prod["drive_folder_ref"]
-        print(f"- **Đường dẫn gốc SP:** `{prod_dir}`")
-        for sub in ALLOWED_SUBFOLDERS:
-            sub_dir = prod_dir / sub
-            files = sorted([p for p in sub_dir.rglob("*") if p.is_file()]) if sub_dir.exists() else []
-            print(f"- **Thư mục `{sub}/` ({len(files)} tệp):**")
-            for fp in files[:15]:
-                print(f"  - `{fp}`")
-    else:
-        print("- Sản phẩm chưa gắn `drive_folder_ref`.")
+    for k in kb_docs:
+        raw_txt = (k.get("raw_text") or "").strip()
+        excerpt = raw_txt[:1600] + ("\n  ... (còn tiếp)" if len(raw_txt) > 1600 else "")
+        page_lbl = k.get("page_label") or "Toàn văn"
+        print(f"- **[{k['source_type']}] `{k['doc_code'] or k['title']}`** — {k['title']} *(Nhãn: `{page_lbl}`)*:")
+        for line in excerpt.splitlines():
+            print(f"  {line}" if line.strip() else "")
+
+    resolved_prod_dir: Path | None = None
+    if prod.get("drive_folder_ref") and drive_root:
+        cand_dir = drive_root / prod["drive_folder_ref"]
+        if cand_dir.is_dir():
+            resolved_prod_dir = cand_dir
+    if resolved_prod_dir is None and local_prod_dir is not None:
+        resolved_prod_dir = local_prod_dir
+
+    _print_local_files_section(resolved_prod_dir)
 
 
 if __name__ == "__main__":

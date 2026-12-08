@@ -1,12 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   AlertOctagon,
   AlertTriangle,
-  Camera,
   CheckCircle2,
-  ClipboardCopy,
   Columns3,
-  Download,
   ExternalLink,
   Eye,
   FilePlus2,
@@ -22,9 +20,8 @@ import {
   Search,
   Unlock,
   Wrench,
-  X,
 } from 'lucide-react';
-import { API_BASE, apiFetch, apiFetchBlob } from '../api';
+import { apiFetch, apiFetchBlob } from '../api';
 import {
   AuthSession,
   BM0402ReportItem,
@@ -32,6 +29,8 @@ import {
   WorkshopUnitItem,
 } from '../types';
 import { EditingReportTarget } from './WorkshopPortalPage';
+import { QuickDatePresetBar } from './QuickDatePresetBar';
+import { VacuumCurveModal } from './VacuumCurveModal';
 
 type FormTabKey = 'BM0403' | 'BM0402';
 type GranularityMode = 'REPORT' | 'PRODUCT_LINE';
@@ -202,6 +201,14 @@ export const QualityReportBookPage: React.FC<Props> = ({
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [vacChartTarget, setVacChartTarget] = useState<{
+    batchId: number;
+    startAt?: string | null;
+    endAt?: string | null;
+    specMin?: number | null;
+    specMax?: number | null;
+    title?: string;
+  } | null>(null);
 
   // Cấu hình ẩn/hiện trường dữ liệu (tách riêng cho 4 tổ hợp Tab × Chế độ dòng)
   const colContextKey = `${activeTab}_${granularity}`;
@@ -257,19 +264,7 @@ export const QualityReportBookPage: React.FC<Props> = ({
     persistVisibleCols(next);
   };
 
-  // Modal Xem chi tiết / Xuất Zalo / In
-  const [detail0403, setDetail0403] = useState<BM0403ReportItem | null>(null);
-  const [detail0402, setDetail0402] = useState<BM0402ReportItem | null>(null);
-  const [previewPngBlob, setPreviewPngBlob] = useState<Blob | null>(null);
-  const [previewPngUrl, setPreviewPngUrl] = useState<string | null>(null);
-  const [previewLoading, setPreviewLoading] = useState<boolean>(false);
   const [printingId, setPrintingId] = useState<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (previewPngUrl) URL.revokeObjectURL(previewPngUrl);
-    };
-  }, [previewPngUrl]);
 
   // Nạp danh sách phân xưởng đánh giá cho bộ lọc của NCCN & Quản lý
   useEffect(() => {
@@ -283,7 +278,7 @@ export const QualityReportBookPage: React.FC<Props> = ({
     setLoading(true);
     setErrorMsg(null);
     try {
-      const qs = new URLSearchParams({ limit: '200' });
+      const qs = new URLSearchParams({ limit: '500' });
       if (dateFrom) qs.set('date_from', dateFrom);
       if (dateTo) qs.set('date_to', dateTo);
 
@@ -472,57 +467,6 @@ export const QualityReportBookPage: React.FC<Props> = ({
     };
   }, [filtered0402]);
 
-  // Xem chi tiết phiếu & nạp ảnh kết xuất chuẩn
-  const openViewModal0403 = async (rep: BM0403ReportItem) => {
-    setDetail0402(null);
-    setDetail0403(rep);
-    setPreviewLoading(true);
-    if (previewPngUrl) {
-      URL.revokeObjectURL(previewPngUrl);
-      setPreviewPngUrl(null);
-      setPreviewPngBlob(null);
-    }
-    try {
-      const blob = await apiFetchBlob(`/api/reports/bm0403/${rep.id}/export-image.png`);
-      setPreviewPngBlob(blob);
-      setPreviewPngUrl(URL.createObjectURL(blob));
-    } catch {
-      // ignore preview error
-    } finally {
-      setPreviewLoading(false);
-    }
-  };
-
-  const openViewModal0402 = async (rep: BM0402ReportItem) => {
-    setDetail0403(null);
-    setDetail0402(rep);
-    setPreviewLoading(true);
-    if (previewPngUrl) {
-      URL.revokeObjectURL(previewPngUrl);
-      setPreviewPngUrl(null);
-      setPreviewPngBlob(null);
-    }
-    try {
-      const blob = await apiFetchBlob(`/api/reports/bm0402/${rep.id}/export-image.png`);
-      setPreviewPngBlob(blob);
-      setPreviewPngUrl(URL.createObjectURL(blob));
-    } catch {
-      // ignore preview error
-    } finally {
-      setPreviewLoading(false);
-    }
-  };
-
-  const closeDetailModal = () => {
-    setDetail0403(null);
-    setDetail0402(null);
-    if (previewPngUrl) {
-      URL.revokeObjectURL(previewPngUrl);
-      setPreviewPngUrl(null);
-      setPreviewPngBlob(null);
-    }
-  };
-
   // In phiếu biểu mẫu chuẩn VICO khổ A4 ngang nét cao
   const handlePrintReport = async (
     formType: FormTabKey,
@@ -609,7 +553,6 @@ export const QualityReportBookPage: React.FC<Props> = ({
           },
         );
         setBm0403Reports((prev) => prev.map((r) => (r.id === reportId ? updated : r)));
-        if (detail0403?.id === reportId) setDetail0403(updated);
       } else {
         const updated = await apiFetch<BM0402ReportItem>(
           `/api/reports/bm0402/${reportId}/unlock`,
@@ -622,26 +565,11 @@ export const QualityReportBookPage: React.FC<Props> = ({
           },
         );
         setBm0402Reports((prev) => prev.map((r) => (r.id === reportId ? updated : r)));
-        if (detail0402?.id === reportId) setDetail0402(updated);
       }
       setToastMsg('Đã mở khóa chỉnh sửa thêm 24h cho phiếu báo cáo!');
       setTimeout(() => setToastMsg(null), 4000);
     } catch (err) {
       alert((err as Error).message);
-    }
-  };
-
-  const handleCopyPreviewClipboard = async () => {
-    if (!previewPngBlob) return;
-    try {
-      await navigator.clipboard.write([
-        new ClipboardItem({ 'image/png': previewPngBlob }),
-      ]);
-      setToastMsg('✓ Đã copy Ảnh bảng báo cáo vào Clipboard! Mở Zalo bấm Ctrl+V.');
-      setTimeout(() => setToastMsg(null), 4000);
-    } catch {
-      setToastMsg('Trình duyệt chặn copy ảnh trực tiếp — hãy bấm Tải PNG.');
-      setTimeout(() => setToastMsg(null), 4000);
     }
   };
 
@@ -674,11 +602,6 @@ export const QualityReportBookPage: React.FC<Props> = ({
               </span>
             )}
           </div>
-          <p className="text-[13px] text-[#667085] mt-1">
-            {activeTab === 'BM0402'
-              ? 'Tra cứu, lọc, tùy chỉnh cột dữ liệu, xem chi tiết, mở sửa 24h và in biểu mẫu báo cáo công nghệ đúc BM.KTCN.04.02.'
-              : 'Tra cứu, lọc, tùy chỉnh cột dữ liệu, xem chi tiết, mở sửa 24h và in biểu mẫu đánh giá chất lượng BM.KTCN.04.03.'}
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -876,6 +799,15 @@ export const QualityReportBookPage: React.FC<Props> = ({
                 </select>
               </div>
             )}
+
+            <QuickDatePresetBar
+              dateFrom={dateFrom}
+              dateTo={dateTo}
+              onSelectRange={(from, to) => {
+                setDateFrom(from);
+                setDateTo(to);
+              }}
+            />
 
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
@@ -1171,8 +1103,15 @@ export const QualityReportBookPage: React.FC<Props> = ({
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
-                            onClick={() => openViewModal0403(rep)}
-                            title="Xem chi tiết & Xuất Zalo"
+                            onClick={() =>
+                              onEditReport({
+                                formCode: 'BM.KTCN.04.03',
+                                reportId: rep.id,
+                                workshopCode: rep.workshop_unit.code,
+                                mode: 'view',
+                              })
+                            }
+                            title="Xem báo cáo (chế độ chỉ đọc)"
                             className="px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold inline-flex items-center gap-1"
                           >
                             <Eye className="w-3.5 h-3.5 text-blue-600" />
@@ -1187,6 +1126,7 @@ export const QualityReportBookPage: React.FC<Props> = ({
                                   formCode: 'BM.KTCN.04.03',
                                   reportId: rep.id,
                                   workshopCode: rep.workshop_unit.code,
+                                  mode: 'edit',
                                 })
                               }
                               title="Chuyển sang trang Báo cáo hàng ngày để sửa"
@@ -1397,7 +1337,15 @@ export const QualityReportBookPage: React.FC<Props> = ({
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
-                            onClick={() => openViewModal0403(rep)}
+                            onClick={() =>
+                              onEditReport({
+                                formCode: 'BM.KTCN.04.03',
+                                reportId: rep.id,
+                                workshopCode: rep.workshop_unit.code,
+                                mode: 'view',
+                              })
+                            }
+                            title="Xem báo cáo (chế độ chỉ đọc)"
                             className="px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold inline-flex items-center gap-1"
                           >
                             <Eye className="w-3.5 h-3.5 text-blue-600" />
@@ -1411,6 +1359,7 @@ export const QualityReportBookPage: React.FC<Props> = ({
                                   formCode: 'BM.KTCN.04.03',
                                   reportId: rep.id,
                                   workshopCode: rep.workshop_unit.code,
+                                  mode: 'edit',
                                 })
                               }
                               className="px-2 py-1 rounded-md bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 font-semibold inline-flex items-center gap-1"
@@ -1571,7 +1520,15 @@ export const QualityReportBookPage: React.FC<Props> = ({
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
-                            onClick={() => openViewModal0402(rep)}
+                            onClick={() =>
+                              onEditReport({
+                                formCode: 'BM.KTCN.04.02',
+                                reportId: rep.id,
+                                workshopCode: rep.workshop_unit.code,
+                                mode: 'view',
+                              })
+                            }
+                            title="Xem báo cáo (chế độ chỉ đọc)"
                             className="px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold inline-flex items-center gap-1"
                           >
                             <Eye className="w-3.5 h-3.5 text-blue-600" />
@@ -1586,6 +1543,7 @@ export const QualityReportBookPage: React.FC<Props> = ({
                                   formCode: 'BM.KTCN.04.02',
                                   reportId: rep.id,
                                   workshopCode: rep.workshop_unit.code,
+                                  mode: 'edit',
                                 })
                               }
                               className="px-2 py-1 rounded-md bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 font-semibold inline-flex items-center gap-1"
@@ -1721,10 +1679,34 @@ export const QualityReportBookPage: React.FC<Props> = ({
                             : 'text-slate-800'
                         }`}
                       >
-                        {fmtNegVac(
-                          ln.vacuum_actual_min_kgcm2,
-                          ln.vacuum_actual_max_kgcm2,
-                        )}
+                        <div className="flex items-center gap-1.5">
+                          <span>
+                            {fmtNegVac(
+                              ln.vacuum_actual_min_kgcm2,
+                              ln.vacuum_actual_max_kgcm2,
+                            )}
+                          </span>
+                          {ln.vacuum_batch_id && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setVacChartTarget({
+                                  batchId: ln.vacuum_batch_id!,
+                                  startAt: ln.vacuum_window_start_at,
+                                  endAt: ln.vacuum_window_end_at,
+                                  specMin: ln.product.vacuum_min_kgcm2,
+                                  specMax: ln.product.vacuum_max_kgcm2,
+                                  title: `${ln.product.code} — ${ln.product.name} (${rep.report_date})`,
+                                })
+                              }
+                              title="Xem biểu đồ chân không 1 Hz"
+                              className="px-1.5 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-sans text-[10.5px] font-bold inline-flex items-center gap-0.5"
+                            >
+                              <Activity className="w-3 h-3" />
+                              1 Hz
+                            </button>
+                          )}
+                        </div>
                       </td>
                     )}
                     {visibleCols.has('pour_temp') && (
@@ -1780,7 +1762,15 @@ export const QualityReportBookPage: React.FC<Props> = ({
                       <div className="inline-flex items-center gap-1">
                         <button
                           type="button"
-                          onClick={() => openViewModal0402(rep)}
+                          onClick={() =>
+                            onEditReport({
+                              formCode: 'BM.KTCN.04.02',
+                              reportId: rep.id,
+                              workshopCode: rep.workshop_unit.code,
+                              mode: 'view',
+                            })
+                          }
+                          title="Xem báo cáo (chế độ chỉ đọc)"
                           className="px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold inline-flex items-center gap-1"
                         >
                           <Eye className="w-3.5 h-3.5 text-blue-600" />
@@ -1794,6 +1784,7 @@ export const QualityReportBookPage: React.FC<Props> = ({
                                 formCode: 'BM.KTCN.04.02',
                                 reportId: rep.id,
                                 workshopCode: rep.workshop_unit.code,
+                                mode: 'edit',
                               })
                             }
                             className="px-2 py-1 rounded-md bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 font-semibold inline-flex items-center gap-1"
@@ -1836,187 +1827,16 @@ export const QualityReportBookPage: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* MODAL XEM CHI TIẾT, XUẤT ZALO & IN BIỂU MẪU CHUẨN */}
-      {(detail0403 || detail0402) && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-3 sm:p-6">
-          <div className="bg-white rounded-2xl max-w-6xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
-            <div className="bg-slate-900 text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 className="font-bold text-sm sm:text-base">
-                  {detail0403
-                    ? `Phiếu Báo cáo ${detail0403.form_code} — ${detail0403.workshop_unit.name} (Ngày ${detail0403.report_date})`
-                    : `Phiếu Báo cáo ${detail0402!.form_code} — ${detail0402!.workshop_unit.name} (Ngày ${detail0402!.report_date})`}
-                </h3>
-                <p className="text-xs text-slate-300 mt-0.5">
-                  Ca:{' '}
-                  <strong>
-                    {detail0403 ? detail0403.shift_label : detail0402!.shift_label}
-                  </strong>{' '}
-                  · Người lập:{' '}
-                  <strong>
-                    {detail0403 ? detail0403.reporter_name : detail0402!.reporter_name}
-                  </strong>
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {(detail0403?.is_editable_now || detail0402?.is_editable_now) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const target: EditingReportTarget = detail0403
-                        ? {
-                            formCode: 'BM.KTCN.04.03',
-                            reportId: detail0403.id,
-                            workshopCode: detail0403.workshop_unit.code,
-                          }
-                        : {
-                            formCode: 'BM.KTCN.04.02',
-                            reportId: detail0402!.id,
-                            workshopCode: detail0402!.workshop_unit.code,
-                          };
-                      closeDetailModal();
-                      onEditReport(target);
-                    }}
-                    className="bg-orange-500 hover:bg-orange-600 text-slate-950 text-xs font-extrabold px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5"
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                    Mở trang sửa báo cáo
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (detail0403) {
-                      handlePrintReport(
-                        'BM0403',
-                        detail0403.id,
-                        `BM.KTCN.04.03 - ${detail0403.workshop_unit.name} - ${detail0403.report_date}`,
-                      );
-                    } else if (detail0402) {
-                      handlePrintReport(
-                        'BM0402',
-                        detail0402.id,
-                        `BM.KTCN.04.02 - ${detail0402.workshop_unit.name} - ${detail0402.report_date}`,
-                      );
-                    }
-                  }}
-                  className="bg-white/10 hover:bg-white/20 text-white text-xs font-bold px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  In khổ A4 ngang
-                </button>
-
-                <button
-                  type="button"
-                  onClick={closeDetailModal}
-                  className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-            </div>
-
-            <div className="p-4 sm:p-5 bg-slate-100 flex-1 overflow-y-auto space-y-4">
-              {/* Ảnh kết xuất biểu mẫu chuẩn VICO */}
-              <div className="bg-white rounded-xl border border-slate-200 p-3 flex items-center justify-center min-h-[200px]">
-                {previewLoading ? (
-                  <span className="text-xs text-slate-500 font-medium">
-                    Đang kết xuất tờ biểu mẫu chuẩn VICO độ nét cao...
-                  </span>
-                ) : previewPngUrl ? (
-                  <img
-                    src={previewPngUrl}
-                    alt="Biểu mẫu báo cáo VICO"
-                    className="max-w-full h-auto rounded border border-slate-200"
-                  />
-                ) : (
-                  <span className="text-xs text-slate-400">
-                    Không tải được ảnh xem trước.
-                  </span>
-                )}
-              </div>
-
-              {/* Chùm ảnh đính kèm thực tế nếu có */}
-              {detail0403 && detail0403.summary_stats.total_photos > 0 && (
-                <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-2.5">
-                  <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                    <Camera className="w-4 h-4 text-blue-600" />
-                    Ảnh lỗi đính kèm trên phiếu ({detail0403.summary_stats.total_photos}{' '}
-                    ảnh)
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {detail0403.lines.flatMap((ln) =>
-                      ln.defect_rows.flatMap((r) =>
-                        r.attachments.map((att) => (
-                          <a
-                            key={att.id}
-                            href={`${API_BASE}/api/reports/public-album/${detail0403.album_share_token}/photos/${att.id}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="w-16 h-16 rounded-lg overflow-hidden border border-slate-300 block hover:ring-2 hover:ring-orange-500"
-                            title={`${ln.product.name}: ${att.original_filename}`}
-                          >
-                            <img
-                              src={`${API_BASE}/api/reports/public-album/${detail0403.album_share_token}/photos/${att.id}`}
-                              alt={att.original_filename}
-                              className="w-full h-full object-cover"
-                            />
-                          </a>
-                        )),
-                      ),
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="p-3.5 border-t border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={!previewPngBlob}
-                  onClick={handleCopyPreviewClipboard}
-                  className="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold px-3.5 py-2 rounded-lg inline-flex items-center gap-1.5"
-                >
-                  <ClipboardCopy className="w-4 h-4" />
-                  Copy Ảnh vào Clipboard (Dán Zalo)
-                </button>
-
-                {previewPngUrl && (
-                  <a
-                    href={previewPngUrl}
-                    download={
-                      detail0403
-                        ? `BM_KTCN_04_03_${detail0403.workshop_unit.code}_${detail0403.report_date}.png`
-                        : `BM_KTCN_04_02_${detail0402!.workshop_unit.code}_${detail0402!.report_date}.png`
-                    }
-                    className="bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold px-3.5 py-2 rounded-lg inline-flex items-center gap-1.5"
-                  >
-                    <Download className="w-4 h-4" />
-                    Tải file PNG
-                  </a>
-                )}
-              </div>
-
-              <a
-                href={`/?album=${
-                  detail0403
-                    ? detail0403.album_share_token
-                    : detail0402!.album_share_token
-                }`}
-                target="_blank"
-                rel="noreferrer"
-                className="text-xs font-bold text-blue-700 hover:underline inline-flex items-center gap-1"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                Mở Album ảnh Zalo
-              </a>
-            </div>
-          </div>
-        </div>
-      )}
+      <VacuumCurveModal
+        open={Boolean(vacChartTarget)}
+        batchId={vacChartTarget?.batchId ?? null}
+        highlightStartAt={vacChartTarget?.startAt}
+        highlightEndAt={vacChartTarget?.endAt}
+        specMinKgcm2={vacChartTarget?.specMin}
+        specMaxKgcm2={vacChartTarget?.specMax}
+        titleHint={vacChartTarget?.title}
+        onClose={() => setVacChartTarget(null)}
+      />
     </div>
   );
 };

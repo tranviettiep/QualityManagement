@@ -9,6 +9,7 @@ interface Props {
   shiftCode: string;
   shiftOptions: ShiftItem[];
   onMoved: (res: ReportShiftResult) => void;
+  compact?: boolean;
 }
 
 /** Nút "Đổi ca": chuyển phiếu đã lưu sang Ngày + Ca khác (dùng chung BM.04.02 / BM.04.03). */
@@ -18,6 +19,7 @@ export const ShiftMoveControl: React.FC<Props> = ({
   shiftCode,
   shiftOptions,
   onMoved,
+  compact = false,
 }) => {
   const [open, setOpen] = useState(false);
   const [date, setDate] = useState(reportDate);
@@ -54,13 +56,27 @@ export const ShiftMoveControl: React.FC<Props> = ({
       <button
         type="button"
         onClick={toggle}
-        className="h-9 flex items-center gap-1.5 bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-[#344054] text-[13px] font-medium px-3.5 rounded-lg transition"
+        className={
+          compact
+            ? 'h-8 flex items-center gap-1.5 bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-[#344054] text-xs font-medium px-2.5 rounded-lg transition'
+            : 'h-9 flex items-center gap-1.5 bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-[#344054] text-[13px] font-medium px-3.5 rounded-lg transition'
+        }
       >
-        <CalendarClock className="w-4 h-4 text-[#667085]" />
+        <CalendarClock className={compact ? 'w-3.5 h-3.5 text-[#667085]' : 'w-4 h-4 text-[#667085]'} />
         <span>Đổi ca</span>
       </button>
       {open && (
-        <div className="absolute right-0 top-11 z-30 w-[300px] bg-white border border-[#EAECF0] rounded-xl shadow-lg p-3 space-y-2.5 text-xs">
+        <>
+          <div
+            className="fixed inset-0 z-30 bg-slate-950/30 sm:hidden"
+            onClick={() => setOpen(false)}
+            aria-hidden="true"
+          />
+          <div
+            className={`fixed inset-x-4 top-24 sm:absolute sm:inset-auto sm:right-0 ${
+              compact ? 'sm:top-10' : 'sm:top-11'
+            } z-40 sm:w-[300px] bg-white border border-[#EAECF0] rounded-xl shadow-lg p-3 space-y-2.5 text-xs`}
+          >
           <div className="text-[13px] font-semibold text-[#101828]">Chuyển phiếu sang ngày/ca khác</div>
           <div>
             <label className="block text-[11px] font-medium text-[#475467] mb-1">Ngày báo cáo</label>
@@ -106,7 +122,8 @@ export const ShiftMoveControl: React.FC<Props> = ({
               {busy ? 'Đang chuyển...' : 'Chuyển ca'}
             </button>
           </div>
-        </div>
+          </div>
+        </>
       )}
     </div>
   );

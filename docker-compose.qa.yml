@@ -56,6 +56,7 @@ services:
     command: ["sh", "-c", "npm run build && npx vite preview --host 0.0.0.0 --port 4173"]
     environment:
       VITE_API_BASE_URL: http://localhost:8001
+      VITE_PROXY_TARGET: http://backend-qa:8000
     ports:
       - "4173:4173"
     depends_on:

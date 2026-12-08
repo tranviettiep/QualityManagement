@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertOctagon,
   AlertTriangle,
@@ -34,6 +34,7 @@ interface ChairmanDashboardProps {
   session: AuthSession;
   theme?: ThemeMode;
   onNavigateTab?: (tab: NavTabKey) => void;
+  onOpenTicket?: (ticketId: number) => void;
   onJumpToProductDossier?: (productId: number) => void;
 }
 
@@ -71,14 +72,14 @@ const WorkshopTrendChart: React.FC<{
   const W = 420;
   const H = 136;
   const padL = 32;
-  const padR = 12;
+  const padR = 26;
   const padT = 12;
   const padB = 22;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
 
   const maxVal = Math.max(
-    10,
+    15,
     ...series.map((p) => Math.max(p.scrap_rate_pct, p.rework_rate_pct)),
   );
   const yCeil = Math.ceil(maxVal / 5) * 5;
@@ -158,6 +159,53 @@ const WorkshopTrendChart: React.FC<{
         {scrapArea && (
           <path d={scrapArea} fill={scrapColor} fillOpacity={isDark ? 0.12 : 0.06} />
         )}
+
+        {/* Đường mục tiêu tham chiếu ngang: % Hỏng <= 2% và % Xử lý <= 10% */}
+        <g aria-hidden="true">
+          <line
+            x1={padL}
+            y1={yOf(REWORK_BENCHMARK_PCT)}
+            x2={W - padR}
+            y2={yOf(REWORK_BENCHMARK_PCT)}
+            stroke={reworkColor}
+            strokeOpacity={0.55}
+            strokeWidth={1}
+            strokeDasharray="3 3"
+          />
+          <text
+            x={W - padR + 3}
+            y={yOf(REWORK_BENCHMARK_PCT) + 3}
+            textAnchor="start"
+            fill={reworkColor}
+            fontSize="8.5"
+            fontWeight="600"
+            fontFamily="var(--font-sans)"
+          >
+            {REWORK_BENCHMARK_PCT}%
+          </text>
+
+          <line
+            x1={padL}
+            y1={yOf(SCRAP_BENCHMARK_PCT)}
+            x2={W - padR}
+            y2={yOf(SCRAP_BENCHMARK_PCT)}
+            stroke={scrapColor}
+            strokeOpacity={0.55}
+            strokeWidth={1}
+            strokeDasharray="3 3"
+          />
+          <text
+            x={W - padR + 3}
+            y={yOf(SCRAP_BENCHMARK_PCT) + 3}
+            textAnchor="start"
+            fill={scrapColor}
+            fontSize="8.5"
+            fontWeight="600"
+            fontFamily="var(--font-sans)"
+          >
+            {SCRAP_BENCHMARK_PCT}%
+          </text>
+        </g>
 
         <path
           d={reworkLine}
@@ -254,7 +302,7 @@ const WorkshopTrendChart: React.FC<{
         <summary className="font-medium hover:text-[#101828] select-none">
           Xem bảng số liệu theo ngày ({series.length} kỳ báo cáo)
         </summary>
-        <div className="mt-2 max-h-36 overflow-y-auto rounded-lg border border-[#EAECF0]">
+        <div className="mt-2 max-h-36 overflow-auto rounded-lg border border-[#EAECF0]">
           <table className="w-full text-left border-collapse tabular-nums">
             <thead>
               <tr className="bg-[#F9FAFB] border-b border-[#EAECF0] text-[#475467] text-[11px] font-semibold">
@@ -291,6 +339,7 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
   session,
   theme = 'light',
   onNavigateTab,
+  onOpenTicket,
   onJumpToProductDossier,
 }) => {
   const isDark = theme === 'dark';
@@ -302,6 +351,12 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
   const [workshopFilter, setWorkshopFilter] = useState<string>('ALL');
   const [hotspotQuery, setHotspotQuery] = useState<string>('');
   const [onlyAlertHotspots, setOnlyAlertHotspots] = useState<boolean>(false);
+  const [showAllHotspots, setShowAllHotspots] = useState<boolean>(false);
+  const [showAllHdcn, setShowAllHdcn] = useState<boolean>(false);
+  const [showAllNightAnomalies, setShowAllNightAnomalies] = useState<boolean>(false);
+
+  const workshopsSectionRef = useRef<HTMLElement | null>(null);
+  const hotspotsSectionRef = useRef<HTMLElement | null>(null);
 
   const [data, setData] = useState<ChairmanDashboardPayload | null>(null);
   const [buckets, setBuckets] = useState<AggregationBucketItem[]>([]);
@@ -356,6 +411,17 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
     loadDashboardData(false);
   }, [days, canViewTechMeeting, canViewCatalog]);
 
+  useEffect(() => {
+    setShowAllHotspots(false);
+  }, [days, workshopFilter, hotspotQuery, onlyAlertHotspots]);
+
+  const selectedWorkshop = useMemo(() => {
+    if (!data || workshopFilter === 'ALL') return null;
+    return (
+      data.evaluation_workshops.find((w) => w.workshop_code === workshopFilter) || null
+    );
+  }, [data, workshopFilter]);
+
   const filteredWorkshops = useMemo(() => {
     if (!data) return [];
     if (workshopFilter === 'ALL') return data.evaluation_workshops;
@@ -366,6 +432,16 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
     const q = hotspotQuery.trim().toLowerCase();
     return buckets.filter((b) => {
       if (onlyAlertHotspots && b.alert_score === 0) return false;
+      if (
+        selectedWorkshop &&
+        !b.workshops_seen.some(
+          (name) =>
+            name === selectedWorkshop.workshop_name ||
+            name === selectedWorkshop.workshop_code,
+        )
+      ) {
+        return false;
+      }
       if (!q) return true;
       return (
         b.product_code.toLowerCase().includes(q) ||
@@ -374,21 +450,34 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
         b.steel_grade.toLowerCase().includes(q)
       );
     });
-  }, [buckets, hotspotQuery, onlyAlertHotspots]);
+  }, [buckets, hotspotQuery, onlyAlertHotspots, selectedWorkshop]);
+
+  const displayedHotspots = showAllHotspots
+    ? filteredHotspots
+    : filteredHotspots.slice(0, 8);
 
   if (loading && !data) {
+    const skeletonTopCount =
+      2 + (canViewTechMeeting ? 1 : 0) + (canViewCatalog ? 1 : 0);
+    const skeletonGridCls =
+      skeletonTopCount >= 4
+        ? 'grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4'
+        : skeletonTopCount === 3
+          ? 'grid grid-cols-1 md:grid-cols-3 gap-4'
+          : 'grid grid-cols-1 sm:grid-cols-2 gap-4';
+
     return (
       <div className="space-y-6" aria-busy="true" aria-label="Đang tải dữ liệu Dashboard">
-        <div className="h-12 w-80 rounded-lg bg-white border border-[#EAECF0] animate-pulse" />
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-          {[1, 2, 3, 4].map((k) => (
+        <div className="h-12 w-full max-w-xs rounded-lg bg-white border border-[#EAECF0] animate-pulse" />
+        <div className={skeletonGridCls}>
+          {Array.from({ length: skeletonTopCount }, (_, k) => (
             <div
               key={k}
-              className="h-32 rounded-xl bg-white border border-[#EAECF0] animate-pulse"
+              className="h-36 rounded-xl bg-white border border-[#EAECF0] animate-pulse"
             />
           ))}
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
           {[1, 2, 3, 4].map((k) => (
             <div
               key={k}
@@ -434,27 +523,59 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
   const nccnFlagCount = buckets.filter((b) => b.alerts.requested_nccn).length;
   const alertHotspotCount = buckets.filter((b) => b.alert_score > 0).length;
 
+  const topCardCount =
+    (data.casting_duc1_summary ? 2 : 0) +
+    (canViewTechMeeting && agenda ? 1 : 0) +
+    (aiConfig ? 1 : 0);
+
+  const topGridCls =
+    topCardCount >= 4
+      ? 'grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4'
+      : topCardCount === 3
+        ? 'grid grid-cols-1 md:grid-cols-3 gap-4'
+        : topCardCount === 2
+          ? 'grid grid-cols-1 sm:grid-cols-2 gap-4'
+          : 'grid grid-cols-1 max-w-md gap-4';
+
   return (
     <div className="space-y-6">
       {/* =====================================================================
           TIÊU ĐỀ TRANG TRÊN NỀN CANVAS SẠCH + NÚT HÀNH ĐỘNG INDIGO (CHUẨN XBUDDY)
          ===================================================================== */}
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-2.5">
           <h1 className="text-[22px] leading-7 font-bold tracking-[-0.015em] text-[#101828]">
             Trung tâm điều hành chất lượng &amp; công nghệ đúc VICO
           </h1>
-          <p className="text-[13px] text-[#667085] mt-1">
-            {data.scope === 'ALL_WORKSHOPS'
-              ? 'Giám sát Toàn Nhà Máy · '
-              : 'Giám sát Nội bộ Phân Xưởng · '}
-            Theo dõi độc lập từng phân xưởng, tách bạch tuyệt đối{' '}
-            <strong className="font-semibold text-[#B42318]">% Hỏng (phế hủy)</strong> và{' '}
-            <strong className="font-semibold text-[#B54708]">% Xử lý (sửa lại)</strong>.
-          </p>
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#EEF2FF] text-[#4338CA] text-[11.5px] font-medium">
+            <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[#4F46E5]" />
+            {data.scope === 'ALL_WORKSHOPS' ? 'Toàn Nhà Máy' : 'Nội bộ Phân Xưởng'}
+          </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
+          <div
+            role="group"
+            aria-label="Chọn chu kỳ phân tích toàn Dashboard"
+            className="h-9 inline-flex items-center rounded-lg border border-[#D0D5DD] bg-white p-0.5 text-[12.5px] tabular-nums"
+          >
+            {[7, 30, 90].map((d) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => setDays(d)}
+                aria-pressed={days === d}
+                className={`h-full px-2.5 rounded-md font-medium transition-colors ${
+                  days === d
+                    ? 'bg-[#4F46E5] text-white font-semibold shadow-2xs'
+                    : 'text-[#475467] hover:text-[#101828]'
+                }`}
+              >
+                {d} ngày
+              </button>
+            ))}
+          </div>
+
           <button
             type="button"
             disabled={refreshing}
@@ -497,11 +618,7 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
           KHỐI 1: TỔNG QUAN ĐIỀU HÀNH & CẢNH BÁO (THẺ TRẮNG + HỒNG NHẠT + VÀNG KEM)
          ===================================================================== */}
       <section className="space-y-3">
-        <div className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[#667085]">
-          Tổng quan điều hành &amp; cảnh báo ({days} ngày)
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className={topGridCls}>
           {/* Thẻ 1: Thượng nguồn Nóng PX Đúc 1 (BM.KTCN.04.02) */}
           {data.casting_duc1_summary && (
             <div
@@ -514,40 +631,54 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
                   onNavigateTab('report_book_bm0402');
                 }
               }}
-              className="bg-white rounded-xl border border-[#EAECF0] p-4 sm:p-5 flex flex-col justify-between gap-2 shadow-[0_1px_2px_rgba(16,24,40,0.03)] hover:border-[#D0D5DD] transition-colors"
+              className="bg-white rounded-xl border border-[#EAECF0] p-4 sm:p-5 flex flex-col shadow-[0_1px_2px_rgba(16,24,40,0.03)] hover:border-[#D0D5DD] transition-colors cursor-pointer"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-2 text-[13px] font-semibold text-[#101828]">
+                <span className="inline-flex items-center gap-2 text-[13px] font-semibold text-[#101828] min-w-0">
                   <TrendingUp className="w-4 h-4 text-[#16A34A] shrink-0" aria-hidden="true" />
-                  <span>{data.casting_duc1_summary.workshop_name}</span>
+                  <span className="truncate">{data.casting_duc1_summary.workshop_name}</span>
                 </span>
                 <ChevronRight className="w-4 h-4 text-[#98A2B3] shrink-0" aria-hidden="true" />
               </div>
 
-              <div className="pt-1 tabular-nums">
-                <div className="text-[26px] leading-8 font-bold text-[#101828] tracking-tight">
+              <div className="mt-3 mb-3 tabular-nums">
+                <div className="text-[28px] leading-8 font-bold text-[#101828] tracking-tight">
                   {data.casting_duc1_summary.total_cast_pcs.toLocaleString('vi-VN')}
                 </div>
-                <p className="text-[12.5px] text-[#667085] mt-1">
+                <p className="text-[12.5px] leading-5 text-[#667085] mt-1 truncate">
                   SP đã rót · {data.casting_duc1_summary.report_count} ca trực BM.KTCN.04.02
                 </p>
               </div>
 
-              {/* Sparkline xanh lục mảnh gọn kiểu thẻ "Sản lượng (7 ngày)" của XBuddy */}
-              <svg
-                viewBox="0 0 120 22"
-                aria-hidden="true"
-                className="w-28 h-5 mt-1 overflow-visible"
-              >
-                <path
-                  d="M 2 18 L 62 18 L 76 4 L 92 18 L 116 14"
-                  fill="none"
-                  stroke="#16A34A"
-                  strokeWidth="1.75"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
+              <div className="mt-auto pt-3 border-t border-[#EAECF0] flex items-center justify-between gap-2 text-[11.5px] tabular-nums">
+                <span className="text-[#475467] truncate">
+                  TB{' '}
+                  <strong className="font-semibold text-[#101828]">
+                    {Math.round(
+                      data.casting_duc1_summary.total_cast_pcs /
+                        Math.max(1, data.casting_duc1_summary.report_count),
+                    ).toLocaleString('vi-VN')}
+                  </strong>{' '}
+                  SP/ca
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0 ${
+                    specViolations === 0
+                      ? 'bg-[#ECFDF3] text-[#027A48]'
+                      : 'bg-[#FEF3F2] text-[#B42318]'
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      specViolations === 0 ? 'bg-[#12B76A]' : 'bg-[#F04438]'
+                    }`}
+                  />
+                  {specViolations === 0
+                    ? 'Đạt ngưỡng công nghệ'
+                    : `${specViolations} dòng cần rà soát`}
+                </span>
+              </div>
             </div>
           )}
 
@@ -565,41 +696,58 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
                   onNavigateTab(canViewTechMeeting ? 'tech_meeting' : 'report_book');
                 }
               }}
-              className={`rounded-xl border p-4 sm:p-5 flex flex-col justify-between gap-2 transition-colors ${
+              className={`rounded-xl border p-4 sm:p-5 flex flex-col transition-colors cursor-pointer ${
                 specViolations > 0 || nightAnomalies > 0
                   ? 'bg-[#FFF8F8] border-[#FECACA] hover:border-[#FDA29B]'
                   : 'bg-white border-[#EAECF0] shadow-[0_1px_2px_rgba(16,24,40,0.03)] hover:border-[#D0D5DD]'
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-2 text-[13px] font-semibold text-[#101828]">
+                <span className="inline-flex items-center gap-2 text-[13px] font-semibold text-[#101828] min-w-0">
                   <AlertTriangle
                     className={`w-4 h-4 shrink-0 ${
                       specViolations > 0 ? 'text-[#D92D20]' : 'text-[#16A34A]'
                     }`}
                     aria-hidden="true"
                   />
-                  <span>Lệch ngưỡng Áp / Nhiệt / Tốc</span>
+                  <span className="truncate">Lệch ngưỡng Áp / Nhiệt / Tốc</span>
                 </span>
                 <ChevronRight className="w-4 h-4 text-[#98A2B3] shrink-0" aria-hidden="true" />
               </div>
 
-              <div className="pt-1 tabular-nums">
-                <div className="text-[26px] leading-8 font-bold text-[#101828] tracking-tight">
+              <div className="mt-3 mb-3 tabular-nums">
+                <div className="text-[28px] leading-8 font-bold text-[#101828] tracking-tight">
                   {specViolations}
                 </div>
                 {specViolations > 0 || nightAnomalies > 0 ? (
-                  <p className="text-[12.5px] font-medium text-[#D92D20] mt-1">
+                  <p className="text-[12.5px] leading-5 font-medium text-[#D92D20] mt-1 truncate">
                     {specViolations} dòng cảnh báo · {nightAnomalies} bất thường ca đêm
                   </p>
                 ) : (
-                  <p className="text-[12.5px] text-[#667085] mt-1">
+                  <p className="text-[12.5px] leading-5 text-[#667085] mt-1 truncate">
                     Không có dòng rót vượt ngưỡng chuẩn
                   </p>
                 )}
-                <p className="text-[11.5px] text-[#667085] mt-0.5">
-                  Giám sát chân không, nhiệt rót &amp; thời gian rót
-                </p>
+              </div>
+
+              <div className="mt-auto pt-3 border-t border-[#EAECF0] flex items-center justify-end gap-2 text-[11.5px]">
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0 ${
+                    specViolations > 0 || nightAnomalies > 0
+                      ? 'bg-[#FEF3F2] text-[#B42318]'
+                      : 'bg-[#ECFDF3] text-[#027A48]'
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      specViolations > 0 || nightAnomalies > 0
+                        ? 'bg-[#F04438]'
+                        : 'bg-[#12B76A]'
+                    }`}
+                  />
+                  {specViolations > 0 || nightAnomalies > 0 ? 'Cần kiểm tra' : 'Ổn định'}
+                </span>
               </div>
             </div>
           )}
@@ -616,33 +764,50 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
                   onNavigateTab('tech_meeting');
                 }
               }}
-              className={`rounded-xl border p-4 sm:p-5 flex flex-col justify-between gap-2 transition-colors ${
+              className={`rounded-xl border p-4 sm:p-5 flex flex-col transition-colors cursor-pointer ${
                 pendingHdcnCount > 0 || openTicketsCount > 0
                   ? 'bg-[#FFFDF5] border-[#FDE68A] hover:border-[#FCD34D]'
                   : 'bg-white border-[#EAECF0] shadow-[0_1px_2px_rgba(16,24,40,0.03)] hover:border-[#D0D5DD]'
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-2 text-[13px] font-semibold text-[#101828]">
+                <span className="inline-flex items-center gap-2 text-[13px] font-semibold text-[#101828] min-w-0">
                   <ClipboardCheck className="w-4 h-4 text-[#7C3AED] shrink-0" aria-hidden="true" />
-                  <span>Họp Công nghệ</span>
+                  <span className="truncate">Họp Công nghệ</span>
                 </span>
                 <ChevronRight className="w-4 h-4 text-[#98A2B3] shrink-0" aria-hidden="true" />
               </div>
 
-              <div className="pt-1 tabular-nums">
-                <div className="text-[26px] leading-8 font-bold text-[#101828] tracking-tight">
+              <div className="mt-3 mb-3 tabular-nums">
+                <div className="text-[28px] leading-8 font-bold text-[#101828] tracking-tight">
                   {openTicketsCount}
                 </div>
-                <p className="text-[12.5px] text-[#475467] mt-1">
+                <p className="text-[12.5px] leading-5 text-[#475467] mt-1 truncate">
                   Hồ sơ KPH đang mở ·{' '}
                   <strong className="font-semibold text-[#B54708]">
                     {pendingHdcnCount} chờ sửa HDCN
                   </strong>
                 </p>
-                <p className="text-[11.5px] text-[#667085] mt-0.5">
-                  Phê duyệt phương án xử lý v1, v2 &amp; đồng bộ HDCN
-                </p>
+              </div>
+
+              <div className="mt-auto pt-3 border-t border-[#EAECF0] flex items-center justify-end gap-2 text-[11.5px]">
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0 tabular-nums ${
+                    pendingHdcnCount > 0
+                      ? 'bg-[#FFFAEB] text-[#B54708]'
+                      : 'bg-[#ECFDF3] text-[#027A48]'
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      pendingHdcnCount > 0 ? 'bg-[#F79009]' : 'bg-[#12B76A]'
+                    }`}
+                  />
+                  {pendingHdcnCount > 0
+                    ? `${pendingHdcnCount} chờ sửa HDCN`
+                    : 'Đã đồng bộ'}
+                </span>
               </div>
             </div>
           )}
@@ -659,7 +824,7 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
                   onNavigateTab('kaizen');
                 }
               }}
-              className={`rounded-xl border p-4 sm:p-5 flex flex-col justify-between gap-2 transition-colors ${
+              className={`rounded-xl border p-4 sm:p-5 flex flex-col transition-colors cursor-pointer ${
                 aiBudgetPct >= 90
                   ? 'bg-[#FFF8F8] border-[#FECACA]'
                   : aiBudgetPct >= 66
@@ -668,33 +833,33 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-2 text-[13px] font-semibold text-[#101828]">
+                <span className="inline-flex items-center gap-2 text-[13px] font-semibold text-[#101828] min-w-0">
                   <Cpu className="w-4 h-4 text-[#4F46E5] shrink-0" aria-hidden="true" />
-                  <span>Ngân sách AI &amp; Tri thức</span>
+                  <span className="truncate">Ngân sách AI &amp; Tri thức</span>
                 </span>
                 <ChevronRight className="w-4 h-4 text-[#98A2B3] shrink-0" aria-hidden="true" />
               </div>
 
-              <div className="pt-1 space-y-2 tabular-nums">
-                <div>
-                  <div className="text-[24px] leading-8 font-bold text-[#101828] tracking-tight">
-                    {aiConfig.monthly_cost_usd.toFixed(2)} USD
-                  </div>
-                  <p className="text-[12px] text-[#667085] mt-0.5">
-                    Trần {aiConfig.monthly_budget_limit_usd.toFixed(0)} USD/tháng · Mức{' '}
-                    <span className="font-semibold text-[#344054]">
-                      {formatBudgetTier(aiConfig.budget_tier)}
-                    </span>
-                  </p>
+              <div className="mt-3 mb-3 tabular-nums">
+                <div className="text-[28px] leading-8 font-bold text-[#101828] tracking-tight">
+                  {aiConfig.monthly_cost_usd.toFixed(2)} USD
                 </div>
+                <p className="text-[12.5px] leading-5 text-[#667085] mt-1 truncate">
+                  Trần {aiConfig.monthly_budget_limit_usd.toFixed(0)} USD/tháng · Mức{' '}
+                  <span className="font-semibold text-[#344054]">
+                    {formatBudgetTier(aiConfig.budget_tier)}
+                  </span>
+                </p>
+              </div>
 
+              <div className="mt-auto pt-3 border-t border-[#EAECF0] flex items-center gap-2.5 text-[11.5px] tabular-nums">
                 <div
                   role="progressbar"
                   aria-valuenow={Math.round(aiBudgetPct)}
                   aria-valuemin={0}
                   aria-valuemax={100}
                   aria-label="Tỷ lệ sử dụng ngân sách AI hàng tháng"
-                  className="w-full h-1.5 rounded-full bg-[#F2F4F7] overflow-hidden"
+                  className="flex-1 h-1.5 rounded-full bg-[#F2F4F7] overflow-hidden"
                 >
                   <div
                     className={`h-full rounded-full transition-all ${
@@ -707,6 +872,9 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
                     style={{ width: `${Math.max(aiBudgetPct, 3)}%` }}
                   />
                 </div>
+                <span className="font-semibold text-[#475467] shrink-0">
+                  {Math.round(aiBudgetPct)}%
+                </span>
               </div>
             </div>
           )}
@@ -714,84 +882,103 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
       </section>
 
       {/* =====================================================================
-          KHỐI 2: DẢI 4 THẺ TỔNG KẾT NỀN PASTEL DỊU (CHUẨN 01-TONG-QUAN-SAN-XUAT)
+          KHỐI 2: DẢI 4 THẺ TỔNG KẾT NỀN PASTEL DỊU — BẤM ĐỂ LỌC / ĐIỀU HƯỚNG NHANH
           (Chỉ đếm số đơn vị / số phiếu / số điểm nóng — KHÔNG BAO GIỜ cộng gộp % Hỏng/Xử lý)
          ===================================================================== */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 tabular-nums">
-        <div className="rounded-xl bg-[#EFF4FF] p-4 flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-lg bg-white text-[#2563EB] shadow-2xs flex items-center justify-center shrink-0">
-            <Factory className="w-5 h-5" aria-hidden="true" />
+      <section className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 tabular-nums">
+        <button
+          type="button"
+          onClick={() => {
+            setWorkshopFilter('ALL');
+            workshopsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }}
+          className="text-left rounded-xl bg-[#EFF4FF] border border-[#DBEAFE] px-4 py-3.5 flex items-center gap-3 hover:brightness-[0.98] transition"
+        >
+          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-lg bg-white text-[#2563EB] shadow-2xs flex items-center justify-center shrink-0">
+            <Factory className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
           </div>
-          <div>
-            <div className="text-[20px] leading-6 font-bold text-[#101828]">
+          <div className="min-w-0">
+            <div className="text-[18px] sm:text-[20px] leading-6 font-bold text-[#101828]">
               {data.evaluation_workshops.length}
             </div>
-            <div className="text-[12px] text-[#475467] mt-0.5">
+            <div className="text-[11.5px] sm:text-[12px] text-[#475467] mt-0.5 leading-snug">
               Phân xưởng đánh giá độc lập
             </div>
           </div>
-        </div>
+        </button>
 
-        <div className="rounded-xl bg-[#ECFDF3] p-4 flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-lg bg-white text-[#16A34A] shadow-2xs flex items-center justify-center shrink-0">
-            <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
+        <button
+          type="button"
+          onClick={() => onNavigateTab?.('report_book')}
+          className="text-left rounded-xl bg-[#ECFDF3] border border-[#D1FAE5] px-4 py-3.5 flex items-center gap-3 hover:brightness-[0.98] transition"
+        >
+          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-lg bg-white text-[#16A34A] shadow-2xs flex items-center justify-center shrink-0">
+            <CheckCircle2 className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
           </div>
-          <div>
-            <div className="text-[20px] leading-6 font-bold text-[#101828]">
+          <div className="min-w-0">
+            <div className="text-[18px] sm:text-[20px] leading-6 font-bold text-[#101828]">
               {totalShiftReports}
             </div>
-            <div className="text-[12px] text-[#475467] mt-0.5">
+            <div className="text-[11.5px] sm:text-[12px] text-[#475467] mt-0.5 leading-snug">
               Phiếu báo cáo ca trong {days} ngày
             </div>
           </div>
-        </div>
+        </button>
 
-        <div className="rounded-xl bg-[#F9F5FF] p-4 flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-lg bg-white text-[#7C3AED] shadow-2xs flex items-center justify-center shrink-0">
-            <Layers className="w-5 h-5" aria-hidden="true" />
+        <button
+          type="button"
+          onClick={() => {
+            setOnlyAlertHotspots(false);
+            hotspotsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }}
+          className="text-left rounded-xl bg-[#F9F5FF] border border-[#EDE9FE] px-4 py-3.5 flex items-center gap-3 hover:brightness-[0.98] transition"
+        >
+          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-lg bg-white text-[#7C3AED] shadow-2xs flex items-center justify-center shrink-0">
+            <Layers className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
           </div>
-          <div>
-            <div className="text-[20px] leading-6 font-bold text-[#101828]">
+          <div className="min-w-0">
+            <div className="text-[18px] sm:text-[20px] leading-6 font-bold text-[#101828]">
               {buckets.length}
             </div>
-            <div className="text-[12px] text-[#475467] mt-0.5">
+            <div className="text-[11.5px] sm:text-[12px] text-[#475467] mt-0.5 leading-snug">
               Cụm mã SP × khuyết tật theo dõi
             </div>
           </div>
-        </div>
+        </button>
 
-        <div className="rounded-xl bg-[#FFF6ED] p-4 flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-lg bg-white text-[#EA580C] shadow-2xs flex items-center justify-center shrink-0">
-            <Wrench className="w-5 h-5" aria-hidden="true" />
+        <button
+          type="button"
+          onClick={() => {
+            setOnlyAlertHotspots(true);
+            hotspotsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }}
+          className="text-left rounded-xl bg-[#FFF6ED] border border-[#FFEDD5] px-4 py-3.5 flex items-center gap-3 hover:brightness-[0.98] transition"
+        >
+          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-lg bg-white text-[#EA580C] shadow-2xs flex items-center justify-center shrink-0">
+            <Wrench className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
           </div>
-          <div>
-            <div className="text-[20px] leading-6 font-bold text-[#101828]">
+          <div className="min-w-0">
+            <div className="text-[18px] sm:text-[20px] leading-6 font-bold text-[#101828]">
               {nccnFlagCount}
             </div>
-            <div className="text-[12px] text-[#475467] mt-0.5">
+            <div className="text-[11.5px] sm:text-[12px] text-[#475467] mt-0.5 leading-snug">
               Điểm nóng yêu cầu NCCN hỗ trợ
             </div>
           </div>
-        </div>
+        </button>
       </section>
 
       {/* =====================================================================
-          KHỐI 3: THANH BỘ LỌC KỲ & 3 THẺ HIỆU SUẤT ĐỘC LẬP TỪNG PHÂN XƯỞNG
+          KHỐI 3: LỌC PHÂN XƯỞNG & 3 THẺ HIỆU SUẤT ĐỘC LẬP TỪNG PHÂN XƯỞNG
          ===================================================================== */}
-      <section className="space-y-4">
+      <section ref={workshopsSectionRef} className="space-y-4 scroll-mt-16">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-[15px] font-bold text-[#101828]">
-              Hiệu suất chất lượng theo từng phân xưởng đánh giá ({filteredWorkshops.length})
-            </h2>
-            <p className="text-[12.5px] text-[#667085] mt-0.5">
-              Nét liền (●): % Hỏng (chuẩn &le; {SCRAP_BENCHMARK_PCT}%) · Nét đứt (■): % Xử lý (chuẩn &le;{' '}
-              {REWORK_BENCHMARK_PCT}%) — Không cộng gộp giữa các công đoạn
-            </p>
-          </div>
+          <h2 className="text-[15px] font-bold text-[#101828]">
+            Hiệu suất chất lượng theo từng phân xưởng đánh giá ({filteredWorkshops.length})
+          </h2>
 
-          <div className="flex flex-wrap items-center gap-2.5 text-[13px]">
-            {data.evaluation_workshops.length > 1 && (
+          {data.evaluation_workshops.length > 1 && (
+            <div className="flex flex-wrap items-center gap-2 text-[13px]">
               <select
                 aria-label="Lọc theo phân xưởng đánh giá"
                 value={workshopFilter}
@@ -807,22 +994,17 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
                   </option>
                 ))}
               </select>
-            )}
-
-            <select
-              aria-label="Chọn chu kỳ phân tích"
-              value={days}
-              onChange={(e) => setDays(Number(e.target.value))}
-              className="h-9 bg-white border border-[#D0D5DD] rounded-lg px-3 text-[13px] font-medium text-[#101828] tabular-nums focus:border-[#4F46E5]"
-            >
-              <option value={7}>Chu kỳ: 7 ngày qua</option>
-              <option value={30}>Chu kỳ: 30 ngày qua</option>
-              <option value={90}>Chu kỳ: 90 ngày qua</option>
-            </select>
-          </div>
+            </div>
+          )}
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div
+          className={
+            filteredWorkshops.length === 1
+              ? 'grid grid-cols-1 max-w-2xl gap-4'
+              : 'grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4'
+          }
+        >
           {filteredWorkshops.map((ws) => {
             const firstPassQty = Math.max(
               0,
@@ -836,6 +1018,20 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
             const scrapOverTarget = ws.scrap_rate_pct > SCRAP_BENCHMARK_PCT;
             const reworkOverTarget = ws.rework_rate_pct > REWORK_BENCHMARK_PCT;
             const isHealthy = !scrapOverTarget && !reworkOverTarget;
+
+            const hasTrendDelta = ws.daily_trend.length >= 2;
+            const firstPt = hasTrendDelta ? ws.daily_trend[0] : null;
+            const lastPt = hasTrendDelta
+              ? ws.daily_trend[ws.daily_trend.length - 1]
+              : null;
+            const scrapDelta =
+              firstPt && lastPt
+                ? Number((lastPt.scrap_rate_pct - firstPt.scrap_rate_pct).toFixed(1))
+                : null;
+            const reworkDelta =
+              firstPt && lastPt
+                ? Number((lastPt.rework_rate_pct - firstPt.rework_rate_pct).toFixed(1))
+                : null;
 
             return (
               <article
@@ -890,9 +1086,9 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
                   </div>
 
                   {/* 3 Ô KPI Độc lập kiểu XBuddy Report Cards (Đạt ngay | % Hỏng | % Xử lý) */}
-                  <div className="grid grid-cols-3 gap-2.5 tabular-nums">
+                  <div className="grid grid-cols-1 min-[400px]:grid-cols-3 gap-2 sm:gap-2.5 tabular-nums">
                     {/* Tỷ lệ Đạt ngay */}
-                    <div className="rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-3 space-y-1">
+                    <div className="rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-2.5 sm:p-3 space-y-1">
                       <div className="text-[11.5px] font-medium text-[#475467]">
                         Tỷ lệ đạt ngay
                       </div>
@@ -906,7 +1102,7 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
 
                     {/* % Hỏng (Phế hủy) */}
                     <div
-                      className={`rounded-xl border p-3 space-y-1 ${
+                      className={`rounded-xl border p-2.5 sm:p-3 space-y-1 ${
                         scrapOverTarget
                           ? 'bg-[#FFF8F8] border-[#FECACA]'
                           : 'bg-white border-[#EAECF0]'
@@ -932,7 +1128,7 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
 
                     {/* % Xử lý (Sửa lại) */}
                     <div
-                      className={`rounded-xl border p-3 space-y-1 ${
+                      className={`rounded-xl border p-2.5 sm:p-3 space-y-1 ${
                         reworkOverTarget
                           ? 'bg-[#FFFDF5] border-[#FDE68A]'
                           : 'bg-white border-[#EAECF0]'
@@ -956,6 +1152,36 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
                       <div className="text-[11px] text-[#667085]">{ws.total_rework_qty} SP sửa</div>
                     </div>
                   </div>
+
+                  {hasTrendDelta && scrapDelta !== null && reworkDelta !== null && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#F9FAFB] border border-[#EAECF0] text-[11px] text-[#475467] tabular-nums">
+                      <span>Diễn biến đầu kỳ → mới nhất:</span>
+                      <div className="flex items-center gap-3 font-semibold">
+                        <span
+                          className={
+                            scrapDelta > 0
+                              ? 'text-[#B42318]'
+                              : scrapDelta < 0
+                                ? 'text-[#027A48]'
+                                : 'text-[#475467]'
+                          }
+                        >
+                          Hỏng {scrapDelta > 0 ? `+${scrapDelta}` : scrapDelta}%
+                        </span>
+                        <span
+                          className={
+                            reworkDelta > 0
+                              ? 'text-[#B54708]'
+                              : reworkDelta < 0
+                                ? 'text-[#027A48]'
+                                : 'text-[#475467]'
+                          }
+                        >
+                          Xử lý {reworkDelta > 0 ? `+${reworkDelta}` : reworkDelta}%
+                        </span>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Biểu đồ xu hướng ngày của riêng phân xưởng */}
@@ -976,20 +1202,32 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
           KHỐI 4: BẢNG ĐIỂM NÓNG SẢN PHẨM × KHUYẾT TẬT & THẺ NHẮC VIỆC 15H–17H
          ===================================================================== */}
       {canViewTechMeeting && (
-        <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <section
+          ref={hotspotsSectionRef}
+          className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start scroll-mt-16"
+        >
           {/* Bảng Điểm nóng (8 cột) — Sentence-case header, liên kết Indigo, Status Pill có chấm */}
           <div className="lg:col-span-8 bg-white rounded-xl border border-[#EAECF0] shadow-[0_1px_2px_rgba(16,24,40,0.03)] overflow-hidden">
-            <div className="p-5 pb-4 flex flex-wrap items-center justify-between gap-3">
-              <div>
+            <div className="p-4 sm:p-5 pb-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-[15px] font-bold text-[#101828]">
                   Danh sách điểm nóng sản phẩm × khuyết tật ({filteredHotspots.length})
                 </h3>
-                <p className="text-[12.5px] text-[#667085] mt-0.5">
-                  Tự động xếp hạng ưu tiên theo mức tăng phế, yêu cầu NCCN hỗ trợ &amp; tỷ lệ lỗi mới nhất
-                </p>
+                {selectedWorkshop && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#EEF2FF] text-[#4338CA] text-[11.5px] font-semibold">
+                    <span>Xưởng: {selectedWorkshop.workshop_name}</span>
+                    <button
+                      type="button"
+                      onClick={() => setWorkshopFilter('ALL')}
+                      className="underline hover:text-[#312E81]"
+                    >
+                      Bỏ lọc
+                    </button>
+                  </span>
+                )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2 text-xs w-full sm:w-auto">
                 {/* Bộ nút lọc nhanh Segmented Pill kiểu 17-kiem-tra-chat-luong-cong-doan */}
                 <div
                   role="group"
@@ -1020,7 +1258,7 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
                   </button>
                 </div>
 
-                <div className="relative">
+                <div className="relative flex-1 sm:flex-initial">
                   <Search
                     className="w-3.5 h-3.5 text-[#98A2B3] absolute left-2.5 top-2.5"
                     aria-hidden="true"
@@ -1031,7 +1269,7 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
                     onChange={(e) => setHotspotQuery(e.target.value)}
                     placeholder="Tìm mã SP, mác thép, lỗi..."
                     aria-label="Lọc danh sách điểm nóng sản phẩm và lỗi"
-                    className="h-8 border border-[#D0D5DD] rounded-lg pl-8 pr-2.5 text-[12.5px] w-48 focus:border-[#4F46E5]"
+                    className="h-8 border border-[#D0D5DD] rounded-lg pl-8 pr-2.5 text-[12.5px] w-full sm:w-52 focus:border-[#4F46E5]"
                   />
                 </div>
               </div>
@@ -1040,28 +1278,28 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left border-collapse tabular-nums">
                 <thead>
-                  <tr className="bg-slate-100/90 border-y border-slate-200 text-slate-700">
-                    <th className="py-2.5 px-3 font-bold whitespace-nowrap">Mã SP</th>
-                    <th className="py-2.5 px-3 font-bold whitespace-nowrap">Tên sản phẩm</th>
-                    <th className="py-2.5 px-3 font-bold whitespace-nowrap">Mác thép</th>
-                    <th className="py-2.5 px-3 font-bold whitespace-nowrap">Loại lỗi</th>
-                    <th className="py-2.5 px-3 font-bold whitespace-nowrap">Phân xưởng</th>
-                    <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap">
+                  <tr className="bg-[#F9FAFB] border-y border-[#EAECF0] text-[#475467]">
+                    <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Mã SP</th>
+                    <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Tên sản phẩm</th>
+                    <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Mác thép</th>
+                    <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Loại lỗi</th>
+                    <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Phân xưởng</th>
+                    <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
                       Ảnh hưởng / phế
                     </th>
-                    <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap">
+                    <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
                       Tỷ lệ mới nhất
                     </th>
-                    <th className="py-2.5 px-3 font-bold whitespace-nowrap">
+                    <th className="py-2.5 px-3 font-semibold whitespace-nowrap">
                       Trạng thái cảnh báo
                     </th>
-                    <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap sticky right-0 bg-slate-100">
+                    <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap sticky right-0 bg-[#F9FAFB]">
                       Hồ sơ
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredHotspots.slice(0, 8).map((b) => {
+                <tbody className="divide-y divide-[#F2F4F7]">
+                  {displayedHotspots.map((b) => {
                     const workshopsStr = b.workshops_seen.join(', ');
                     return (
                       <tr
@@ -1197,12 +1435,49 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
                 </tbody>
               </table>
             </div>
+
+            {filteredHotspots.length > 0 && (
+              <div className="px-4 sm:px-5 py-3 border-t border-[#EAECF0] bg-[#F9FAFB] flex flex-wrap items-center justify-between gap-2 text-xs text-[#667085]">
+                <span className="tabular-nums">
+                  Đang hiển thị{' '}
+                  <strong className="font-semibold text-[#101828]">
+                    {displayedHotspots.length}
+                  </strong>{' '}
+                  / {filteredHotspots.length} điểm nóng
+                </span>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  {filteredHotspots.length > 8 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllHotspots((prev) => !prev)}
+                      className="font-semibold text-[#4F46E5] hover:text-[#4338CA]"
+                    >
+                      {showAllHotspots
+                        ? 'Thu gọn về 8 dòng'
+                        : `Xem tất cả (${filteredHotspots.length})`}
+                    </button>
+                  )}
+
+                  {onNavigateTab && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigateTab('tech_meeting')}
+                      className="font-semibold text-[#344054] hover:text-[#101828] inline-flex items-center gap-1"
+                    >
+                      <span>Mở tại Họp Công nghệ</span>
+                      <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Cột Phải (4 cột): Nhắc ban hành lại HDCN & Bất thường Ca đêm Đúc 1 */}
           <div className="lg:col-span-4 space-y-4">
-            <div className="bg-white rounded-xl border border-[#EAECF0] shadow-[0_1px_2px_rgba(16,24,40,0.03)] p-5 space-y-3 text-xs">
-              <div className="flex items-center justify-between">
+            <div className="bg-white rounded-xl border border-[#EAECF0] shadow-[0_1px_2px_rgba(16,24,40,0.03)] p-4 sm:p-5 space-y-3 text-xs">
+              <div className="flex items-center justify-between gap-2">
                 <h4 className="font-bold text-[14px] text-[#101828] flex items-center gap-2">
                   <FileWarning className="w-4 h-4 text-[#D97706]" aria-hidden="true" />
                   <span>Nhắc cập nhật lại HDCN ({pendingHdcnCount})</span>
@@ -1211,7 +1486,7 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
                   <button
                     type="button"
                     onClick={() => onNavigateTab('tech_meeting')}
-                    className="text-[12.5px] font-semibold text-[#4F46E5] hover:text-[#4338CA]"
+                    className="text-[12.5px] font-semibold text-[#4F46E5] hover:text-[#4338CA] shrink-0"
                   >
                     Chi tiết
                   </button>
@@ -1220,12 +1495,21 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
 
               {agenda && agenda.pending_hdcn_reissues.length > 0 ? (
                 <div className="space-y-2.5">
-                  {agenda.pending_hdcn_reissues.slice(0, 4).map((item) => (
-                    <div
+                  {(showAllHdcn
+                    ? agenda.pending_hdcn_reissues
+                    : agenda.pending_hdcn_reissues.slice(0, 4)
+                  ).map((item) => (
+                    <button
                       key={item.rec_id}
-                      className="rounded-xl bg-[#FFFDF5] border border-[#FDE68A] p-3 space-y-1"
+                      type="button"
+                      onClick={() =>
+                        onOpenTicket
+                          ? onOpenTicket(item.ticket_id)
+                          : onNavigateTab?.('tech_meeting')
+                      }
+                      className="w-full text-left rounded-xl bg-[#FFFDF5] border border-[#FDE68A] hover:border-[#F59E0B] p-3 space-y-1 transition-colors"
                     >
-                      <div className="flex items-center justify-between text-[12px] font-semibold text-[#101828]">
+                      <div className="flex items-center justify-between gap-2 text-[12px] font-semibold text-[#101828]">
                         <span className="text-[#4F46E5]">
                           {item.product_code} · PA v{item.version_no}
                         </span>
@@ -1236,8 +1520,20 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
                       <div className="text-[12px] text-[#475467] line-clamp-2">
                         {item.process_change_summary || 'Cần ban hành lại HDCN theo nghị quyết họp.'}
                       </div>
-                    </div>
+                    </button>
                   ))}
+
+                  {agenda.pending_hdcn_reissues.length > 4 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllHdcn((prev) => !prev)}
+                      className="w-full py-1.5 rounded-lg border border-[#EAECF0] bg-[#F9FAFB] hover:bg-[#F2F4F7] text-[12px] font-semibold text-[#4F46E5] transition-colors"
+                    >
+                      {showAllHdcn
+                        ? 'Thu gọn danh sách HDCN'
+                        : `Xem thêm (+${agenda.pending_hdcn_reissues.length - 4})`}
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="rounded-xl bg-[#ECFDF3] border border-[#ABEFC6] p-3.5 flex items-center gap-2.5 text-[#027A48] font-medium">
@@ -1247,20 +1543,34 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
               )}
             </div>
 
-            <div className="bg-white rounded-xl border border-[#EAECF0] shadow-[0_1px_2px_rgba(16,24,40,0.03)] p-5 space-y-3 text-xs">
-              <div className="flex items-center justify-between">
+            <div className="bg-white rounded-xl border border-[#EAECF0] shadow-[0_1px_2px_rgba(16,24,40,0.03)] p-4 sm:p-5 space-y-3 text-xs">
+              <div className="flex items-center justify-between gap-2">
                 <h4 className="font-bold text-[14px] text-[#101828] flex items-center gap-2">
                   <Flame className="w-4 h-4 text-[#E11D48]" aria-hidden="true" />
                   <span>Bất thường ca đêm Đúc 1 ({nightAnomalies})</span>
                 </h4>
+                {onNavigateTab && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('report_book_bm0402')}
+                    className="text-[12.5px] font-semibold text-[#4F46E5] hover:text-[#4338CA] shrink-0"
+                  >
+                    Chi tiết
+                  </button>
+                )}
               </div>
 
               {agenda && agenda.morning_duc1_anomalies.length > 0 ? (
                 <div className="space-y-2.5">
-                  {agenda.morning_duc1_anomalies.slice(0, 4).map((an, idx) => (
-                    <div
+                  {(showAllNightAnomalies
+                    ? agenda.morning_duc1_anomalies
+                    : agenda.morning_duc1_anomalies.slice(0, 4)
+                  ).map((an, idx) => (
+                    <button
                       key={`${an.report_id}-${idx}`}
-                      className="rounded-xl bg-[#FFF8F8] border border-[#FECACA] p-3 space-y-1 tabular-nums"
+                      type="button"
+                      onClick={() => onNavigateTab?.('report_book_bm0402')}
+                      className="w-full text-left rounded-xl bg-[#FFF8F8] border border-[#FECACA] hover:border-[#F87171] p-3 space-y-1 tabular-nums transition-colors"
                     >
                       <div className="flex items-center justify-between text-[12px] font-semibold">
                         <span className="text-[#B42318]">{an.product_code}</span>
@@ -1275,8 +1585,20 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
                           {an.anomaly_note}
                         </div>
                       )}
-                    </div>
+                    </button>
                   ))}
+
+                  {agenda.morning_duc1_anomalies.length > 4 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllNightAnomalies((prev) => !prev)}
+                      className="w-full py-1.5 rounded-lg border border-[#EAECF0] bg-[#F9FAFB] hover:bg-[#F2F4F7] text-[12px] font-semibold text-[#4F46E5] transition-colors"
+                    >
+                      {showAllNightAnomalies
+                        ? 'Thu gọn danh sách ca đêm'
+                        : `Xem thêm (+${agenda.morning_duc1_anomalies.length - 4})`}
+                    </button>
+                  )}
                 </div>
               ) : (
                 <p className="text-[#667085] py-3 text-[12.5px]">

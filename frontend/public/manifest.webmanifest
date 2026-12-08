@@ -1,0 +1,33 @@
+{
+  "id": "/",
+  "name": "VICO QMS — Quản lý Chất lượng & Công nghệ Đúc",
+  "short_name": "VICO QMS",
+  "description": "Hệ thống Quản lý Chất lượng, Họp Công nghệ & Kho Tri Thức Đúc — Công ty TNHH Thắng Lợi (VICO)",
+  "lang": "vi",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#1B2335",
+  "theme_color": "#1B2335",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png?v=2",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png?v=2",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png?v=2",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

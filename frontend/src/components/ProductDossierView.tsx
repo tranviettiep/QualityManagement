@@ -544,7 +544,7 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
           </div>
 
           {/* Thanh chọn 4 nhóm Hồ sơ gạch chân chuẩn XBuddy */}
-          <div className="flex items-center gap-6 border-b border-[#EAECF0] pt-1 overflow-x-auto">
+          <div className="flex items-center gap-6 border-b border-[#EAECF0] pt-1 overflow-x-auto no-scrollbar">
             <button
               type="button"
               onClick={() => setActiveTab('tech')}

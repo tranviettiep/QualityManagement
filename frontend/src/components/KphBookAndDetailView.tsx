@@ -40,6 +40,7 @@ import {
   formatEffectivenessStatus,
   formatKphSourceType,
 } from '../vnLabels';
+import { QuickDatePresetBar } from './QuickDatePresetBar';
 
 interface ColumnDef {
   key: string;
@@ -1152,6 +1153,15 @@ export const KphBookAndDetailView: React.FC<Props> = ({
                   ))}
                 </select>
               </div>
+
+              <QuickDatePresetBar
+                dateFrom={filterDateFrom}
+                dateTo={filterDateTo}
+                onSelectRange={(from, to) => {
+                  setFilterDateFrom(from);
+                  setFilterDateTo(to);
+                }}
+              />
 
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">

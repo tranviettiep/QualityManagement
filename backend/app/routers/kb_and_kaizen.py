@@ -3,6 +3,8 @@ import mimetypes
 from typing import Annotated, Any
 from urllib.parse import quote
 
+import httpx
+
 from fastapi import (
     APIRouter,
     Depends,
@@ -684,6 +686,53 @@ def update_ai_config_endpoint(
     )
     db.commit()
     return _serialize_ai_config(db)
+
+
+@router.post("/kb/ai-config/test")
+def test_ai_provider_keys_endpoint(
+    _: Annotated[User, Depends(require_permission("system_settings.manage_rbac"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> dict[str, Any]:
+    cfg = get_or_create_ai_config(db)
+    gem = resolve_gemini_key(cfg)
+    oai = resolve_openai_key(cfg)
+
+    def _check_gemini() -> dict[str, Any]:
+        if not gem:
+            return {"configured": False, "ok": False, "message": "Chưa cấu hình Google Gemini API Key."}
+        try:
+            resp = httpx.get(
+                "https://generativelanguage.googleapis.com/v1beta/models",
+                params={"key": gem},
+                timeout=10.0,
+            )
+            if resp.status_code == 200:
+                cnt = len((resp.json() or {}).get("models") or [])
+                return {"configured": True, "ok": True, "message": f"Kết nối Gemini hợp lệ ({cnt} model khả dụng)."}
+            return {"configured": True, "ok": False, "message": f"Gemini từ chối API Key (HTTP {resp.status_code})."}
+        except Exception as exc:
+            return {"configured": True, "ok": False, "message": f"Lỗi kết nối Gemini: {exc}"}
+
+    def _check_openai() -> dict[str, Any]:
+        if not oai:
+            return {"configured": False, "ok": False, "message": "Chưa cấu hình OpenAI API Key."}
+        try:
+            resp = httpx.get(
+                "https://api.openai.com/v1/models",
+                headers={"Authorization": f"Bearer {oai}"},
+                timeout=10.0,
+            )
+            if resp.status_code == 200:
+                cnt = len((resp.json() or {}).get("data") or [])
+                return {"configured": True, "ok": True, "message": f"Kết nối OpenAI hợp lệ ({cnt} model khả dụng)."}
+            return {"configured": True, "ok": False, "message": f"OpenAI từ chối API Key (HTTP {resp.status_code})."}
+        except Exception as exc:
+            return {"configured": True, "ok": False, "message": f"Lỗi kết nối OpenAI: {exc}"}
+
+    return {
+        "gemini": _check_gemini(),
+        "openai": _check_openai(),
+    }
 
 
 @router.get("/kb/eval-cases", response_model=list[KbEvalCaseOut])

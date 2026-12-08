@@ -15,6 +15,16 @@ export interface UserOut {
   workshop_unit_id: number | null;
   workshop_unit?: WorkshopBrief | null;
   is_active: boolean;
+  has_password?: boolean;
+  must_change_password?: boolean;
+  password_updated_at?: string | null;
+}
+
+export interface AuthConfig {
+  dev_auth_enabled: boolean;
+  password_auth_enabled: boolean;
+  google_sso_enabled: boolean;
+  google_client_id: string | null;
 }
 
 export interface AuthSession {
@@ -373,7 +383,40 @@ export interface BM0402LineItem {
   req_speed_text: string | null;
   has_spec_violation: boolean;
   violation_flags_json: Record<string, boolean> | null;
+  vacuum_batch_id?: number | null;
+  vacuum_window_start_at?: string | null;
+  vacuum_window_end_at?: string | null;
+  flask_no?: number | null;
+  pump_code?: number | null;
+  lfc_flask_id?: number | null;
+  lfc_line_key?: string | null;
+  lfc_clusters?: LfcClusterBriefItem[];
   line_attachments: AttachmentItem[];
+}
+
+export interface LfcClusterBriefItem {
+  id: number;
+  flask_id: number;
+  cluster_seq: number;
+  product_id: number | null;
+  product_name_snapshot: string;
+  pcs_per_cluster: number;
+  weight_per_cluster_kg: number | null;
+  status: string;
+  pump_code: number | null;
+  parallel_flasks: number | null;
+  heat_code: string | null;
+  pour_temp_c: number | null;
+  pour_start_at: string | null;
+  pour_end_at: string | null;
+  pour_time_s: number | null;
+  pour_speed_kgs: number | null;
+  vacuum_batch_id: number | null;
+  vacuum_actual_min_kgcm2: number | null;
+  vacuum_actual_max_kgcm2: number | null;
+  vacuum_avg_kgcm2: number | null;
+  vacuum_match_note: string | null;
+  anomaly_note: string | null;
 }
 
 export interface BM0402SummaryStats {
@@ -1337,4 +1380,299 @@ export interface PieceworkClaimSheetItem {
   updated_at: string;
   summary: PieceworkClaimSheetSummary;
   entries: PieceworkEntryItem[];
+}
+
+// ==============================================================================
+// LFC Vacuum Monitoring (MiniPC Edge 8010), Casting Plan & Mobile Pouring Floor
+// ==============================================================================
+export interface EdgePumpCatalogItem {
+  code: number;
+  label: string;
+}
+
+export interface EdgeDeviceConfigData {
+  id: number;
+  device_id: string;
+  label: string;
+  base_url: string;
+  has_api_key: boolean;
+  api_key_masked: string;
+  pumps: EdgePumpCatalogItem[];
+  timeout_sec: number;
+  is_active: boolean;
+  last_health_at: string | null;
+  last_health_json: Record<string, unknown> | null;
+  tb_enabled?: boolean;
+  tb_base_url?: string;
+  tb_device_id?: string;
+  tb_device_name?: string;
+  tb_username?: string;
+  has_tb_password?: boolean;
+  tb_password_masked?: string;
+  has_tb_access_token?: boolean;
+  tb_access_token_masked?: string;
+  tb_pressure_unit?: string;
+  tb_last_sync_at?: string | null;
+  tb_last_status_json?: Record<string, unknown> | null;
+  updated_by: string | null;
+  updated_at: string;
+}
+
+export interface EdgeHealthTestResult {
+  ok: boolean;
+  base_url: string;
+  status_code: number | null;
+  message: string;
+  health_payload: Record<string, unknown> | null;
+  checked_at: string;
+}
+
+export interface EdgePublicStatus {
+  device_id: string;
+  base_url_configured: boolean;
+  pumps: EdgePumpCatalogItem[];
+  last_health_at: string | null;
+  last_health_json: Record<string, unknown> | null;
+  tb_enabled?: boolean;
+  tb_base_url_configured?: boolean;
+  tb_device_name?: string;
+  tb_last_sync_at?: string | null;
+}
+
+export interface ThingsBoardTestResult {
+  ok: boolean;
+  base_url: string;
+  device_id: string | null;
+  device_name: string | null;
+  device_label: string | null;
+  latest_keys: string[];
+  latest_telemetry: Record<string, unknown>;
+  message: string;
+  checked_at: string;
+}
+
+export interface ThingsBoardShiftSyncResult {
+  ok: boolean;
+  daily_report_id: number;
+  synced_flasks: number;
+  synced_lines: number;
+  tb_connected: boolean;
+  tb_samples_pulled: number;
+  tb_batches_created: number;
+  fallback_edge_matches: number;
+  skipped_unmapped_clusters: number;
+  warnings: string[];
+  message: string;
+}
+
+export interface VacuumSamplePoint {
+  id: number;
+  seq_sec: number;
+  recorded_at: string;
+  p_sand_kgcm2: number | null;
+  p_source_kgcm2: number | null;
+  delta_p_kgcm2: number | null;
+  p_sand_kpa: number;
+  p_source_kpa: number | null;
+  delta_p_kpa: number | null;
+  status_word: number;
+  alarm_text: string;
+}
+
+export interface VacuumClusterOverlayItem {
+  id: number;
+  flask_id: number;
+  flask_no: number;
+  cluster_seq: number;
+  product_id: number | null;
+  product_code: string | null;
+  product_name: string;
+  weight_per_cluster_kg: number | null;
+  pour_start_at: string | null;
+  pour_end_at: string | null;
+  pour_time_s: number | null;
+  pour_speed_kgs: number | null;
+  vacuum_actual_min_kgcm2: number | null;
+  vacuum_actual_max_kgcm2: number | null;
+  vacuum_min_req_kgcm2: number | null;
+  vacuum_max_req_kgcm2: number | null;
+}
+
+export interface VacuumBatchSummary {
+  id: number;
+  batch_uid: string;
+  device_id: string;
+  edge_batch_id: number | null;
+  cluster_no: number;
+  flask_no: number;
+  pump_code: number;
+  pump_label: string | null;
+  flask_label: string | null;
+  parallel_flasks: number;
+  source: string;
+  status: string;
+  started_at: string;
+  ended_at: string | null;
+  duration_sec: number;
+  unit: string;
+  working_threshold_kpa: number;
+  p_sand_peak_kgcm2: number | null;
+  p_sand_worst_dip_kgcm2: number | null;
+  p_sand_avg_working_kgcm2: number | null;
+  p_source_peak_kgcm2: number | null;
+  delta_p_avg_working_kgcm2: number | null;
+  summary_kpa_json: Record<string, unknown> | null;
+  samples_count: number;
+  created_at: string;
+}
+
+export interface VacuumBatchDetail {
+  batch: VacuumBatchSummary;
+  samples: VacuumSamplePoint[];
+  linked_clusters: VacuumClusterOverlayItem[];
+}
+
+export interface CastingPlanPreviewItem {
+  line_no: number;
+  raw_product_name: string;
+  product_name_clean: string;
+  serial_range_text: string | null;
+  product_id: number | null;
+  matched_product_code: string | null;
+  matched_product_name: string | null;
+  is_test_sample: boolean;
+  customer_name_raw: string | null;
+  steel_grade_raw: string | null;
+  weight_per_piece_kg: number | null;
+  weight_per_cluster_kg: number | null;
+  required_qty: number | null;
+  plan_expr: string | null;
+  process_type: 'LFC' | 'ALFASET' | string;
+  planned_clusters: number;
+  pcs_per_cluster: number;
+  planned_total_pcs: number;
+  heat_group_weight_kg: number | null;
+  heat_batch_no: string | null;
+  actual_qty_raw: string | null;
+  note: string | null;
+}
+
+export interface CastingPlanPreview {
+  sheet_name: string;
+  sheet_names: string[];
+  detected_workshop: string | null;
+  detected_date: string | null;
+  total_rows: number;
+  lfc_rows: number;
+  alfaset_rows: number;
+  unmatched_product_names: string[];
+  rows: CastingPlanPreviewItem[];
+}
+
+export interface CastingPlanItemData {
+  id: number;
+  casting_plan_id: number;
+  line_no: number;
+  raw_product_name: string;
+  product_name_clean: string;
+  serial_range_text: string | null;
+  product_id: number | null;
+  product: ProductItem | null;
+  is_test_sample: boolean;
+  customer_name_raw: string | null;
+  steel_grade_raw: string | null;
+  weight_per_piece_kg: number | null;
+  weight_per_cluster_kg: number | null;
+  required_qty: number | null;
+  plan_expr: string | null;
+  process_type: 'LFC' | 'ALFASET' | string;
+  planned_clusters: number;
+  pcs_per_cluster: number;
+  planned_total_pcs: number;
+  heat_group_weight_kg: number | null;
+  heat_batch_no: string | null;
+  actual_qty_raw: string | null;
+  note: string | null;
+  packed_clusters: number;
+  poured_clusters: number;
+}
+
+export interface CastingPlanData {
+  id: number;
+  workshop_unit_id: number;
+  plan_date: string;
+  shift_code: string;
+  source_filename: string | null;
+  sheet_name: string | null;
+  status: string;
+  notes: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+  items: CastingPlanItemData[];
+}
+
+export interface LfcFlaskClusterData {
+  id: number;
+  flask_id: number;
+  cluster_seq: number;
+  casting_plan_item_id: number | null;
+  product_id: number | null;
+  product: ProductItem | null;
+  product_name_snapshot: string;
+  pcs_per_cluster: number;
+  weight_per_cluster_kg: number | null;
+  status: 'WAITING' | 'POURING' | 'POURED' | 'SKIPPED' | string;
+  pump_code: number | null;
+  parallel_flasks: number | null;
+  heat_code: string | null;
+  pour_temp_c: number | null;
+  pour_start_at: string | null;
+  pour_end_at: string | null;
+  pour_time_s: number | null;
+  pour_time_manual_override: boolean;
+  pour_speed_kgs: number | null;
+  plc_sync_status: string;
+  plc_sync_error: string | null;
+  plc_d200_cluster_no: number | null;
+  vacuum_batch_id: number | null;
+  vacuum_actual_min_kgcm2: number | null;
+  vacuum_actual_max_kgcm2: number | null;
+  vacuum_avg_kgcm2: number | null;
+  vacuum_matched_samples: number | null;
+  vacuum_match_note: string | null;
+  report_line_id: number | null;
+  anomaly_note: string | null;
+}
+
+export interface LfcFlaskData {
+  id: number;
+  workshop_unit_id: number;
+  casting_plan_id: number | null;
+  report_date: string;
+  shift_code: string;
+  flask_no: number;
+  cycle_no: number;
+  flask_label: string | null;
+  status: 'PACKING' | 'READY_TO_POUR' | 'POURING' | 'POURED' | 'SYNCED_BM0402' | string;
+  pump_code: number;
+  parallel_flasks: number;
+  heat_code: string | null;
+  pour_temp_c: number | null;
+  daily_report_id: number | null;
+  pour_group_id: number | null;
+  notes: string | null;
+  packed_by: string | null;
+  poured_by: string | null;
+  created_at: string;
+  updated_at: string;
+  clusters: LfcFlaskClusterData[];
+}
+
+export interface LfcSyncBm0402Result {
+  ok: boolean;
+  daily_report_id: number;
+  synced_lines: number;
+  skipped_unmapped_clusters: number;
+  warnings: string[];
 }

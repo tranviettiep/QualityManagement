@@ -100,17 +100,17 @@ export const AlbumViewerPage: React.FC<Props> = ({ shareToken }) => {
   return (
     <div className="min-h-screen bg-slate-100 pb-12">
       {/* Header di động chuẩn Zalo cho Chủ tịch & BGĐ */}
-      <header className="bg-slate-900 text-white sticky top-0 z-20 shadow">
-        <div className="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center font-extrabold text-sm tracking-tight border border-pink-400">
+      <header className="bg-slate-900 text-white sticky top-0 z-20 shadow pt-[env(safe-area-inset-top)]">
+        <div className="max-w-5xl mx-auto px-3.5 sm:px-4 py-3 flex items-center justify-between gap-2.5 sm:gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-blue-600 flex items-center justify-center font-extrabold text-sm tracking-tight border border-pink-400 shrink-0">
               ViCO
             </div>
-            <div>
-              <div className="text-[11px] uppercase tracking-wider text-orange-300 font-semibold">
+            <div className="min-w-0">
+              <div className="text-[11px] uppercase tracking-wider text-orange-300 font-semibold truncate">
                 CÔNG TY TNHH THẮNG LỢI · {album.form_code}
               </div>
-              <h1 className="font-bold text-sm sm:text-base">
+              <h1 className="font-bold text-sm sm:text-base truncate">
                 Album Ảnh Lỗi — {album.workshop_name} ({album.report_date})
               </h1>
             </div>
