@@ -4,7 +4,7 @@ import {
   Award,
   BarChart3,
   Bell,
-  Bot,
+  Boxes,
   Building2,
   CheckCircle2,
   ChevronDown,
@@ -13,6 +13,7 @@ import {
   Clock,
   Coins,
   Database,
+  Download,
   FileCheck2,
   FileEdit,
   FileWarning,
@@ -20,6 +21,7 @@ import {
   FlaskConical,
   Globe,
   Hammer,
+  KeyRound,
   LayoutGrid,
   LogOut,
   Menu,
@@ -28,6 +30,7 @@ import {
   RefreshCw,
   Search,
   Shield,
+  Smartphone,
   Sun,
   X,
 } from 'lucide-react';
@@ -40,6 +43,8 @@ import {
 
 export type NavTabKey =
   | 'daily_report'
+  | 'lfc_plan_packing'
+  | 'lfc_pouring_mobile'
   | 'report_book'
   | 'report_book_bm0402'
   | 'piecework_scrap'
@@ -223,8 +228,11 @@ interface LayoutProps {
   devPersonas: UserOut[];
   onSwitchDevAccount: (email: string) => void;
   onLogout: () => void;
+  onOpenChangePassword?: () => void;
   theme: ThemeMode;
   onToggleTheme: () => void;
+  isStandalone?: boolean;
+  onInstallApp?: () => void;
   reminders?: AppReminderItem[];
   onOpenReminderTicket?: (ticketId: number) => void;
   onOpenReminderPieceworkSheet?: (sheetId: number) => void;
@@ -262,6 +270,39 @@ const ROLE_LABELS: Record<string, string> = {
   PHAN_XUONG: 'Cán bộ Phân xưởng',
 };
 
+const MOBILE_BOTTOM_PRIORITY: NavTabKey[] = [
+  'chairman_dashboard',
+  'lfc_pouring_mobile',
+  'lfc_plan_packing',
+  'daily_report',
+  'report_book',
+  'report_book_bm0402',
+  'tech_meeting',
+  'piecework_scrap',
+  'piecework_sheets',
+  'nccn_hub',
+  'kaizen_projects',
+  'kaizen',
+  'rbac_settings',
+];
+
+const MOBILE_BOTTOM_LABELS: Record<NavTabKey, string> = {
+  chairman_dashboard: 'Dashboard',
+  daily_report: 'Báo cáo Ca',
+  lfc_plan_packing: 'Xếp thùng',
+  lfc_pouring_mobile: 'Bãi rót',
+  report_book: 'Sổ CL',
+  report_book_bm0402: 'Sổ Đúc',
+  tech_meeting: 'KPH & HĐKP',
+  piecework_scrap: 'Hàng hủy',
+  piecework_rework: 'Hàng lỗi',
+  piecework_sheets: 'Phiếu lương',
+  nccn_hub: 'Danh mục',
+  kaizen_projects: 'Dự án',
+  kaizen: 'Tri thức',
+  rbac_settings: 'Quản trị',
+};
+
 export const Layout: React.FC<LayoutProps> = ({
   session,
   activeTab,
@@ -269,8 +310,11 @@ export const Layout: React.FC<LayoutProps> = ({
   devPersonas,
   onSwitchDevAccount,
   onLogout,
+  onOpenChangePassword,
   theme,
   onToggleTheme,
+  isStandalone = false,
+  onInstallApp,
   reminders = [],
   onOpenReminderTicket,
   onOpenReminderPieceworkSheet,
@@ -312,6 +356,7 @@ export const Layout: React.FC<LayoutProps> = ({
       } else if (e.key === 'Escape') {
         setQuickJumpOpen(false);
         setBellOpen(false);
+        setMobileOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -336,9 +381,7 @@ export const Layout: React.FC<LayoutProps> = ({
 
   const canViewReports = Boolean(perms['reports.view_own'] || perms['reports.view_all']);
   const canViewAllReports = Boolean(perms['reports.view_all']);
-  const canEditReports = Boolean(
-    perms['reports.create_edit_own_24h'] || perms['reports.unlock_override_24h'],
-  );
+  const canEditReports = Boolean(perms['reports.create_edit_own_24h']);
   const ownWorkshop = session.user.workshop_unit || null;
   const allowBM0403 =
     canViewReports &&
@@ -346,6 +389,9 @@ export const Layout: React.FC<LayoutProps> = ({
   const allowBM0402 =
     canViewReports &&
     (canViewAllReports || ownWorkshop?.default_form_code === 'BM.KTCN.04.02');
+  const allowLfcOps =
+    Boolean(perms['lfc_ops.view'] ?? true) &&
+    (canViewAllReports || ownWorkshop?.code === 'PX_DUC_1' || ownWorkshop?.default_form_code === 'BM.KTCN.04.02');
   const allowPiecework =
     Boolean(perms['piecework.view']) &&
     (session.user.role_code !== 'PHAN_XUONG' ||
@@ -364,7 +410,7 @@ export const Layout: React.FC<LayoutProps> = ({
           label: 'Dashboard Điều hành',
           subtitle: 'Giám sát độc lập từng phân xưởng — Tách bạch % Hỏng & % Xử lý',
           icon: <BarChart3 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />,
-          visible: canViewReports,
+          visible: Boolean(perms['dashboard.view_all_workshops']),
         },
       ],
     },
@@ -374,9 +420,25 @@ export const Layout: React.FC<LayoutProps> = ({
       collapsible: true,
       items: [
         {
+          key: 'lfc_plan_packing',
+          label: 'Kế hoạch & Xếp thùng LFC',
+          subtitle:
+            'Import Kế hoạch đúc Excel & xếp số thùng theo khu Bơm 1 / Bơm 2 để chuyển ra Bãi rót',
+          icon: <Boxes className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />,
+          visible: allowLfcOps,
+        },
+        {
+          key: 'lfc_pouring_mobile',
+          label: 'Bãi rót LFC (Mobile)',
+          subtitle:
+            'Bãi rót 1 chạm theo số thùng (chia khu Bơm 1 / Bơm 2), đổi bơm trước khi rót & tự đổ BM.04.02',
+          icon: <Smartphone className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />,
+          visible: allowLfcOps,
+        },
+        {
           key: 'daily_report',
           label: 'Báo cáo Ca sản xuất',
-          subtitle: 'Nhập liệu BM.KTCN.04.02 (Đúc 1) & BM.KTCN.04.03 kèm khay ảnh lỗi',
+          subtitle: 'Lập báo cáo công nghệ đúc BM.KTCN.04.02 & đánh giá chất lượng BM.KTCN.04.03',
           icon: <FileEdit className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />,
           visible: canEditReports || activeTab === 'daily_report',
         },
@@ -464,8 +526,8 @@ export const Layout: React.FC<LayoutProps> = ({
         },
         {
           key: 'rbac_settings',
-          label: 'Phân quyền & Nhật ký',
-          subtitle: 'Ma trận quyền động RBAC, quản lý người dùng & nhật ký kiểm toán',
+          label: 'Quản trị Hệ thống',
+          subtitle: 'Phân quyền RBAC, Google Drive Token, Model AI & Kết nối MiniPC LFC',
           icon: <Shield className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />,
           visible: Boolean(perms['system_settings.manage_rbac']),
         },
@@ -523,14 +585,32 @@ export const Layout: React.FC<LayoutProps> = ({
     );
   });
 
+  const bottomPrimaryItems: NavItemDef[] = [];
+  for (const key of MOBILE_BOTTOM_PRIORITY) {
+    if (bottomPrimaryItems.length >= 4) break;
+    const found = flatVisibleItems.find((item) => item.key === key);
+    if (found) bottomPrimaryItems.push(found);
+  }
+  const activeInBottomPrimary = bottomPrimaryItems.some(
+    (item) => item.key === activeTab,
+  );
+
   const renderSidebarContent = (isMobileDrawer: boolean) => {
     const isMini = !isMobileDrawer && collapsed;
 
     return (
-      <div className="flex flex-col h-full bg-[#1B2335] text-slate-100 select-none">
+      <div
+        className={`flex flex-col h-full text-slate-100 select-none ${
+          isDark ? 'bg-[#141416]' : 'bg-[#1B2335]'
+        }`}
+      >
         {/* Hàng 1: Thương hiệu VICO QMS + Nút Hamburger */}
         <div
-          className={`h-14 px-3.5 bg-[#161D2C] border-b border-[#263044] flex items-center ${
+          className={`h-14 px-3.5 border-b flex items-center ${
+            isDark
+              ? 'bg-[#111113] border-[#26262B]'
+              : 'bg-[#161D2C] border-[#263044]'
+          } ${
             isMini ? 'justify-center' : 'justify-between'
           } gap-2 shrink-0`}
         >
@@ -588,7 +668,9 @@ export const Layout: React.FC<LayoutProps> = ({
             return (
               <div
                 key={group.id}
-                className="pt-3.5 first:pt-0.5 border-t border-[#28344B]/80 first:border-t-0"
+                className={`pt-3.5 first:pt-0.5 border-t first:border-t-0 ${
+                  isDark ? 'border-[#26262B]' : 'border-[#28344B]/80'
+                }`}
               >
                 {!isMini && (
                   <div className="px-1.5 pb-1.5">
@@ -596,11 +678,21 @@ export const Layout: React.FC<LayoutProps> = ({
                       <button
                         type="button"
                         onClick={() => toggleGroup(group.id)}
-                        className="w-full flex items-center justify-between text-[11.5px] font-bold uppercase tracking-[0.06em] text-[#5E8BFF] hover:text-[#86A8FF] transition-colors"
+                        className={`w-full flex items-center justify-between text-[11.5px] font-bold uppercase tracking-[0.06em] transition-colors ${
+                          isDark
+                            ? 'text-[#A1A1AA] hover:text-[#F4F4F5]'
+                            : 'text-[#5E8BFF] hover:text-[#86A8FF]'
+                        }`}
                       >
                         <span className="truncate text-left">{group.title}</span>
                         <span className="inline-flex items-center gap-1.5 shrink-0">
-                          <span className="px-1.5 py-0.2 rounded-full bg-[#25324B] text-[#93B4FF] text-[10px] font-bold tabular-nums">
+                          <span
+                            className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums ${
+                              isDark
+                                ? 'bg-[#27272C] text-[#D4D4D8]'
+                                : 'bg-[#25324B] text-[#93B4FF]'
+                            }`}
+                          >
                             {group.items.length}
                           </span>
                           {isGroupCollapsed ? (
@@ -611,7 +703,11 @@ export const Layout: React.FC<LayoutProps> = ({
                         </span>
                       </button>
                     ) : (
-                      <div className="text-[11.5px] font-bold uppercase tracking-[0.06em] text-[#5E8BFF]">
+                      <div
+                        className={`text-[11.5px] font-bold uppercase tracking-[0.06em] ${
+                          isDark ? 'text-[#A1A1AA]' : 'text-[#5E8BFF]'
+                        }`}
+                      >
                         {group.title}
                       </div>
                     )}
@@ -619,7 +715,15 @@ export const Layout: React.FC<LayoutProps> = ({
                 )}
 
                 {(!isGroupCollapsed || isMini) && (
-                  <div className={isMini ? 'space-y-1' : 'mt-0.5 ml-2.5 pl-2 border-l border-[#28344B] space-y-0.5'}>
+                  <div
+                    className={
+                      isMini
+                        ? 'space-y-1'
+                        : `mt-0.5 ml-2.5 pl-2 border-l space-y-0.5 ${
+                            isDark ? 'border-[#26262B]' : 'border-[#28344B]'
+                          }`
+                    }
+                  >
                     {group.items.map((item) => {
                       const active = activeTab === item.key;
                       return (
@@ -631,14 +735,32 @@ export const Layout: React.FC<LayoutProps> = ({
                           aria-current={active ? 'page' : undefined}
                           onClick={() => handleSelect(item.key)}
                           className={`w-full flex items-center ${
-                            isMini ? 'justify-center px-2 py-2.5' : 'gap-2.5 px-2.5 py-1.5'
-                          } rounded-lg text-[12px] transition-colors duration-150 ${
+                            isMini
+                              ? 'justify-center px-2 py-2.5 text-[12px]'
+                              : isMobileDrawer
+                                ? 'gap-3 px-3 py-2.5 text-[13px]'
+                                : 'gap-2.5 px-2.5 py-1.5 text-[12px]'
+                          } rounded-lg transition-colors duration-150 ${
                             active
-                              ? 'bg-[#253454] text-[#75A2FF] font-semibold shadow-2xs ring-1 ring-[#3B5586]/60'
-                              : 'text-[#B8C4D6] hover:text-white hover:bg-white/[0.05] font-normal'
+                              ? isDark
+                                ? 'bg-[#27272C] text-white font-semibold shadow-2xs ring-1 ring-[#3F3F46]'
+                                : 'bg-[#253454] text-[#75A2FF] font-semibold shadow-2xs ring-1 ring-[#3B5586]/60'
+                              : isDark
+                                ? 'text-[#A1A1AA] hover:text-white hover:bg-[#1C1C1F] font-normal'
+                                : 'text-[#B8C4D6] hover:text-white hover:bg-white/[0.05] font-normal'
                           }`}
                         >
-                          <span className={`shrink-0 ${active ? 'text-[#75A2FF]' : 'text-[#7F8EA6]'}`}>
+                          <span
+                            className={`shrink-0 ${
+                              active
+                                ? isDark
+                                  ? 'text-[#818CF8]'
+                                  : 'text-[#75A2FF]'
+                                : isDark
+                                  ? 'text-[#A1A1AA]'
+                                  : 'text-[#7F8EA6]'
+                            }`}
+                          >
                             {item.icon}
                           </span>
                           {!isMini && <span className="truncate text-left">{item.label}</span>}
@@ -652,12 +774,92 @@ export const Layout: React.FC<LayoutProps> = ({
           })}
         </nav>
 
+        {/* Tiện ích bổ sung trong Drawer Mobile: Chuyển đơn vị & Cài đặt App */}
+        {isMobileDrawer && (
+          <div
+            className={`px-3 pb-3 space-y-2 border-t pt-3 shrink-0 ${
+              isDark ? 'border-[#26262B]' : 'border-[#28344B]/80'
+            }`}
+          >
+            <div className="sm:hidden">
+              <div className="text-[10.5px] font-bold uppercase tracking-[0.06em] text-[#A1A1AA] mb-1.5 px-1">
+                Đơn vị / Vai trò thao tác
+              </div>
+              {devPersonas.length > 0 ? (
+                <div
+                  className={`flex items-center gap-2 px-2.5 h-10 rounded-lg border ${
+                    isDark
+                      ? 'border-[#2E2E33] bg-[#18181B] text-[#F4F4F5]'
+                      : 'border-[#2C3A54] bg-[#161D2C] text-slate-100'
+                  }`}
+                >
+                  <Building2 className="w-4 h-4 text-[#818CF8] shrink-0" aria-hidden="true" />
+                  <select
+                    aria-label="Chuyển nhanh vai trò tài khoản trên di động"
+                    value={session.user.email}
+                    onChange={(e) => {
+                      setMobileOpen(false);
+                      onSwitchDevAccount(e.target.value);
+                    }}
+                    className="w-full min-w-0 bg-transparent text-[13px] font-medium text-white focus:outline-none"
+                  >
+                    {devPersonas.map((acc) => (
+                      <option
+                        key={acc.email}
+                        value={acc.email}
+                        className={isDark ? 'bg-[#18181B] text-[#F4F4F5]' : 'bg-[#161D2C] text-white'}
+                      >
+                        {acc.workshop_unit
+                          ? `${acc.workshop_unit.name} (${acc.full_name})`
+                          : `[${acc.role_code}] ${acc.full_name}`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div
+                  className={`flex items-center gap-2 px-2.5 h-10 rounded-lg border text-[13px] ${
+                    isDark
+                      ? 'border-[#2E2E33] bg-[#18181B] text-[#F4F4F5]'
+                      : 'border-[#2C3A54] bg-[#161D2C] text-slate-200'
+                  }`}
+                >
+                  <Building2 className="w-4 h-4 text-[#818CF8] shrink-0" aria-hidden="true" />
+                  <span className="truncate">{userScopeLabel}</span>
+                </div>
+              )}
+            </div>
+
+            {!isStandalone && onInstallApp && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileOpen(false);
+                  onInstallApp();
+                }}
+                className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white text-[13px] font-semibold shadow-xs transition-colors"
+              >
+                <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Cài đặt ứng dụng VICO QMS</span>
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Chân Sidebar: Avatar tròn Xanh lục + Họ tên + Email (Chuẩn XBuddy) */}
-        <div className="border-t border-[#263044] px-3 py-3 shrink-0 bg-[#161D2C]">
+        <div
+          className={`border-t px-3 py-3 shrink-0 ${
+            isDark
+              ? 'bg-[#111113] border-[#26262B]'
+              : 'bg-[#161D2C] border-[#263044]'
+          } ${
+            isMobileDrawer ? 'pb-[max(0.75rem,env(safe-area-inset-bottom))]' : ''
+          }`}
+        >
           <div
             className={`flex items-center ${
-              isMini ? 'justify-center' : 'justify-between'
-            } gap-2`}
+              isMini ? 'flex-col justify-center gap-1.5' : 'justify-between gap-2'
+            }`}
           >
             {!isMini && (
               <div className="flex items-center gap-2.5 min-w-0">
@@ -678,15 +880,28 @@ export const Layout: React.FC<LayoutProps> = ({
               </div>
             )}
 
-            <button
-              type="button"
-              onClick={onLogout}
-              title="Đăng xuất hệ thống"
-              aria-label="Đăng xuất hệ thống"
-              className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-[#8E9BB0] hover:bg-rose-600 hover:text-white transition-colors duration-150 shrink-0"
-            >
-              <LogOut className="w-4 h-4" aria-hidden="true" />
-            </button>
+            <div className={`flex items-center ${isMini ? 'flex-col gap-1' : 'gap-1'} shrink-0`}>
+              {onOpenChangePassword && (
+                <button
+                  type="button"
+                  onClick={onOpenChangePassword}
+                  title="Đổi mật khẩu"
+                  aria-label="Đổi mật khẩu"
+                  className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-[#8E9BB0] hover:bg-white/10 hover:text-white transition-colors duration-150 shrink-0"
+                >
+                  <KeyRound className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onLogout}
+                title="Đăng xuất hệ thống"
+                aria-label="Đăng xuất hệ thống"
+                className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-[#8E9BB0] hover:bg-rose-600 hover:text-white transition-colors duration-150 shrink-0"
+              >
+                <LogOut className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -696,7 +911,7 @@ export const Layout: React.FC<LayoutProps> = ({
   return (
     <div
       className={`min-h-screen flex transition-colors duration-200 ${
-        isDark ? 'bg-[#0B1120] text-slate-100' : 'bg-[#F8F9FB] text-[#101828]'
+        isDark ? 'bg-[#0A0A0A] text-[#F4F4F5]' : 'bg-[#F8F9FB] text-[#101828]'
       }`}
     >
       {/* Liên kết Bỏ qua điều hướng cho người dùng bàn phím */}
@@ -709,7 +924,9 @@ export const Layout: React.FC<LayoutProps> = ({
 
       {/* Sidebar cố định bên trái trên Desktop */}
       <aside
-        className={`hidden lg:flex flex-col shrink-0 border-r border-[#263044] sticky top-0 h-screen transition-[width] duration-200 z-30 ${
+        className={`hidden lg:flex flex-col shrink-0 border-r sticky top-0 h-screen transition-[width] duration-200 z-30 ${
+          isDark ? 'border-[#26262B]' : 'border-[#263044]'
+        } ${
           collapsed ? 'w-[64px]' : 'w-[248px]'
         }`}
       >
@@ -732,9 +949,9 @@ export const Layout: React.FC<LayoutProps> = ({
       {/* Khung Nội dung chính + Thanh Top Header Trắng Sạch Chuẩn XBuddy */}
       <div className="flex-1 flex flex-col min-w-0">
         <header
-          className={`sticky top-0 z-20 h-14 px-4 sm:px-6 border-b flex items-center justify-between gap-3 transition-colors duration-200 ${
+          className={`sticky top-0 z-20 min-h-[calc(3.5rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] px-3 sm:px-6 border-b flex items-center justify-between gap-2 sm:gap-3 transition-colors duration-200 ${
             isDark
-              ? 'bg-[#111827]/95 border-[#263248] text-slate-100'
+              ? 'bg-[#141416] border-[#26262B] text-[#F4F4F5]'
               : 'bg-white border-[#EAECF0] text-[#101828]'
           }`}
         >
@@ -745,7 +962,7 @@ export const Layout: React.FC<LayoutProps> = ({
               onClick={() => setMobileOpen(true)}
               className={`lg:hidden w-9 h-9 inline-flex items-center justify-center rounded-lg border transition-colors ${
                 isDark
-                  ? 'bg-slate-800 border-slate-700 text-slate-100 hover:bg-slate-700'
+                  ? 'bg-[#1C1C1F] border-[#2E2E33] text-[#F4F4F5] hover:bg-[#27272C]'
                   : 'bg-[#F9FAFB] border-[#EAECF0] text-[#344054] hover:bg-slate-100'
               }`}
               aria-label="Mở thanh điều hướng"
@@ -766,7 +983,7 @@ export const Layout: React.FC<LayoutProps> = ({
                 }
                 className={`hidden sm:inline transition-colors ${
                   isDark
-                    ? 'text-slate-400 hover:text-white'
+                    ? 'text-[#A1A1AA] hover:text-white'
                     : 'text-[#667085] hover:text-[#101828]'
                 }`}
               >
@@ -774,20 +991,20 @@ export const Layout: React.FC<LayoutProps> = ({
               </button>
               <ChevronRight
                 className={`hidden sm:inline w-3.5 h-3.5 shrink-0 ${
-                  isDark ? 'text-slate-600' : 'text-[#98A2B3]'
+                  isDark ? 'text-[#52525B]' : 'text-[#98A2B3]'
                 }`}
                 aria-hidden="true"
               />
               <span
                 className={`hidden md:inline truncate ${
-                  isDark ? 'text-slate-400' : 'text-[#667085]'
+                  isDark ? 'text-[#A1A1AA]' : 'text-[#667085]'
                 }`}
               >
                 {activeGroupTitle}
               </span>
               <ChevronRight
                 className={`hidden md:inline w-3.5 h-3.5 shrink-0 ${
-                  isDark ? 'text-slate-600' : 'text-[#98A2B3]'
+                  isDark ? 'text-[#52525B]' : 'text-[#98A2B3]'
                 }`}
                 aria-hidden="true"
               />
@@ -808,7 +1025,7 @@ export const Layout: React.FC<LayoutProps> = ({
               onClick={() => setQuickJumpOpen(true)}
               className={`w-full h-9 px-3 rounded-lg border flex items-center justify-between text-[13px] transition-colors ${
                 isDark
-                  ? 'bg-slate-800/80 border-slate-700 text-slate-400 hover:border-slate-600'
+                  ? 'bg-[#1C1C1F] border-[#2E2E33] text-[#A1A1AA] hover:border-[#3F3F46]'
                   : 'bg-[#F9FAFB] border-[#E4E7EC] text-[#667085] hover:bg-[#F2F4F7]'
               }`}
             >
@@ -819,7 +1036,7 @@ export const Layout: React.FC<LayoutProps> = ({
               <kbd
                 className={`px-1.5 py-0.5 rounded border text-[10px] font-mono ${
                   isDark
-                    ? 'bg-slate-900 border-slate-700 text-slate-400'
+                    ? 'bg-[#141416] border-[#2E2E33] text-[#A1A1AA]'
                     : 'bg-white border-[#D0D5DD] text-[#667085]'
                 }`}
               >
@@ -841,6 +1058,24 @@ export const Layout: React.FC<LayoutProps> = ({
               </button>
             )}
 
+            {!isStandalone && onInstallApp && (
+              <button
+                type="button"
+                onClick={onInstallApp}
+                title="Cài đặt ứng dụng VICO QMS lên thiết bị"
+                aria-label="Cài đặt ứng dụng VICO QMS"
+                className={`h-8 px-2 sm:px-3 rounded-lg border text-[12px] font-semibold inline-flex items-center gap-1.5 transition-colors duration-150 ${
+                  isDark
+                    ? 'border-[#2E2E33] bg-[#1C1C1F] text-[#818CF8] hover:bg-[#27272C]'
+                    : 'border-[#C7D2FE] bg-[#EEF2FF] text-[#4F46E5] hover:bg-[#E0E7FF]'
+                }`}
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span className="sm:hidden">App</span>
+                <span className="hidden sm:inline">Cài đặt App</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setQuickJumpOpen(true)}
@@ -848,7 +1083,7 @@ export const Layout: React.FC<LayoutProps> = ({
               aria-label="Mở bảng chuyển nhanh phân hệ"
               className={`w-8 h-8 inline-flex items-center justify-center rounded-lg transition-colors ${
                 isDark
-                  ? 'text-slate-400 hover:text-white hover:bg-slate-800'
+                  ? 'text-[#A1A1AA] hover:text-white hover:bg-[#27272C]'
                   : 'text-[#667085] hover:text-[#101828] hover:bg-[#F2F4F7]'
               }`}
             >
@@ -857,10 +1092,13 @@ export const Layout: React.FC<LayoutProps> = ({
 
             <span
               className={`hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-md text-[12px] font-medium ${
-                isDark ? 'text-slate-300' : 'text-[#475467]'
+                isDark ? 'text-[#D4D4D8]' : 'text-[#475467]'
               }`}
             >
-              <Globe className="w-3.5 h-3.5 text-[#667085]" aria-hidden="true" />
+              <Globe
+                className={`w-3.5 h-3.5 ${isDark ? 'text-[#A1A1AA]' : 'text-[#667085]'}`}
+                aria-hidden="true"
+              />
               <span>VI</span>
             </span>
 
@@ -874,7 +1112,7 @@ export const Layout: React.FC<LayoutProps> = ({
               title={isDark ? 'Chuyển sang giao diện Sáng' : 'Chuyển sang giao diện Tối'}
               className={`w-8 h-8 inline-flex items-center justify-center rounded-lg transition-colors duration-150 ${
                 isDark
-                  ? 'text-amber-300 hover:bg-slate-800'
+                  ? 'text-amber-300 hover:bg-[#27272C]'
                   : 'text-[#667085] hover:text-[#101828] hover:bg-[#F2F4F7]'
               }`}
             >
@@ -912,19 +1150,22 @@ export const Layout: React.FC<LayoutProps> = ({
 
                 {bellOpen && (
                   <div
-                    className={`absolute right-0 mt-2 w-[350px] sm:w-[440px] rounded-xl border shadow-2xl overflow-hidden z-50 ${
+                    className={`fixed inset-x-3 top-16 sm:absolute sm:inset-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-[420px] rounded-xl border shadow-2xl overflow-hidden z-50 ${
                       isDark
-                        ? 'bg-[#111827] border-slate-700 text-slate-100'
+                        ? 'bg-[#18181B] border-[#2E2E33] text-[#F4F4F5]'
                         : 'bg-white border-[#EAECF0] text-[#101828]'
                     }`}
                   >
                     <div
                       className={`px-4 py-3 border-b flex items-center justify-between gap-2 ${
-                        isDark ? 'border-slate-800 bg-slate-900/70' : 'border-[#EAECF0] bg-[#F9FAFB]'
+                        isDark ? 'border-[#26262B] bg-[#141416]' : 'border-[#EAECF0] bg-[#F9FAFB]'
                       }`}
                     >
                       <div className="flex items-center gap-2">
-                        <Bell className="w-4 h-4 text-[#4F46E5]" aria-hidden="true" />
+                        <Bell
+                          className={`w-4 h-4 ${isDark ? 'text-[#818CF8]' : 'text-[#4F46E5]'}`}
+                          aria-hidden="true"
+                        />
                         <span className="text-xs font-bold">
                           Nhắc nhở cần xử lý ({reminders.length})
                         </span>
@@ -933,7 +1174,9 @@ export const Layout: React.FC<LayoutProps> = ({
                         <button
                           type="button"
                           onClick={onRefreshReminders}
-                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#4F46E5] hover:underline"
+                          className={`inline-flex items-center gap-1 text-[11px] font-semibold hover:underline ${
+                            isDark ? 'text-[#818CF8]' : 'text-[#4F46E5]'
+                          }`}
                         >
                           <RefreshCw className="w-3 h-3" aria-hidden="true" />
                           Làm mới
@@ -941,14 +1184,22 @@ export const Layout: React.FC<LayoutProps> = ({
                       )}
                     </div>
 
-                    <div className="max-h-[420px] overflow-y-auto divide-y divide-slate-100">
+                    <div
+                      className={`max-h-[72dvh] sm:max-h-[420px] overflow-y-auto divide-y ${
+                        isDark ? 'divide-[#26262B]' : 'divide-slate-100'
+                      }`}
+                    >
                       {reminders.length === 0 ? (
                         <div className="py-8 px-4 text-center space-y-1.5">
                           <CheckCircle2 className="w-6 h-6 text-emerald-500 mx-auto" />
-                          <div className="text-xs font-semibold text-slate-700">
+                          <div
+                            className={`text-xs font-semibold ${
+                              isDark ? 'text-[#F4F4F5]' : 'text-slate-700'
+                            }`}
+                          >
                             Không có nhắc nhở nào đang treo
                           </div>
-                          <p className="text-[11px] text-slate-400">
+                          <p className={`text-[11px] ${isDark ? 'text-[#A1A1AA]' : 'text-slate-400'}`}>
                             Toàn bộ HDCN và các bước duyệt Hồ sơ KPH đều đang đúng tiến độ.
                           </p>
                         </div>
@@ -958,32 +1209,64 @@ export const Layout: React.FC<LayoutProps> = ({
                             item.kind === 'HDCN_REISSUE'
                               ? {
                                   rowBg: 'bg-amber-50/70 hover:bg-amber-50',
-                                  badge: 'bg-amber-100 text-amber-900 border-amber-300',
-                                  icon: <FileWarning className="w-3.5 h-3.5 text-amber-700 shrink-0" />,
+                                  badge: isDark
+                                    ? 'bg-amber-950/60 text-amber-200 border-amber-700/60'
+                                    : 'bg-amber-100 text-amber-900 border-amber-300',
+                                  icon: (
+                                    <FileWarning
+                                      className={`w-3.5 h-3.5 shrink-0 ${
+                                        isDark ? 'text-amber-300' : 'text-amber-700'
+                                      }`}
+                                    />
+                                  ),
                                 }
                               : item.kind === 'OVERDUE_ACTION'
                                 ? {
                                     rowBg: 'bg-rose-50/60 hover:bg-rose-50',
-                                    badge: 'bg-rose-100 text-rose-800 border-rose-200',
-                                    icon: <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />,
+                                    badge: isDark
+                                      ? 'bg-rose-950/60 text-rose-200 border-rose-700/60'
+                                      : 'bg-rose-100 text-rose-800 border-rose-200',
+                                    icon: (
+                                      <AlertTriangle
+                                        className={`w-3.5 h-3.5 shrink-0 ${
+                                          isDark ? 'text-rose-300' : 'text-rose-600'
+                                        }`}
+                                      />
+                                    ),
                                   }
                                 : item.kind === 'STEP6_LESSON'
                                   ? {
                                       rowBg: 'bg-purple-50/40 hover:bg-purple-50/80',
-                                      badge: 'bg-purple-100 text-purple-800 border-purple-200',
-                                      icon: <Award className="w-3.5 h-3.5 text-purple-700 shrink-0" />,
+                                      badge: isDark
+                                        ? 'bg-purple-950/60 text-purple-200 border-purple-700/60'
+                                        : 'bg-purple-100 text-purple-800 border-purple-200',
+                                      icon: (
+                                        <Award
+                                          className={`w-3.5 h-3.5 shrink-0 ${
+                                            isDark ? 'text-purple-300' : 'text-purple-700'
+                                          }`}
+                                        />
+                                      ),
                                     }
                                   : {
                                       rowBg: 'bg-indigo-50/40 hover:bg-indigo-50/80',
-                                      badge: 'bg-indigo-100 text-indigo-800 border-indigo-200',
-                                      icon: <Clock className="w-3.5 h-3.5 text-[#4F46E5] shrink-0" />,
+                                      badge: isDark
+                                        ? 'bg-indigo-950/60 text-indigo-200 border-indigo-700/60'
+                                        : 'bg-indigo-100 text-indigo-800 border-indigo-200',
+                                      icon: (
+                                        <Clock
+                                          className={`w-3.5 h-3.5 shrink-0 ${
+                                            isDark ? 'text-indigo-300' : 'text-[#4F46E5]'
+                                          }`}
+                                        />
+                                      ),
                                     };
 
                           return (
                             <div
                               key={item.id}
                               className={`px-4 py-3 space-y-1.5 transition-colors text-xs ${
-                                isDark ? 'hover:bg-slate-800/70' : styleByKind.rowBg
+                                isDark ? 'hover:bg-[#27272C]' : styleByKind.rowBg
                               }`}
                             >
                               <div className="flex items-center justify-between gap-2">
@@ -1009,16 +1292,28 @@ export const Layout: React.FC<LayoutProps> = ({
                                       onOpenReminderTicket(item.ticketId);
                                     }
                                   }}
-                                  className="text-[11.5px] font-bold text-[#4F46E5] hover:text-[#4338CA] underline shrink-0"
+                                  className={`text-[11.5px] font-bold underline shrink-0 ${
+                                    isDark
+                                      ? 'text-[#818CF8] hover:text-[#A5B4FC]'
+                                      : 'text-[#4F46E5] hover:text-[#4338CA]'
+                                  }`}
                                 >
                                   Mở xử lý →
                                 </button>
                               </div>
 
-                              <div className="font-bold text-slate-900 leading-snug">
+                              <div
+                                className={`font-bold leading-snug ${
+                                  isDark ? 'text-[#F4F4F5]' : 'text-slate-900'
+                                }`}
+                              >
                                 {item.title}
                               </div>
-                              <div className="text-[11.5px] text-slate-600 leading-relaxed line-clamp-2">
+                              <div
+                                className={`text-[11.5px] leading-relaxed line-clamp-2 ${
+                                  isDark ? 'text-[#D4D4D8]' : 'text-slate-600'
+                                }`}
+                              >
                                 {item.detail}
                               </div>
                             </div>
@@ -1036,11 +1331,14 @@ export const Layout: React.FC<LayoutProps> = ({
               <div
                 className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg border text-[12.5px] font-medium ${
                   isDark
-                    ? 'bg-slate-800/80 border-slate-700 text-slate-200'
+                    ? 'bg-[#1C1C1F] border-[#2E2E33] text-[#F4F4F5]'
                     : 'bg-white border-[#EAECF0] text-[#344054] hover:bg-[#F9FAFB]'
                 }`}
               >
-                <Building2 className="w-3.5 h-3.5 text-[#667085] shrink-0" aria-hidden="true" />
+                <Building2
+                  className={`w-3.5 h-3.5 shrink-0 ${isDark ? 'text-[#A1A1AA]' : 'text-[#667085]'}`}
+                  aria-hidden="true"
+                />
                 <select
                   aria-label="Chuyển nhanh vai trò tài khoản"
                   value={session.user.email}
@@ -1051,7 +1349,7 @@ export const Layout: React.FC<LayoutProps> = ({
                     <option
                       key={acc.email}
                       value={acc.email}
-                      className={isDark ? 'bg-slate-900 text-white' : 'bg-white text-slate-900'}
+                      className={isDark ? 'bg-[#18181B] text-[#F4F4F5]' : 'bg-white text-slate-900'}
                     >
                       {acc.workshop_unit
                         ? `${acc.workshop_unit.name} (${acc.full_name})`
@@ -1064,16 +1362,19 @@ export const Layout: React.FC<LayoutProps> = ({
               <div
                 className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg border text-[12.5px] font-medium ${
                   isDark
-                    ? 'bg-slate-800/80 border-slate-700 text-slate-200'
+                    ? 'bg-[#1C1C1F] border-[#2E2E33] text-[#F4F4F5]'
                     : 'bg-[#F9FAFB] border-[#EAECF0] text-[#344054]'
                 }`}
               >
-                <Building2 className="w-3.5 h-3.5 text-[#667085]" aria-hidden="true" />
+                <Building2
+                  className={`w-3.5 h-3.5 ${isDark ? 'text-[#A1A1AA]' : 'text-[#667085]'}`}
+                  aria-hidden="true"
+                />
                 <span className="truncate max-w-[160px]">{userScopeLabel}</span>
               </div>
             )}
 
-            {/* Cụm Avatar Xanh lục + Tên ngắn ở góc phải Topbar */}
+            {/* Cụm Avatar Xanh lục + Tên ngắn + Đổi mật khẩu ở góc phải Topbar */}
             <div className="flex items-center gap-2 pl-1">
               <div
                 aria-hidden="true"
@@ -1083,46 +1384,103 @@ export const Layout: React.FC<LayoutProps> = ({
               </div>
               <span
                 className={`hidden lg:inline text-[13px] font-medium ${
-                  isDark ? 'text-slate-100' : 'text-[#101828]'
+                  isDark ? 'text-[#F4F4F5]' : 'text-[#101828]'
                 }`}
               >
                 {userShortName}
               </span>
+              {onOpenChangePassword && (
+                <button
+                  type="button"
+                  onClick={onOpenChangePassword}
+                  title="Đổi mật khẩu tài khoản"
+                  aria-label="Đổi mật khẩu tài khoản"
+                  className={`w-8 h-8 inline-flex items-center justify-center rounded-lg border transition-colors ${
+                    isDark
+                      ? 'bg-[#1C1C1F] border-[#2E2E33] text-[#A1A1AA] hover:text-white'
+                      : 'bg-white border-[#EAECF0] text-[#475467] hover:bg-[#F9FAFB]'
+                  }`}
+                >
+                  <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              )}
             </div>
           </div>
         </header>
 
         <main
           id="vico-main-content"
-          className="flex-1 max-w-[1480px] w-full mx-auto px-4 sm:px-7 py-6 vico-theme-scope"
+          className="flex-1 max-w-[1480px] w-full mx-auto px-3.5 sm:px-6 lg:px-7 pt-4 sm:pt-6 pb-24 md:pb-6 vico-theme-scope"
         >
           {children}
         </main>
       </div>
 
-      {/* Nút Trợ lý Tri thức AI nổi góc dưới phải (Signature của XBuddy) */}
-      {(perms['kaizen.view'] || perms['ai_chat.access']) && activeTab !== 'kaizen' && (
-        <button
-          type="button"
-          onClick={() =>
-            handleSelect(perms['kaizen.view'] ? 'kaizen' : 'nccn_hub')
-          }
-          title="Mở Kho Tri Thức & Trợ lý AI ngành đúc"
-          aria-label="Mở Kho Tri Thức & Trợ lý AI ngành đúc"
-          className="fixed bottom-5 right-5 z-30 w-12 h-12 rounded-full bg-[#5347F5] hover:bg-[#4338CA] text-white shadow-lg flex items-center justify-center transition-transform duration-150 hover:scale-105"
+      {/* Thanh Điều Hướng Đáy Mobile (Android & iPhone) */}
+      <nav
+        aria-label="Điều hướng nhanh di động"
+        className={`md:hidden fixed bottom-0 inset-x-0 z-30 border-t pb-[env(safe-area-inset-bottom)] backdrop-blur-md transition-colors ${
+          isDark
+            ? 'bg-[#141416]/95 border-[#26262B] text-[#A1A1AA]'
+            : 'bg-white/95 border-[#EAECF0] text-[#475467]'
+        }`}
+      >
+        <div
+          className="grid"
+          style={{
+            gridTemplateColumns: `repeat(${bottomPrimaryItems.length + 1}, minmax(0, 1fr))`,
+          }}
         >
-          <Bot className="w-5 h-5" aria-hidden="true" />
-          <span
-            aria-hidden="true"
-            className="w-2.5 h-2.5 rounded-full bg-[#22C55E] ring-2 ring-white absolute top-0.5 right-0.5"
-          />
-        </button>
-      )}
+          {bottomPrimaryItems.map((item) => {
+            const active = activeTab === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => handleSelect(item.key)}
+                aria-current={active ? 'page' : undefined}
+                className={`min-h-[54px] px-1 py-1.5 flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                  active
+                    ? isDark
+                      ? 'text-[#818CF8] font-semibold'
+                      : 'text-[#4F46E5] font-semibold'
+                    : isDark
+                      ? 'text-[#A1A1AA] hover:text-[#F4F4F5]'
+                      : 'text-[#667085] hover:text-[#101828]'
+                }`}
+              >
+                <span className="shrink-0">{item.icon}</span>
+                <span className="text-[10px] leading-tight truncate max-w-full px-0.5">
+                  {MOBILE_BOTTOM_LABELS[item.key] || item.label}
+                </span>
+              </button>
+            );
+          })}
+
+          <button
+            type="button"
+            onClick={() => setMobileOpen(true)}
+            aria-label="Mở đầy đủ menu phân hệ"
+            className={`min-h-[54px] px-1 py-1.5 flex flex-col items-center justify-center gap-0.5 transition-colors ${
+              !activeInBottomPrimary
+                ? isDark
+                  ? 'text-[#818CF8] font-semibold'
+                  : 'text-[#4F46E5] font-semibold'
+                : isDark
+                  ? 'text-[#A1A1AA] hover:text-[#F4F4F5]'
+                  : 'text-[#667085] hover:text-[#101828]'
+            }`}
+          >
+            <Menu className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span className="text-[10px] leading-tight">Menu</span>
+          </button>
+        </div>
+      </nav>
 
       {/* Bảng Chuyển Nhanh Phân Hệ (Ctrl+K / ⌘K Command Palette) */}
       {quickJumpOpen && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-2xs flex items-start justify-center pt-20 px-4"
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-2xs flex items-start justify-center pt-12 sm:pt-20 px-3 sm:px-4"
           role="dialog"
           aria-modal="true"
           aria-label="Tìm kiếm và chuyển nhanh phân hệ"
@@ -1131,17 +1489,17 @@ export const Layout: React.FC<LayoutProps> = ({
           <div
             className={`w-full max-w-lg rounded-xl border shadow-2xl overflow-hidden ${
               isDark
-                ? 'bg-[#111827] border-slate-700 text-slate-100'
+                ? 'bg-[#18181B] border-[#2E2E33] text-[#F4F4F5]'
                 : 'bg-white border-[#EAECF0] text-[#101828]'
             }`}
             onClick={(e) => e.stopPropagation()}
           >
             <div
               className={`flex items-center gap-2.5 px-4 py-3 border-b ${
-                isDark ? 'border-slate-800' : 'border-[#EAECF0]'
+                isDark ? 'border-[#26262B]' : 'border-[#EAECF0]'
               }`}
             >
-              <Search className="w-4 h-4 text-[#98A2B3] shrink-0" aria-hidden="true" />
+              <Search className="w-4 h-4 text-[#A1A1AA] shrink-0" aria-hidden="true" />
               <input
                 type="search"
                 autoFocus
@@ -1153,12 +1511,16 @@ export const Layout: React.FC<LayoutProps> = ({
               <button
                 type="button"
                 onClick={() => setQuickJumpOpen(false)}
-                className="text-xs px-2 py-0.5 rounded border border-[#D0D5DD] text-[#667085]"
+                className={`text-xs px-2 py-0.5 rounded border ${
+                  isDark
+                    ? 'border-[#2E2E33] text-[#A1A1AA]'
+                    : 'border-[#D0D5DD] text-[#667085]'
+                }`}
               >
                 ESC
               </button>
             </div>
-            <div className="max-h-80 overflow-y-auto p-2 space-y-1">
+            <div className="max-h-[60dvh] sm:max-h-80 overflow-y-auto p-2 space-y-1">
               {filteredQuickItems.map((it) => {
                 const isCurrent = it.key === activeTab;
                 return (
@@ -1168,27 +1530,74 @@ export const Layout: React.FC<LayoutProps> = ({
                     onClick={() => handleSelect(it.key)}
                     className={`w-full text-left px-3 py-2.5 rounded-lg flex items-start gap-3 transition-colors ${
                       isCurrent
-                        ? 'bg-[#EEF2FF] text-[#4338CA]'
+                        ? isDark
+                          ? 'bg-[#27272C] text-[#818CF8]'
+                          : 'bg-[#EEF2FF] text-[#4338CA]'
                         : isDark
-                        ? 'hover:bg-slate-800 text-slate-200'
-                        : 'hover:bg-[#F9FAFB] text-[#101828]'
+                          ? 'hover:bg-[#27272C] text-[#F4F4F5]'
+                          : 'hover:bg-[#F9FAFB] text-[#101828]'
                     }`}
                   >
-                    <span className="mt-0.5 text-[#4F46E5]">{it.icon}</span>
+                    <span className={`mt-0.5 ${isDark ? 'text-[#818CF8]' : 'text-[#4F46E5]'}`}>
+                      {it.icon}
+                    </span>
                     <span className="min-w-0 flex-1">
                       <span className="block text-[13px] font-semibold">{it.label}</span>
-                      <span className="block text-[11.5px] text-[#667085] truncate">
+                      <span
+                        className={`block text-[11.5px] truncate ${
+                          isDark ? 'text-[#A1A1AA]' : 'text-[#667085]'
+                        }`}
+                      >
                         {it.subtitle}
                       </span>
                     </span>
-                    <span className="text-[10.5px] font-medium text-[#98A2B3] shrink-0">
+                    <span className="text-[10.5px] font-medium text-[#A1A1AA] shrink-0">
                       {it.groupTitle}
                     </span>
                   </button>
                 );
               })}
+              {!isStandalone &&
+                onInstallApp &&
+                (!quickQuery.trim() ||
+                  'cài đặt ứng dụng app pwa mobile'.includes(
+                    quickQuery.trim().toLowerCase(),
+                  )) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickJumpOpen(false);
+                      setQuickQuery('');
+                      onInstallApp();
+                    }}
+                    className={`w-full text-left px-3 py-2.5 rounded-lg flex items-start gap-3 transition-colors border-t mt-1 pt-2.5 ${
+                      isDark
+                        ? 'border-[#26262B] hover:bg-[#27272C] text-[#818CF8]'
+                        : 'border-[#EAECF0] hover:bg-[#EEF2FF] text-[#4F46E5]'
+                    }`}
+                  >
+                    <span className="mt-0.5">
+                      <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[13px] font-semibold">
+                        Cài đặt ứng dụng VICO QMS
+                      </span>
+                      <span
+                        className={`block text-[11.5px] truncate ${
+                          isDark ? 'text-[#A1A1AA]' : 'text-[#667085]'
+                        }`}
+                      >
+                        Thêm VICO QMS lên máy tính, Android, iPhone hoặc iPad
+                      </span>
+                    </span>
+                    <span className="text-[10.5px] font-medium text-[#A1A1AA] shrink-0">
+                      Tiện ích
+                    </span>
+                  </button>
+                )}
               {filteredQuickItems.length === 0 && (
-                <div className="py-8 text-center text-xs text-[#667085]">
+                <div className="py-8 text-center text-xs text-[#A1A1AA]">
                   Không tìm thấy phân hệ phù hợp với từ khóa.
                 </div>
               )}

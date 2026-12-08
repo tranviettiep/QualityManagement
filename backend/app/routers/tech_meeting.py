@@ -1496,7 +1496,7 @@ def approve_ticket_lesson_to_kb(
 # --- 5. Dashboard Chủ Tịch (Tách riêng % Hỏng & % Xử lý theo từng Phân xưởng) ---
 @router.get("/chairman-dashboard")
 def get_chairman_dashboard(
-    viewer: Annotated[User, Depends(get_current_user)],
+    viewer: Annotated[User, Depends(require_permission("dashboard.view_all_workshops"))],
     db: Annotated[Session, Depends(get_db)],
     days: int = Query(default=30, ge=1, le=365),
 ) -> dict[str, Any]:

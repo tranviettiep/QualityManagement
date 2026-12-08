@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
-  AlertTriangle,
   ArrowLeft,
   BookOpen,
   Building2,
@@ -31,7 +30,6 @@ import {
   AiProviderConfigData,
   AuthSession,
   FoundryOntologyRuleItem,
-  KbAskResponse,
   KbEvalCaseItem,
   KbEvalRunResult,
   KnowledgeEntryItem,
@@ -81,9 +79,12 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
   const canManageKb = Boolean(
     session.permissions['catalog.manage'] || session.permissions['kb.curate'],
   );
+  const canViewCatalog = Boolean(session.permissions['catalog.view']);
+  const canViewAiGovernance =
+    session.user.role_code === 'BAN_GIAM_DOC' ||
+    Boolean(session.permissions['system_settings.manage_rbac']);
   const canManageAiConfig = Boolean(
-    session.permissions['system_settings.manage_rbac'] ||
-      session.permissions['catalog.manage'],
+    session.permissions['system_settings.manage_rbac'],
   );
 
   const [subTab, setSubTab] = useState<SubTabKey>('kb');
@@ -110,10 +111,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
   const [filterSource, setFilterSource] = useState('ALL');
   const [filterStatus, setFilterStatus] = useState('ALL');
   const [askProductId, setAskProductId] = useState<string>('');
-  const [deepMode, setDeepMode] = useState(false);
   const [searchHits, setSearchHits] = useState<KnowledgeEntryItem[] | null>(null);
-  const [askResult, setAskResult] = useState<KbAskResponse | null>(null);
-  const [asking, setAsking] = useState(false);
 
   // Cổng nạp File Đa định dạng
   const [uploadFile, setUploadFile] = useState<File | null>(null);
@@ -178,8 +176,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
   const [cfgOpenaiKey, setCfgOpenaiKey] = useState('');
   const [cfgGeminiKey, setCfgGeminiKey] = useState('');
   const [cfgOcrModel, setCfgOcrModel] = useState('gemini-2.5-flash');
-  const [cfgEmbedModel, setCfgEmbedModel] = useState('text-embedding-3-small');
-  const [cfgChatModel, setCfgChatModel] = useState('gemini-2.5-flash');
+  const [cfgEmbedModel, setCfgEmbedModel] = useState('gemini-embedding-001');
   const [cfgBudgetCap, setCfgBudgetCap] = useState('300');
   const [cfgWarnUsd, setCfgWarnUsd] = useState('200');
   const [cfgFlashUsd, setCfgFlashUsd] = useState('270');
@@ -196,12 +193,18 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
     setRefreshing(true);
     try {
       const [prods, kbs, prof, rules, aiCfg, evCases] = await Promise.all([
-        apiFetch<ProductItem[]>('/api/products'),
+        canViewCatalog
+          ? apiFetch<ProductItem[]>('/api/products')
+          : Promise.resolve([] as ProductItem[]),
         apiFetch<KnowledgeEntryItem[]>('/api/kb/entries'),
         apiFetch<PlantProfileData>('/api/kb/plant-profile'),
         apiFetch<FoundryOntologyRuleItem[]>('/api/kb/ontology'),
-        apiFetch<AiProviderConfigData>('/api/kb/ai-config'),
-        apiFetch<KbEvalCaseItem[]>('/api/kb/eval-cases'),
+        canViewAiGovernance
+          ? apiFetch<AiProviderConfigData>('/api/kb/ai-config')
+          : Promise.resolve(null),
+        canViewCatalog
+          ? apiFetch<KbEvalCaseItem[]>('/api/kb/eval-cases')
+          : Promise.resolve([] as KbEvalCaseItem[]),
       ]);
       const approvedProds = prods.filter((p) => p.approval_status === 'APPROVED');
       setProducts(approvedProds);
@@ -215,12 +218,13 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
 
       setOntologyRules(rules);
       setAiConfig(aiCfg);
-      setCfgOcrModel(aiCfg.ocr_model);
-      setCfgEmbedModel(aiCfg.embedding_model);
-      setCfgChatModel(aiCfg.primary_chat_model);
-      setCfgBudgetCap(String(aiCfg.monthly_budget_limit_usd));
-      setCfgWarnUsd(String(aiCfg.warn_threshold_usd));
-      setCfgFlashUsd(String(aiCfg.flash_only_threshold_usd));
+      if (aiCfg) {
+        setCfgOcrModel(aiCfg.ocr_model);
+        setCfgEmbedModel(aiCfg.embedding_model);
+        setCfgBudgetCap(String(aiCfg.monthly_budget_limit_usd));
+        setCfgWarnUsd(String(aiCfg.warn_threshold_usd));
+        setCfgFlashUsd(String(aiCfg.flash_only_threshold_usd));
+      }
       setEvalCases(evCases);
     } finally {
       setRefreshing(false);
@@ -278,29 +282,6 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
     if (askProductId) qs.set('product_id', askProductId);
     const hits = await apiFetch<KnowledgeEntryItem[]>(`/api/kb/search?${qs.toString()}`);
     setSearchHits(hits);
-  };
-
-  const handleAskAdvisor = async () => {
-    if (!searchQ.trim()) return;
-    setAsking(true);
-    try {
-      const res = await apiFetch<KbAskResponse>('/api/kb/ask', {
-        method: 'POST',
-        body: JSON.stringify({
-          question: searchQ.trim(),
-          product_id: askProductId ? Number(askProductId) : null,
-          process_scope: filterScope !== 'ALL' ? filterScope : null,
-          deep_mode: deepMode,
-        }),
-      });
-      setAskResult(res);
-      setSearchHits(res.citations);
-      await loadAll();
-    } catch (err) {
-      alert((err as Error).message);
-    } finally {
-      setAsking(false);
-    }
   };
 
   const handleUploadDocument = async (e: React.FormEvent) => {
@@ -511,7 +492,6 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
       const body: Record<string, unknown> = {
         ocr_model: cfgOcrModel,
         embedding_model: cfgEmbedModel,
-        primary_chat_model: cfgChatModel,
         monthly_budget_limit_usd: Number(cfgBudgetCap) || 300,
         warn_threshold_usd: Number(cfgWarnUsd) || 200,
         flash_only_threshold_usd: Number(cfgFlashUsd) || 270,
@@ -618,8 +598,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
     filterStatus !== 'ALL' ||
     Boolean(askProductId) ||
     Boolean(searchQ.trim()) ||
-    searchHits !== null ||
-    askResult !== null;
+    searchHits !== null;
 
   const displayedKb = useMemo(() => {
     const base = searchHits ?? kbEntries;
@@ -744,23 +723,18 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
 
       {/* HEADER & UNDERLINE TABS ĐỒNG BỘ KPH VÀ HĐKP */}
       <div className="space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h1 className="text-[22px] leading-7 font-bold tracking-[-0.015em] text-[#101828]">
-              Kho Tri Thức Công Nghệ
-            </h1>
-            <p className="text-[13px] text-[#667085] mt-1">
-              Quản trị tri thức phân cấp 5 bậc ưu tiên nguồn, Hồ sơ nền nhà máy, Từ điển Ontology ngành đúc &amp; kiểm soát trần ngân sách AI.
-            </p>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-[22px] leading-7 font-bold tracking-[-0.015em] text-[#101828]">
+            Kho Tri Thức Công Nghệ
+          </h1>
 
           <span className="inline-flex items-center gap-1.5 text-xs px-3 py-1 rounded-full bg-[#EEF2FF] text-[#4338CA] font-medium">
             <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[#4F46E5]" />
-            {canManageKb ? 'Chế độ Quản trị & Biên tập Tri thức' : 'Chế độ Tra cứu & Tư vấn AI'}
+            {canManageKb ? 'Chế độ Quản trị & Biên tập Tri thức' : 'Chế độ Tra cứu Kho Tri Thức'}
           </span>
         </div>
 
-        <div className="flex items-center gap-6 border-b border-[#EAECF0] overflow-x-auto">
+        <div className="flex items-center gap-6 border-b border-[#EAECF0] overflow-x-auto no-scrollbar">
           <button
             type="button"
             onClick={() => {
@@ -774,7 +748,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
             }`}
           >
             <BookOpen className="w-4 h-4" />
-            Kho Tri Thức &amp; Tư Vấn AI ({kbEntries.length})
+            Kho Tri Thức ({kbEntries.length})
             {needsReviewCount > 0 && (
               <span className="px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-semibold tabular-nums">
                 {needsReviewCount} chờ duyệt
@@ -798,22 +772,24 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
             Hồ Sơ Nền Nhà Máy &amp; Ontology ({ontologyRules.length})
           </button>
 
-          <button
-            type="button"
-            onClick={() => setSubTab('governance')}
-            className={`flex items-center gap-1.5 pb-2.5 -mb-px border-b-2 text-[13.5px] whitespace-nowrap transition-colors ${
-              subTab === 'governance'
-                ? 'border-[#4F46E5] text-[#4F46E5] font-semibold'
-                : 'border-transparent text-[#667085] hover:text-[#101828] font-medium'
-            }`}
-          >
-            <ShieldCheck className="w-4 h-4" />
-            Ngân Sách AI (
-            {aiConfig
-              ? `${aiConfig.monthly_cost_usd.toFixed(2)}/${aiConfig.monthly_budget_limit_usd} USD`
-              : '≤ 300 USD'}
-            ) &amp; Kiểm Chuẩn
-          </button>
+          {canViewAiGovernance && (
+            <button
+              type="button"
+              onClick={() => setSubTab('governance')}
+              className={`flex items-center gap-1.5 pb-2.5 -mb-px border-b-2 text-[13.5px] whitespace-nowrap transition-colors ${
+                subTab === 'governance'
+                  ? 'border-[#4F46E5] text-[#4F46E5] font-semibold'
+                  : 'border-transparent text-[#667085] hover:text-[#101828] font-medium'
+              }`}
+            >
+              <ShieldCheck className="w-4 h-4" />
+              Ngân Sách AI (
+              {aiConfig
+                ? `${aiConfig.monthly_cost_usd.toFixed(2)}/${aiConfig.monthly_budget_limit_usd} USD`
+                : '≤ 300 USD'}
+              ) &amp; Kiểm Chuẩn
+            </button>
+          )}
         </div>
       </div>
 
@@ -1311,71 +1287,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                 </form>
               )}
 
-              {/* PHIẾU TỔNG HỢP TƯ VẤN KỸ THUẬT AI (HIỂN THỊ KHI HỎI TƯ VẤN) */}
-              {askResult && (
-                <div className="bg-white border-2 border-[#C7D2FE] rounded-xl shadow-sm p-4 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
-                    <div className="font-bold text-slate-900 flex items-center gap-2 text-sm">
-                      <Sparkles className="w-4 h-4 text-[#4F46E5]" />
-                      Phiếu Tổng Hợp Tư Vấn Kỹ Thuật VICO (Phân cấp 5 bậc nguồn)
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                      <span className="px-2 py-0.5 rounded bg-slate-100 font-mono font-semibold text-slate-700">
-                        {askResult.model_used}
-                      </span>
-                      <span className="px-2 py-0.5 rounded bg-indigo-50 text-[#4338CA] font-semibold">
-                        Ngân sách: {formatBudgetTier(askResult.budget_tier)} (
-                        {askResult.cost_usd.toFixed(4)} USD)
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setAskResult(null)}
-                        className="text-slate-400 hover:text-slate-700 p-0.5"
-                        title="Đóng phiếu tư vấn"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {askResult.conflict_check_required && (
-                    <div className="bg-amber-50 border border-amber-300 text-amber-950 rounded-lg p-2.5 flex items-start gap-2">
-                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                      <div>
-                        <strong>Cảnh báo Kiểm soát Xung đột Nguồn:</strong> Kết quả đồng thời chứa{' '}
-                        <code>HDCN</code> hiện hành và <code>Bài học / R&amp;D</code>. Tuyệt đối tuân thủ thông số{' '}
-                        <code>HDCN</code> trên dây chuyền; nếu thực nghiệm mới tốt hơn, đưa vào{' '}
-                        <strong>Họp Công nghệ</strong> để duyệt ban hành phiên bản HDCN mới.
-                      </div>
-                    </div>
-                  )}
-
-                  {askResult.ontology_matches.length > 0 && (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                      {askResult.ontology_matches.map((om) => (
-                        <div
-                          key={om.concept_code}
-                          className="bg-indigo-50/50 border border-indigo-200 rounded-lg p-2.5 space-y-1"
-                        >
-                          <div className="font-bold text-indigo-950">
-                            [{om.concept_code}] {om.canonical_name} — {om.metallurgical_class}
-                          </div>
-                          <div className="text-[11px] text-slate-600">
-                            <strong>Thông số cần kiểm tra:</strong>{' '}
-                            <code>{om.linked_process_params.join(', ')}</code>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  <pre className="whitespace-pre-wrap font-sans text-slate-800 leading-relaxed bg-slate-50 border border-slate-200 rounded-lg p-3.5">
-                    {askResult.answer_markdown}
-                  </pre>
-                </div>
-              )}
-
-              {/* KHUNG BỘ LỌC + TRA CỨU LAI / TƯ VẤN AI + TOOLBAR + BẢNG TRI THỨC */}
+              {/* KHUNG BỘ LỌC + TRA CỨU LAI (VECTOR + TỪ KHÓA) + TOOLBAR + BẢNG TRI THỨC */}
               <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-visible">
                 <div className="p-4 border-b border-slate-200 space-y-3">
                   <div className="flex flex-wrap items-end justify-between gap-3">
@@ -1536,7 +1448,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                     </div>
                   </div>
 
-                  {/* DÒNG TÌM KIẾM LAI (VECTOR + TỪ KHÓA + ONTOLOGY) & HỎI TƯ VẤN AI */}
+                  {/* DÒNG TÌM KIẾM LAI (VECTOR + TỪ KHÓA + ONTOLOGY) */}
                   <form
                     onSubmit={handleHybridSearch}
                     className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100"
@@ -1546,7 +1458,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                       <input
                         value={searchQ}
                         onChange={(e) => setSearchQ(e.target.value)}
-                        placeholder="Nhập từ khóa hoặc câu hỏi kỹ thuật (VD: tụt áp đáy thùng, rỗ khí dưới da SCW480, cháy cát góc R)..."
+                        placeholder="Nhập từ khóa tra cứu tài liệu (VD: tụt áp đáy thùng, rỗ khí dưới da SCW480, cháy cát góc R)..."
                         className="w-full border border-slate-300 rounded-lg pl-8 pr-3 py-1.5 bg-slate-50/60 focus:bg-white"
                       />
                     </div>
@@ -1559,25 +1471,6 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                       Tìm lai (Vector)
                     </button>
 
-                    <button
-                      type="button"
-                      disabled={asking || !searchQ.trim()}
-                      onClick={handleAskAdvisor}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] disabled:opacity-50 text-white font-semibold shadow-2xs"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                      {asking ? 'Đang tổng hợp...' : 'Hỏi Tư vấn AI'}
-                    </button>
-
-                    <label className="inline-flex items-center gap-1.5 text-slate-600 cursor-pointer px-1">
-                      <input
-                        type="checkbox"
-                        checked={deepMode}
-                        onChange={(e) => setDeepMode(e.target.checked)}
-                      />
-                      Phân tích sâu
-                    </label>
-
                     {hasKbFilter && (
                       <button
                         type="button"
@@ -1588,7 +1481,6 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                           setAskProductId('');
                           setSearchQ('');
                           setSearchHits(null);
-                          setAskResult(null);
                         }}
                         className="font-semibold text-[#4F46E5] hover:underline px-1"
                       >
@@ -2596,17 +2488,6 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                     disabled={!canManageAiConfig}
                     value={cfgEmbedModel}
                     onChange={(e) => setCfgEmbedModel(e.target.value)}
-                    className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Model Trợ lý Tra cứu mặc định
-                  </label>
-                  <input
-                    disabled={!canManageAiConfig}
-                    value={cfgChatModel}
-                    onChange={(e) => setCfgChatModel(e.target.value)}
                     className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono"
                   />
                 </div>

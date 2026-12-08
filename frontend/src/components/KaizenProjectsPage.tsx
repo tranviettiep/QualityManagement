@@ -605,15 +605,10 @@ export const KaizenProjectsPage: React.FC<{ session: AuthSession }> = ({ session
 
       {/* Header & Dải 4 thẻ KPI Pastel XBuddy */}
       <div className="space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h1 className="text-[22px] leading-7 font-bold tracking-[-0.015em] text-[#101828]">
-              Dự Án &amp; Chương Trình Cải Tiến
-            </h1>
-            <p className="text-[13px] text-[#667085] mt-1">
-              Theo dõi tiến độ Kanban / Danh sách, phân rã task công việc, phê duyệt nghiệm thu &amp; chuyển báo cáo dự án sang Vector Kho Tri Thức.
-            </p>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-[22px] leading-7 font-bold tracking-[-0.015em] text-[#101828]">
+            Dự Án &amp; Chương Trình Cải Tiến
+          </h1>
 
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -654,17 +649,14 @@ export const KaizenProjectsPage: React.FC<{ session: AuthSession }> = ({ session
           <div className="rounded-xl border border-slate-200 bg-white p-3.5">
             <div className="text-[11px] font-semibold text-[#667085]">Dự án Tạo mới</div>
             <div className="text-xl font-bold text-[#101828] mt-1">{kpiCounts.newCnt}</div>
-            <div className="text-[11px] text-slate-500 mt-0.5">Khởi tạo kế hoạch cải tiến</div>
           </div>
           <div className="rounded-xl border border-indigo-200 bg-[#EEF2FF]/60 p-3.5">
             <div className="text-[11px] font-semibold text-indigo-800">Đang triển khai</div>
             <div className="text-xl font-bold text-[#4F46E5] mt-1">{kpiCounts.inProgCnt}</div>
-            <div className="text-[11px] text-indigo-700/80 mt-0.5">Đang thực hiện các task nhỏ</div>
           </div>
           <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5">
             <div className="text-[11px] font-semibold text-emerald-800">Dự án Hoàn thành</div>
             <div className="text-xl font-bold text-emerald-700 mt-1">{kpiCounts.doneCnt}</div>
-            <div className="text-[11px] text-emerald-700/80 mt-0.5">Đã được GĐ Kỹ thuật phê duyệt</div>
           </div>
           <div className="rounded-xl border border-amber-200 bg-[#FFFAEB] p-3.5">
             <div className="text-[11px] font-semibold text-amber-900">Báo cáo &amp; Tri thức</div>
@@ -674,14 +666,11 @@ export const KaizenProjectsPage: React.FC<{ session: AuthSession }> = ({ session
                 ({kpiCounts.pendingReports} chờ duyệt · {kpiCounts.vectorizedReports} đã Vector)
               </span>
             </div>
-            <div className="text-[11px] text-amber-800/80 mt-0.5">
-              1 dự án có thể có nhiều báo cáo
-            </div>
           </div>
         </div>
 
         {/* Underline Tabs: Tab 1 (Tổng hợp Dự án) & Tab 2 (Báo cáo Dự án) */}
-        <div className="flex items-center justify-between gap-4 border-b border-[#EAECF0] overflow-x-auto">
+        <div className="flex items-center justify-between gap-4 border-b border-[#EAECF0] overflow-x-auto no-scrollbar">
           <div className="flex items-center gap-6">
             <button
               type="button"
@@ -843,8 +832,8 @@ export const KaizenProjectsPage: React.FC<{ session: AuthSession }> = ({ session
                     </div>
 
                     {colProjects.length === 0 ? (
-                      <div className="rounded-lg border border-dashed border-slate-200 bg-white/60 py-10 text-center text-slate-400">
-                        Chưa có dự án ở cột &ldquo;{col.label}&rdquo;
+                      <div className="rounded-lg border border-dashed border-slate-200 bg-white/60 py-10 text-center text-xs text-slate-400">
+                        Trống
                       </div>
                     ) : (
                       <div className="space-y-2.5">

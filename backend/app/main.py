@@ -1,7 +1,10 @@
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from google.auth.exceptions import GoogleAuthError
+from googleapiclient.errors import HttpError as GoogleHttpError
 
 from app.config import settings
 from app.database import SessionLocal
@@ -11,6 +14,7 @@ from app.routers import (
     catalog,
     drive,
     kb_and_kaizen,
+    lfc_ops,
     materials,
     piecework,
     products,
@@ -18,6 +22,7 @@ from app.routers import (
     reports_bm0402,
     reports_bm0403,
     tech_meeting,
+    vacuum,
 )
 from app.services.drive_adapter import get_drive_adapter
 from app.services.seed import seed_master_data
@@ -53,10 +58,42 @@ app.include_router(products.router)
 app.include_router(drive.router)
 app.include_router(reports_bm0403.router)
 app.include_router(reports_bm0402.router)
+app.include_router(vacuum.router)
+app.include_router(lfc_ops.router)
 app.include_router(piecework.router)
 app.include_router(tech_meeting.router)
 app.include_router(kb_and_kaizen.router)
 app.include_router(ai_chat.router)
+
+
+@app.exception_handler(GoogleAuthError)
+async def handle_google_auth_error(
+    _request: Request, exc: GoogleAuthError
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": (
+                "Token Google Drive đã hết hạn hoặc bị thu hồi (invalid_grant). "
+                "Vui lòng cấp lại tệp drive_sandbox/google_oauth_token.json rồi thử lại."
+            )
+        },
+    )
+
+
+@app.exception_handler(GoogleHttpError)
+async def handle_google_http_error(
+    _request: Request, exc: GoogleHttpError
+) -> JSONResponse:
+    status_code = getattr(exc.resp, "status", 502)
+    if status_code in (401, 403):
+        msg = (
+            "Không có quyền hoặc phiên đăng nhập Google Drive đã hết hạn. "
+            "Vui lòng kiểm tra/cấp lại drive_sandbox/google_oauth_token.json."
+        )
+    else:
+        msg = f"Lỗi kết nối Google Drive (HTTP {status_code}). Vui lòng thử lại sau."
+    return JSONResponse(status_code=502, content={"detail": msg})
 
 
 @app.get("/api/health")

@@ -10,8 +10,34 @@ class DevLoginRequest(BaseModel):
     email: str
 
 
+class PasswordLoginRequest(BaseModel):
+    email: str
+    password: str
+
+
 class GoogleLoginRequest(BaseModel):
     id_token: str
+
+
+class AuthConfigOut(BaseModel):
+    dev_auth_enabled: bool
+    password_auth_enabled: bool = True
+    google_sso_enabled: bool
+    google_client_id: str | None = None
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str | None = None
+    new_password: str
+
+
+class AdminResetPasswordRequest(BaseModel):
+    new_password: str
+    must_change_password: bool = True
+
+
+class UserStatusUpdate(BaseModel):
+    is_active: bool
 
 
 class WorkshopBrief(BaseModel):
@@ -35,6 +61,9 @@ class UserOut(BaseModel):
     workshop_unit_id: int | None
     workshop_unit: WorkshopBrief | None = None
     is_active: bool
+    has_password: bool = False
+    must_change_password: bool = False
+    password_updated_at: datetime | None = None
 
 
 class AuthSessionOut(BaseModel):
@@ -51,6 +80,8 @@ class UserCreateUpdate(BaseModel):
     role_code: str
     workshop_unit_id: int | None = None
     is_active: bool = True
+    password: str | None = None
+    must_change_password: bool = False
 
 
 class PermissionCellUpdate(BaseModel):
@@ -672,6 +703,33 @@ class PourGroupOut(BaseModel):
     pour_start_at: str | None
 
 
+class LfcClusterBriefOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    flask_id: int
+    cluster_seq: int
+    product_id: int | None = None
+    product_name_snapshot: str
+    pcs_per_cluster: int
+    weight_per_cluster_kg: float | None = None
+    status: str
+    pump_code: int | None = None
+    parallel_flasks: int | None = None
+    heat_code: str | None = None
+    pour_temp_c: float | None = None
+    pour_start_at: datetime | None = None
+    pour_end_at: datetime | None = None
+    pour_time_s: float | None = None
+    pour_speed_kgs: float | None = None
+    vacuum_batch_id: int | None = None
+    vacuum_actual_min_kgcm2: float | None = None
+    vacuum_actual_max_kgcm2: float | None = None
+    vacuum_avg_kgcm2: float | None = None
+    vacuum_match_note: str | None = None
+    anomaly_note: str | None = None
+
+
 class BM0402LineIn(BaseModel):
     id: int | None = None
     product_id: int
@@ -689,6 +747,13 @@ class BM0402LineIn(BaseModel):
     req_vacuum_text: str | None = None
     req_temp_text: str | None = None
     req_speed_text: str | None = None
+    vacuum_batch_id: int | None = None
+    vacuum_window_start_at: datetime | None = None
+    vacuum_window_end_at: datetime | None = None
+    flask_no: int | None = None
+    pump_code: int | None = None
+    lfc_flask_id: int | None = None
+    lfc_line_key: str | None = None
 
 
 class BM0402ReportCreate(BaseModel):
@@ -734,6 +799,14 @@ class BM0402LineOut(BaseModel):
     req_speed_text: str | None = None
     has_spec_violation: bool = False
     violation_flags_json: dict[str, bool] | None = None
+    vacuum_batch_id: int | None = None
+    vacuum_window_start_at: datetime | None = None
+    vacuum_window_end_at: datetime | None = None
+    flask_no: int | None = None
+    pump_code: int | None = None
+    lfc_flask_id: int | None = None
+    lfc_line_key: str | None = None
+    lfc_clusters: list[LfcClusterBriefOut] = Field(default_factory=list)
     line_attachments: list[AttachmentOut] = Field(default_factory=list)
 
 
@@ -1520,3 +1593,536 @@ class PieceworkClaimSheetOut(BaseModel):
         default_factory=PieceworkClaimSheetSummaryStats
     )
     entries: list[PieceworkEntryOut] = Field(default_factory=list)
+
+
+# ==============================================================================
+# LFC Vacuum Monitoring (MiniPC Edge 8010), Casting Plan (BM.KHVT.01.11) & LFC Ops
+# ==============================================================================
+class EdgePumpCatalogItem(BaseModel):
+    code: int = Field(ge=1, le=9999)
+    label: str = Field(min_length=1, max_length=150)
+
+
+class EdgeDeviceConfigOut(BaseModel):
+    id: int
+    device_id: str
+    label: str
+    base_url: str
+    has_api_key: bool = False
+    api_key_masked: str = ""
+    pumps: list[EdgePumpCatalogItem] = Field(default_factory=list)
+    timeout_sec: float = 2.5
+    is_active: bool = True
+    last_health_at: datetime | None = None
+    last_health_json: dict[str, Any] | None = None
+    tb_enabled: bool = False
+    tb_base_url: str = ""
+    tb_device_id: str = "79c167e0-f089-11f1-932e-8de2b05d79fd"
+    tb_device_name: str = "DUC01_VACUUM_PUMP"
+    tb_username: str = ""
+    has_tb_password: bool = False
+    tb_password_masked: str = ""
+    has_tb_access_token: bool = False
+    tb_access_token_masked: str = ""
+    tb_pressure_unit: str = "auto"
+    tb_last_sync_at: datetime | None = None
+    tb_last_status_json: dict[str, Any] | None = None
+    updated_by: str | None = None
+    updated_at: datetime
+
+
+class EdgeDeviceConfigUpdate(BaseModel):
+    device_id: str = "MINIPC-DUC1"
+    label: str = "MiniPC Đo Chân Không Đúc 1"
+    base_url: str = ""
+    api_key: str | None = None
+    pumps: list[EdgePumpCatalogItem] | None = None
+    timeout_sec: float = Field(default=2.5, ge=0.5, le=15.0)
+    is_active: bool = True
+    tb_enabled: bool | None = None
+    tb_base_url: str | None = None
+    tb_device_id: str | None = None
+    tb_device_name: str | None = None
+    tb_username: str | None = None
+    tb_password: str | None = None
+    tb_device_access_token: str | None = None
+    tb_pressure_unit: str | None = None
+
+
+class EdgeHealthTestOut(BaseModel):
+    ok: bool
+    base_url: str
+    status_code: int | None = None
+    message: str
+    health_payload: dict[str, Any] | None = None
+    checked_at: datetime
+
+
+class EdgePublicStatusOut(BaseModel):
+    device_id: str
+    base_url_configured: bool
+    pumps: list[EdgePumpCatalogItem] = Field(default_factory=list)
+    last_health_at: datetime | None = None
+    last_health_json: dict[str, Any] | None = None
+    tb_enabled: bool = False
+    tb_base_url_configured: bool = False
+    tb_device_name: str = "DUC01_VACUUM_PUMP"
+    tb_last_sync_at: datetime | None = None
+
+
+class ThingsBoardTestIn(BaseModel):
+    tb_base_url: str | None = None
+    tb_device_id: str | None = None
+    tb_device_name: str | None = None
+    tb_username: str | None = None
+    tb_password: str | None = None
+    tb_device_access_token: str | None = None
+
+
+class ThingsBoardTestOut(BaseModel):
+    ok: bool
+    base_url: str
+    device_id: str | None = None
+    device_name: str | None = None
+    device_label: str | None = None
+    latest_keys: list[str] = Field(default_factory=list)
+    latest_telemetry: dict[str, Any] = Field(default_factory=dict)
+    message: str
+    checked_at: datetime
+
+
+class ThingsBoardShiftSyncIn(BaseModel):
+    report_date: date
+    shift_code: str = "DUC1_CA_DEM"
+
+
+class ThingsBoardShiftSyncOut(BaseModel):
+    ok: bool = True
+    daily_report_id: int
+    synced_flasks: int = 0
+    synced_lines: int = 0
+    tb_connected: bool = False
+    tb_samples_pulled: int = 0
+    tb_batches_created: int = 0
+    fallback_edge_matches: int = 0
+    skipped_unmapped_clusters: int = 0
+    warnings: list[str] = Field(default_factory=list)
+    message: str = ""
+
+
+class VacuumSampleIn(BaseModel):
+    seq_sec: int
+    recorded_at: str
+    p_sand_kgcm2: float | None = None
+    p_source_kgcm2: float | None = None
+    delta_p_kgcm2: float | None = None
+    p_sand_kpa: float
+    p_source_kpa: float | None = None
+    delta_p_kpa: float | None = None
+    status_word: int = 0
+    alarm_text: str = "Bình thường"
+
+
+class VacuumKpiKgcm2In(BaseModel):
+    p_sand_peak: float | None = None
+    p_sand_worst_dip: float | None = None
+    p_sand_avg_working: float | None = None
+    p_source_peak: float | None = None
+    delta_p_avg_working: float | None = None
+
+
+class VacuumBatchIngestIn(BaseModel):
+    batch_uid: str
+    device_id: str = "MINIPC-DUC1"
+    edge_batch_id: int | None = None
+    cluster_no: int = 0
+    flask_no: int
+    pump_code: int = 1
+    pump_label: str | None = None
+    flask_label: str | None = None
+    parallel_flasks: int = 1
+    source: str = "LIVE_PLC"
+    status: str = "COMPLETED"
+    started_at: str
+    ended_at: str | None = None
+    duration_sec: int = 0
+    unit: str = "kg/cm²"
+    working_threshold_kpa: float = -10.0
+    kpi_kgcm2: VacuumKpiKgcm2In = Field(default_factory=VacuumKpiKgcm2In)
+    summary_kpa: dict[str, Any] | None = None
+    samples: list[VacuumSampleIn] = Field(default_factory=list)
+
+
+class VacuumIngestResponseOut(BaseModel):
+    ok: bool = True
+    batch_id: int
+    batch_uid: str
+    samples_saved: int
+    matched_clusters: int = 0
+    synced_reports: int = 0
+
+
+class VacuumSampleOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    seq_sec: int
+    recorded_at: datetime
+    p_sand_kgcm2: float | None = None
+    p_source_kgcm2: float | None = None
+    delta_p_kgcm2: float | None = None
+    p_sand_kpa: float
+    p_source_kpa: float | None = None
+    delta_p_kpa: float | None = None
+    status_word: int
+    alarm_text: str
+
+
+class VacuumClusterOverlayOut(BaseModel):
+    id: int
+    flask_id: int
+    flask_no: int
+    cluster_seq: int
+    product_id: int | None = None
+    product_code: str | None = None
+    product_name: str
+    weight_per_cluster_kg: float | None = None
+    pour_start_at: datetime | None = None
+    pour_end_at: datetime | None = None
+    pour_time_s: float | None = None
+    pour_speed_kgs: float | None = None
+    vacuum_actual_min_kgcm2: float | None = None
+    vacuum_actual_max_kgcm2: float | None = None
+    vacuum_min_req_kgcm2: float | None = None
+    vacuum_max_req_kgcm2: float | None = None
+
+
+class VacuumBatchOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    batch_uid: str
+    device_id: str
+    edge_batch_id: int | None = None
+    cluster_no: int
+    flask_no: int
+    pump_code: int
+    pump_label: str | None = None
+    flask_label: str | None = None
+    parallel_flasks: int
+    source: str
+    status: str
+    started_at: datetime
+    ended_at: datetime | None = None
+    duration_sec: int
+    unit: str
+    working_threshold_kpa: float
+    p_sand_peak_kgcm2: float | None = None
+    p_sand_worst_dip_kgcm2: float | None = None
+    p_sand_avg_working_kgcm2: float | None = None
+    p_source_peak_kgcm2: float | None = None
+    delta_p_avg_working_kgcm2: float | None = None
+    summary_kpa_json: dict[str, Any] | None = None
+    samples_count: int
+    created_at: datetime
+
+
+class VacuumBatchDetailOut(BaseModel):
+    batch: VacuumBatchOut
+    samples: list[VacuumSampleOut] = Field(default_factory=list)
+    linked_clusters: list[VacuumClusterOverlayOut] = Field(default_factory=list)
+
+
+class CastingPlanPreviewItemOut(BaseModel):
+    line_no: int
+    raw_product_name: str
+    product_name_clean: str
+    serial_range_text: str | None = None
+    product_id: int | None = None
+    matched_product_code: str | None = None
+    matched_product_name: str | None = None
+    is_test_sample: bool = False
+    customer_name_raw: str | None = None
+    steel_grade_raw: str | None = None
+    weight_per_piece_kg: float | None = None
+    weight_per_cluster_kg: float | None = None
+    required_qty: int | None = None
+    plan_expr: str | None = None
+    process_type: str = "LFC"
+    planned_clusters: int = 1
+    pcs_per_cluster: int = 1
+    planned_total_pcs: int = 1
+    heat_group_weight_kg: float | None = None
+    heat_batch_no: str | None = None
+    actual_qty_raw: str | None = None
+    note: str | None = None
+
+
+class CastingPlanPreviewOut(BaseModel):
+    sheet_name: str
+    sheet_names: list[str] = Field(default_factory=list)
+    detected_workshop: str | None = None
+    detected_date: date | None = None
+    total_rows: int = 0
+    lfc_rows: int = 0
+    alfaset_rows: int = 0
+    unmatched_product_names: list[str] = Field(default_factory=list)
+    rows: list[CastingPlanPreviewItemOut] = Field(default_factory=list)
+
+
+class CastingPlanCommitRowIn(BaseModel):
+    line_no: int
+    raw_product_name: str
+    product_name_clean: str
+    serial_range_text: str | None = None
+    product_id: int | None = None
+    is_test_sample: bool = False
+    customer_name_raw: str | None = None
+    steel_grade_raw: str | None = None
+    weight_per_piece_kg: float | None = None
+    weight_per_cluster_kg: float | None = None
+    required_qty: int | None = None
+    plan_expr: str | None = None
+    process_type: str = "LFC"
+    planned_clusters: int = 1
+    pcs_per_cluster: int = 1
+    planned_total_pcs: int = 1
+    heat_group_weight_kg: float | None = None
+    heat_batch_no: str | None = None
+    actual_qty_raw: str | None = None
+    note: str | None = None
+
+
+class CastingPlanAliasBindIn(BaseModel):
+    clean_product_name: str
+    product_id: int
+
+
+class CastingPlanCommitIn(BaseModel):
+    plan_date: date
+    shift_code: str = "DUC1_CA_DEM"
+    source_filename: str | None = None
+    sheet_name: str | None = None
+    notes: str | None = None
+    rows: list[CastingPlanCommitRowIn]
+    alias_bindings: list[CastingPlanAliasBindIn] = Field(default_factory=list)
+
+
+class CastingPlanItemOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    casting_plan_id: int
+    line_no: int
+    raw_product_name: str
+    product_name_clean: str
+    serial_range_text: str | None = None
+    product_id: int | None = None
+    product: ProductOut | None = None
+    is_test_sample: bool
+    customer_name_raw: str | None = None
+    steel_grade_raw: str | None = None
+    weight_per_piece_kg: float | None = None
+    weight_per_cluster_kg: float | None = None
+    required_qty: int | None = None
+    plan_expr: str | None = None
+    process_type: str
+    planned_clusters: int
+    pcs_per_cluster: int
+    planned_total_pcs: int
+    heat_group_weight_kg: float | None = None
+    heat_batch_no: str | None = None
+    actual_qty_raw: str | None = None
+    note: str | None = None
+    packed_clusters: int = 0
+    poured_clusters: int = 0
+
+
+class CastingPlanOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    workshop_unit_id: int
+    plan_date: date
+    shift_code: str
+    source_filename: str | None = None
+    sheet_name: str | None = None
+    status: str
+    notes: str | None = None
+    created_by: str | None = None
+    created_at: datetime
+    updated_at: datetime
+    items: list[CastingPlanItemOut] = Field(default_factory=list)
+
+
+class LfcClusterAssignIn(BaseModel):
+    cluster_seq: int = Field(ge=1, le=10)
+    casting_plan_item_id: int | None = None
+    product_id: int | None = None
+    product_name_snapshot: str | None = None
+    pcs_per_cluster: int | None = Field(default=None, ge=1, le=500)
+    weight_per_cluster_kg: float | None = None
+    heat_code: str | None = None
+    anomaly_note: str | None = None
+
+
+class LfcFlaskCreateIn(BaseModel):
+    casting_plan_id: int | None = None
+    report_date: date
+    shift_code: str = "DUC1_CA_DEM"
+    flask_no: int = Field(ge=1, le=9999)
+    flask_label: str | None = None
+    pump_code: int = Field(default=1, ge=1, le=9999)
+    parallel_flasks: int = Field(default=1, ge=1, le=20)
+    heat_code: str | None = None
+    notes: str | None = None
+    mark_ready: bool = True
+    clusters: list[LfcClusterAssignIn] = Field(min_length=1, max_length=10)
+
+
+class LfcFlaskUpdateIn(BaseModel):
+    flask_no: int | None = Field(default=None, ge=1, le=9999)
+    flask_label: str | None = None
+    pump_code: int | None = Field(default=None, ge=1, le=9999)
+    parallel_flasks: int | None = Field(default=None, ge=1, le=20)
+    heat_code: str | None = None
+    notes: str | None = None
+    clusters: list[LfcClusterAssignIn] | None = Field(default=None, max_length=10)
+
+
+class LfcFlaskBulkAssignIn(BaseModel):
+    report_date: date
+    shift_code: str = Field(default="DUC1_CA_DEM", min_length=1, max_length=64)
+    casting_plan_id: int | None = None
+    casting_plan_item_id: int | None = None
+    product_id: int | None = None
+    product_name_snapshot: str | None = Field(default=None, max_length=255)
+    pcs_per_cluster: int | None = Field(default=None, ge=1, le=500)
+    weight_per_cluster_kg: float | None = Field(default=None, gt=0)
+    heat_code: str | None = Field(default=None, max_length=64)
+    pump_code: int = Field(default=1, ge=1, le=2)
+    flask_nos: list[int] = Field(..., min_length=1, max_length=60)
+
+
+class LfcFlaskStatusIn(BaseModel):
+    status: str
+
+
+class LfcClusterPourStartIn(BaseModel):
+    pump_code: int = Field(default=1, ge=1, le=9999)
+    parallel_flasks: int = Field(default=1, ge=1, le=20)
+    heat_code: str | None = None
+    pour_temp_c: float | None = None
+    started_at: datetime | None = None
+    client_event_id: str | None = None
+
+
+class LfcClusterPourStopIn(BaseModel):
+    ended_at: datetime | None = None
+    override_pour_time_s: float | None = Field(default=None, gt=0)
+    pour_temp_c: float | None = None
+    heat_code: str | None = None
+    anomaly_note: str | None = None
+    client_event_id: str | None = None
+
+
+class LfcClusterPatchIn(BaseModel):
+    pour_time_s: float | None = Field(default=None, gt=0)
+    pour_temp_c: float | None = None
+    heat_code: str | None = None
+    weight_per_cluster_kg: float | None = Field(default=None, gt=0)
+    product_id: int | None = None
+    anomaly_note: str | None = None
+
+
+class LfcOfflineEventIn(BaseModel):
+    event_type: str  # POUR_START | POUR_STOP | CLUSTER_PATCH
+    cluster_id: int
+    client_event_id: str
+    pump_code: int | None = None
+    parallel_flasks: int | None = None
+    heat_code: str | None = None
+    pour_temp_c: float | None = None
+    timestamp: datetime | None = None
+    override_pour_time_s: float | None = None
+    pour_time_s: float | None = None
+    anomaly_note: str | None = None
+
+
+class LfcOfflineBatchSyncIn(BaseModel):
+    events: list[LfcOfflineEventIn]
+
+
+class LfcClusterOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    flask_id: int
+    cluster_seq: int
+    casting_plan_item_id: int | None = None
+    product_id: int | None = None
+    product: ProductOut | None = None
+    product_name_snapshot: str
+    pcs_per_cluster: int
+    weight_per_cluster_kg: float | None = None
+    status: str
+    pump_code: int | None = None
+    parallel_flasks: int | None = None
+    heat_code: str | None = None
+    pour_temp_c: float | None = None
+    pour_start_at: datetime | None = None
+    pour_end_at: datetime | None = None
+    pour_time_s: float | None = None
+    pour_time_manual_override: bool = False
+    pour_speed_kgs: float | None = None
+    plc_sync_status: str
+    plc_sync_error: str | None = None
+    plc_d200_cluster_no: int | None = None
+    vacuum_batch_id: int | None = None
+    vacuum_actual_min_kgcm2: float | None = None
+    vacuum_actual_max_kgcm2: float | None = None
+    vacuum_avg_kgcm2: float | None = None
+    vacuum_matched_samples: int | None = None
+    vacuum_match_note: str | None = None
+    report_line_id: int | None = None
+    anomaly_note: str | None = None
+
+
+class LfcFlaskOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    workshop_unit_id: int
+    casting_plan_id: int | None = None
+    report_date: date
+    shift_code: str
+    flask_no: int
+    cycle_no: int
+    flask_label: str | None = None
+    status: str
+    pump_code: int
+    parallel_flasks: int
+    heat_code: str | None = None
+    pour_temp_c: float | None = None
+    daily_report_id: int | None = None
+    pour_group_id: int | None = None
+    notes: str | None = None
+    packed_by: str | None = None
+    poured_by: str | None = None
+    created_at: datetime
+    updated_at: datetime
+    clusters: list[LfcClusterOut] = Field(default_factory=list)
+
+
+class LfcSyncBm0402ResultOut(BaseModel):
+    ok: bool = True
+    daily_report_id: int
+    synced_lines: int
+    skipped_unmapped_clusters: int = 0
+    warnings: list[str] = Field(default_factory=list)
+
+
+class LfcOfflineBatchSyncOut(BaseModel):
+    processed: int
+    skipped_duplicates: int
+    errors: list[str] = Field(default_factory=list)

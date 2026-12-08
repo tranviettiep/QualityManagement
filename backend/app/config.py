@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     app_env: str = "development"
     app_secret_key: str = "vico-qms-local-dev-secret-change-in-prod-2026"
     enable_dev_auth: bool = True
+    default_seed_password: str = "Vico@2026"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     database_url: str = (
@@ -22,6 +23,16 @@ class Settings(BaseSettings):
     )
 
     google_client_id: str = ""
+
+    edge_api_key: str = ""
+    edge_minipc_base_url: str = ""
+
+    thingsboard_base_url: str = ""
+    thingsboard_username: str = ""
+    thingsboard_password: str = ""
+    thingsboard_device_id: str = "79c167e0-f089-11f1-932e-8de2b05d79fd"
+    thingsboard_device_name: str = "DUC01_VACUUM_PUMP"
+    thingsboard_device_access_token: str = ""
 
     drive_backend: str = "local_sandbox"  # local_sandbox | google_drive
     drive_sandbox_root: str = str(PROJECT_ROOT / "drive_sandbox" / "Ho_so_ky_thuat_VICO")

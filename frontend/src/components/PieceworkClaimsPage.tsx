@@ -37,6 +37,7 @@ import {
   ProductItem,
   WorkshopBrief,
 } from '../types';
+import { QuickDatePresetBar } from './QuickDatePresetBar';
 
 interface PieceworkClaimsPageProps {
   session: AuthSession;
@@ -255,10 +256,13 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
     setLoading(true);
     setErrorMsg(null);
     try {
-      const baseQs = new URLSearchParams({
-        date_from: dateFrom,
-        date_to: dateTo,
-      });
+      const baseQs = new URLSearchParams();
+      if (dateFrom) {
+        baseQs.set('date_from', dateFrom);
+      }
+      if (dateTo) {
+        baseQs.set('date_to', dateTo);
+      }
       if (selectedWorkshopId) {
         baseQs.set('workshop_unit_id', String(selectedWorkshopId));
       }
@@ -1095,6 +1099,18 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
           </select>
         </div>
 
+        {mainTab !== 'claim_sheets' && (
+          <QuickDatePresetBar
+            dateFrom={dateFrom}
+            dateTo={dateTo}
+            onSelectRange={(from, to) => {
+              setDateFrom(from);
+              setDateTo(to);
+              setSelectedEntryIds([]);
+            }}
+          />
+        )}
+
         <div>
           <label className="block text-[11px] font-semibold text-slate-600 mb-1">
             Từ ngày
@@ -1138,7 +1154,9 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
         {(selectedFamilyId !== null ||
           selectedProductId !== null ||
           searchQuery.trim() !== '' ||
-          (!isWorkshopRole && selectedWorkshopId !== null)) && (
+          (!isWorkshopRole && selectedWorkshopId !== null) ||
+          (mainTab !== 'claim_sheets' &&
+            (dateFrom !== defaultMonth.start || dateTo !== defaultMonth.end))) && (
           <button
             type="button"
             onClick={() => {
@@ -1146,6 +1164,8 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
               setSelectedProductId(null);
               setSearchQuery('');
               if (!isWorkshopRole) setSelectedWorkshopId(null);
+              setDateFrom(defaultMonth.start);
+              setDateTo(defaultMonth.end);
               setSelectedEntryIds([]);
             }}
             className="text-xs text-slate-500 hover:text-slate-900 px-2 py-1.5 underline"
@@ -3405,7 +3425,7 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
               )}
 
               {editingEntry.item_type === 'SCRAP' ? (
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {!editingEntry.kcs_verified && (
                     <>
                       <div>
@@ -3464,7 +3484,7 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                 </div>
               ) : (
                 !editingEntry.kcs_verified && (
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block font-semibold mb-1">
                         Số lượng
@@ -3618,9 +3638,9 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
           role="dialog"
           aria-modal="true"
         >
-          <div className="bg-white w-full max-w-5xl rounded-xl shadow-2xl p-8 space-y-8 text-black print:shadow-none print:rounded-none print:p-2">
+          <div className="vico-keep-surface bg-white w-full max-w-5xl rounded-xl shadow-2xl p-4 sm:p-8 space-y-6 sm:space-y-8 text-black print:shadow-none print:rounded-none print:p-2">
             {/* Thanh điều khiển ẩn khi in */}
-            <div className="flex items-center justify-between border-b pb-3 print:hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3 print:hidden">
               <div className="text-xs text-[#475467]">
                 Bản in chuẩn A4 — Mang theo khi bàn giao phôi thực tế để{' '}
                 <strong>Nơi bàn giao (PX Liệu)</strong> ký nhận trực tiếp.
@@ -3661,6 +3681,7 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                   </div>
                 </div>
 
+                <div className="overflow-x-auto print:overflow-visible">
                 <table className="w-full border-collapse border border-black text-[12px]">
                   <thead>
                     <tr className="font-bold text-center bg-slate-100">
@@ -3752,9 +3773,10 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                     </tr>
                   </tbody>
                 </table>
+                </div>
 
                 {/* 4 Chân chữ ký giống hệt Hình 1 */}
-                <div className="grid grid-cols-4 text-center text-xs pt-3 pb-10">
+                <div className="grid grid-cols-2 sm:grid-cols-4 print:grid-cols-4 gap-4 text-center text-xs pt-3 pb-10">
                   <div>
                     <div className="font-bold">{activeSheet.workshop_unit.name}</div>
                     <div className="mt-10 font-semibold">
@@ -3808,6 +3830,7 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                   </div>
                 </div>
 
+                <div className="overflow-x-auto print:overflow-visible">
                 <table className="w-full border-collapse border border-black text-[12px]">
                   <thead>
                     <tr className="font-bold text-center bg-slate-100">
@@ -3899,8 +3922,9 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                     </tr>
                   </tbody>
                 </table>
+                </div>
 
-                <div className="grid grid-cols-3 text-center text-xs pt-3 pb-8">
+                <div className="grid grid-cols-1 sm:grid-cols-3 print:grid-cols-3 gap-4 text-center text-xs pt-3 pb-8">
                   <div>
                     <div className="font-bold">{activeSheet.workshop_unit.name}</div>
                     <div className="mt-10 font-semibold">

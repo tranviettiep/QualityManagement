@@ -27,6 +27,7 @@ import {
 } from '../types';
 import { CustomerComplaintsTab } from './CustomerComplaintsTab';
 import { KphBookAndDetailView } from './KphBookAndDetailView';
+import { QuickDatePresetBar } from './QuickDatePresetBar';
 
 interface Props {
   session: AuthSession;
@@ -559,16 +560,11 @@ export const TechMeetingPage: React.FC<Props> = ({
 
       {/* Tiêu đề trang & 3 Tab gạch chân chuẩn XBuddy */}
       <div className="space-y-4">
-        <div>
-          <h1 className="text-[22px] leading-7 font-bold tracking-[-0.015em] text-[#101828]">
-            KPH và HĐKP
-          </h1>
-          <p className="text-[13px] text-[#667085] mt-1">
-            Tổng hợp điểm nóng lỗi sản xuất, khiếu nại khách hàng và quản lý Hồ sơ KPH &amp; HĐKP 6 bước khép kín.
-          </p>
-        </div>
+        <h1 className="text-[22px] leading-7 font-bold tracking-[-0.015em] text-[#101828]">
+          KPH và HĐKP
+        </h1>
 
-        <div className="flex items-center gap-6 border-b border-[#EAECF0] overflow-x-auto">
+        <div className="flex items-center gap-6 border-b border-[#EAECF0] overflow-x-auto no-scrollbar">
           {[
             { id: 'aggregation', label: `Bảng tổng hợp lỗi (${sortedBuckets.length})` },
             { id: 'complaints', label: `Khiếu nại khách hàng (${complaints.length})` },
@@ -662,6 +658,21 @@ export const TechMeetingPage: React.FC<Props> = ({
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-visible">
             <div className="p-4 border-b border-slate-200 flex flex-wrap items-end justify-between gap-3">
               <div className="flex flex-wrap items-end gap-2.5">
+                <QuickDatePresetBar
+                  dateFrom={dateFrom}
+                  dateTo={dateTo}
+                  onSelectRange={(from, to, preset) => {
+                    if (preset === 'THIS_MONTH' && from) {
+                      setSelectedMonth(from.slice(0, 7));
+                    } else {
+                      setSelectedMonth('');
+                    }
+                    setSelectedWeek('');
+                    setDateFrom(from);
+                    setDateTo(to);
+                  }}
+                />
+
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                     Tháng

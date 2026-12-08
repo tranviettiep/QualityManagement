@@ -24,6 +24,7 @@ import {
   ProductItem,
 } from '../types';
 import { computeKphActiveStep, formatKph6StepLabel } from './KphBookAndDetailView';
+import { QuickDatePresetBar } from './QuickDatePresetBar';
 
 interface ColumnDef {
   key: string;
@@ -634,6 +635,15 @@ export const CustomerComplaintsTab: React.FC<Props> = ({
                 <option value="CLOSED">Đã đóng KPH hiệu quả</option>
               </select>
             </div>
+
+            <QuickDatePresetBar
+              dateFrom={filterDateFrom}
+              dateTo={filterDateTo}
+              onSelectRange={(from, to) => {
+                setFilterDateFrom(from);
+                setFilterDateTo(to);
+              }}
+            />
 
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">

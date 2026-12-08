@@ -1301,15 +1301,10 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
 
       {/* HEADER & UNDERLINE TABS ĐỒNG BỘ KPH VÀ HĐKP */}
       <div className="space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h1 className="text-[22px] leading-7 font-bold tracking-[-0.015em] text-[#101828]">
-              Danh mục Chuẩn NCCN
-            </h1>
-            <p className="text-[13px] text-[#667085] mt-1">
-              Quản trị danh mục sản phẩm, Hồ sơ Kỹ thuật SP tích hợp 4 nhóm dữ liệu, vật liệu &amp; mác thép/gang, khách hàng, phân xưởng &amp; loại lỗi chuẩn.
-            </p>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-[22px] leading-7 font-bold tracking-[-0.015em] text-[#101828]">
+            Danh mục Chuẩn NCCN
+          </h1>
 
           <span className="inline-flex items-center gap-1.5 text-xs px-3 py-1 rounded-full bg-[#EEF2FF] text-[#4338CA] font-medium">
             <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[#4F46E5]" />
@@ -1317,7 +1312,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-6 border-b border-[#EAECF0] overflow-x-auto">
+        <div className="flex items-center gap-6 border-b border-[#EAECF0] overflow-x-auto no-scrollbar">
           {[
             { id: 'products', label: `Sản phẩm & Hồ sơ KT (${approvedProducts.length})` },
             {

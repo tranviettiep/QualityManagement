@@ -1,0 +1,111 @@
+{
+  "project": "VICO QMS",
+  "branch": "qa/ai-fix",
+  "baseline_tag": "qa-baseline",
+  "test_lock_commit": "21c2637aa001b1a7b2cc0bfb7560c991a53d3408",
+  "gate_manifest": "F:\\qa-gate\\manifest.json",
+  "gate_script": "F:\\qa-gate\\gate.ps1",
+  "summary": {
+    "total_rbac_idor_fsm_tests": 1315,
+    "rbac_idor_fsm_passed": 1315,
+    "rbac_idor_fsm_failed": 0,
+    "total_smoke_e2e_tests": 9,
+    "smoke_e2e_consecutive_green_runs": 3,
+    "total_bugs_discovered": 7,
+    "total_bugs_closed": 7,
+    "escalations": 0,
+    "gate_status": "PASS"
+  },
+  "tickets": [
+    {
+      "id": "BUG-01",
+      "severity": "HIGH",
+      "category": "IDOR",
+      "title": "Lộ dữ liệu xu hướng lỗi chéo xưởng qua GET /api/reports/bm0403/previous-trend",
+      "files": [
+        "backend/app/routers/reports_bm0403.py"
+      ],
+      "failing_tests_before_fix": 1,
+      "status": "CLOSED",
+      "verified_by": "F:\\qa-gate\\gate.ps1"
+    },
+    {
+      "id": "BUG-02",
+      "severity": "HIGH",
+      "category": "PRIVILEGE_ESCALATION",
+      "title": "QT_DU_LIEU_NCCN ghi đè được API Key AI & ngân sách hệ thống; 4 role thừa quyền xem chi phí AI (GET/PUT /api/kb/ai-config)",
+      "files": [
+        "backend/app/routers/kb_and_kaizen.py"
+      ],
+      "failing_tests_before_fix": 5,
+      "status": "CLOSED",
+      "verified_by": "F:\\qa-gate\\gate.ps1"
+    },
+    {
+      "id": "BUG-03",
+      "severity": "MEDIUM_HIGH",
+      "category": "SOD_VIOLATION",
+      "title": "QT_DU_LIEU_NCCN tự tạo và tự sửa được nội dung Báo cáo ngày của mọi phân xưởng & hiển thị menu Báo cáo Ca sản xuất",
+      "files": [
+        "backend/app/services/bm0403_service.py",
+        "backend/app/routers/reports_bm0403.py",
+        "backend/app/routers/reports_bm0402.py",
+        "frontend/src/components/Layout.tsx"
+      ],
+      "failing_tests_before_fix": 8,
+      "status": "CLOSED",
+      "verified_by": "F:\\qa-gate\\gate.ps1"
+    },
+    {
+      "id": "BUG-04",
+      "severity": "MEDIUM",
+      "category": "MISSING_ROUTE_GUARD",
+      "title": "5 endpoint Tra cứu & So khớp Quang phổ Vật liệu (/api/materials/*) thiếu guard catalog.view, để PHAN_XUONG truy cập",
+      "files": [
+        "backend/app/routers/materials.py"
+      ],
+      "failing_tests_before_fix": 5,
+      "status": "CLOSED",
+      "verified_by": "F:\\qa-gate\\gate.ps1"
+    },
+    {
+      "id": "BUG-05",
+      "severity": "MEDIUM",
+      "category": "MISSING_ROUTE_GUARD",
+      "title": "GET /api/tech-meeting/chairman-dashboard và menu Dashboard Điều hành trên Layout.tsx thiếu guard dashboard.view_all_workshops",
+      "files": [
+        "backend/app/routers/tech_meeting.py",
+        "frontend/src/components/Layout.tsx"
+      ],
+      "failing_tests_before_fix": 2,
+      "status": "CLOSED",
+      "verified_by": "F:\\qa-gate\\gate.ps1"
+    },
+    {
+      "id": "BUG-06",
+      "severity": "MEDIUM",
+      "category": "POLICY_DISCREPANCY",
+      "title": "QT_DU_LIEU_NCCN và BAN_GIAM_DOC được cấp thừa quyền kaizen.manage; POST /api/kb/eval-run thiếu guard kb.curate",
+      "files": [
+        "backend/app/security.py",
+        "backend/app/routers/kb_and_kaizen.py"
+      ],
+      "failing_tests_before_fix": 32,
+      "status": "CLOSED",
+      "verified_by": "F:\\qa-gate\\gate.ps1"
+    },
+    {
+      "id": "BUG-07",
+      "severity": "LOW_MEDIUM",
+      "category": "MISSING_ROUTE_GUARD",
+      "title": "DELETE /api/reports/bm0403/attachments/{id} và PATCH /api/reports/daily/{id}/shift kiểm tra 404/409 trước khi kiểm tra RBAC 403",
+      "files": [
+        "backend/app/routers/reports_bm0403.py",
+        "backend/app/routers/reports_bm0402.py"
+      ],
+      "failing_tests_before_fix": 8,
+      "status": "CLOSED",
+      "verified_by": "F:\\qa-gate\\gate.ps1"
+    }
+  ]
+}

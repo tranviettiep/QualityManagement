@@ -3,9 +3,9 @@ import {
   BookOpen,
   CheckCircle2,
   Clock,
+  Eye,
   Factory,
   FileEdit,
-  PlusCircle,
   Send,
   UserCheck,
   X,
@@ -25,25 +25,39 @@ export interface EditingReportTarget {
   formCode: 'BM.KTCN.04.03' | 'BM.KTCN.04.02';
   reportId: number;
   workshopCode: string;
+  mode?: 'view' | 'edit';
 }
 
 interface Props {
   session: AuthSession;
   editingTarget?: EditingReportTarget | null;
   onClearEditingTarget?: () => void;
+  onSwitchToEditMode?: () => void;
   onOpenReportBook?: () => void;
+  onOpenMobilePouring?: (reportDate: string, shiftCode: string) => void;
+  initialContext?: {
+    workshopCode?: string;
+    reportDate?: string;
+    shiftCode?: string;
+  } | null;
+  onClearInitialContext?: () => void;
 }
 
 export const WorkshopPortalPage: React.FC<Props> = ({
   session,
   editingTarget,
   onClearEditingTarget,
+  onSwitchToEditMode,
   onOpenReportBook,
+  onOpenMobilePouring: _onOpenMobilePouring,
+  initialContext,
+  onClearInitialContext,
 }) => {
   const [workshops, setWorkshops] = useState<WorkshopUnitItem[]>([]);
   const [selectedWorkshopCode, setSelectedWorkshopCode] = useState<string>(
     editingTarget?.workshopCode ||
       session.user.workshop_unit?.code ||
+      initialContext?.workshopCode ||
       'PX_HOAN_THIEN',
   );
   const [reporterName, setReporterName] = useState<string>('');
@@ -74,6 +88,8 @@ export const WorkshopPortalPage: React.FC<Props> = ({
       setSelectedWorkshopCode(session.user.workshop_unit.code);
     } else if (editingTarget?.workshopCode) {
       setSelectedWorkshopCode(editingTarget.workshopCode);
+    } else if (initialContext?.workshopCode) {
+      setSelectedWorkshopCode(initialContext.workshopCode);
     } else if (
       activeReportWorkshops.length > 0 &&
       !activeReportWorkshops.some((w) => w.code === selectedWorkshopCode)
@@ -93,16 +109,28 @@ export const WorkshopPortalPage: React.FC<Props> = ({
   }, [editingTarget?.reportId, editingTarget?.workshopCode]);
 
   useEffect(() => {
-    if (!selectedWorkshopCode) return;
+    if (!selectedWorkshopCode || editingTarget) return;
     setReporterName(
       localStorage.getItem(`${REPORTER_STORAGE_PREFIX}${selectedWorkshopCode}`) || '',
     );
-    apiFetch<ResolvedShift>(
-      `/api/catalog/shifts/resolve?workshop_code=${encodeURIComponent(selectedWorkshopCode)}`,
-    )
-      .then(setShiftInfo)
+    const qs = new URLSearchParams({ workshop_code: selectedWorkshopCode });
+    const useInitialCtx =
+      Boolean(initialContext?.reportDate && initialContext?.shiftCode) &&
+      (!initialContext?.workshopCode ||
+        initialContext.workshopCode === selectedWorkshopCode);
+    if (useInitialCtx && initialContext?.reportDate && initialContext?.shiftCode) {
+      qs.set('report_date', initialContext.reportDate);
+      qs.set('shift_code', initialContext.shiftCode);
+    }
+    apiFetch<ResolvedShift>(`/api/catalog/shifts/resolve?${qs.toString()}`)
+      .then((res) => {
+        setShiftInfo(res);
+        if (useInitialCtx) {
+          onClearInitialContext?.();
+        }
+      })
       .catch(console.error);
-  }, [selectedWorkshopCode]);
+  }, [selectedWorkshopCode, Boolean(editingTarget)]);
 
   useEffect(() => {
     apiFetch<ShiftItem[]>('/api/catalog/shifts').then(setAllShifts).catch(console.error);
@@ -159,17 +187,30 @@ export const WorkshopPortalPage: React.FC<Props> = ({
 
   const activeFormCode =
     editingTarget?.formCode || selectedWs?.default_form_code || 'BM.KTCN.04.03';
+  const isViewOnly = editingTarget?.mode === 'view';
 
   return (
-    <div className="space-y-5">
-      {/* Banner thông báo khi mở chỉnh sửa một phiếu cụ thể từ Sổ báo cáo chất lượng */}
+    <div className="space-y-4">
+      {/* Banner thông báo khi mở xem/chỉnh sửa một phiếu cụ thể từ Sổ báo cáo chất lượng */}
       {editingTarget && (
         <div className="bg-[#EEF2FF] border border-[#C7D2FE] rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#312E81]">
           <div className="flex items-center gap-2 font-medium">
-            <FileEdit className="w-4 h-4 text-[#4F46E5] shrink-0" />
+            {isViewOnly ? (
+              <Eye className="w-4 h-4 text-[#4F46E5] shrink-0" />
+            ) : (
+              <FileEdit className="w-4 h-4 text-[#4F46E5] shrink-0" />
+            )}
             <span>
-              Đang mở chỉnh sửa Phiếu báo cáo <strong>#{editingTarget.reportId}</strong> (
-              <code>{editingTarget.formCode}</code>) từ Sổ báo cáo chất lượng.
+              {isViewOnly ? (
+                <>
+                  Đang xem Phiếu báo cáo <strong>#{editingTarget.reportId}</strong> (chế độ chỉ đọc) từ Sổ báo cáo chất lượng.
+                </>
+              ) : (
+                <>
+                  Đang mở chỉnh sửa Phiếu báo cáo <strong>#{editingTarget.reportId}</strong> (
+                  <code>{editingTarget.formCode}</code>) từ Sổ báo cáo chất lượng.
+                </>
+              )}
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -197,17 +238,18 @@ export const WorkshopPortalPage: React.FC<Props> = ({
       )}
 
       {/* HÀNG 1: TIÊU ĐỀ TRANG & CỤM NÚT THAO TÁC CHUẨN XBUDDY */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-[22px] leading-7 font-bold tracking-[-0.015em] text-[#101828]">
-              Báo cáo Ca sản xuất
-            </h1>
-            <div ref={setHeaderBadgeEl} className="flex flex-wrap items-center gap-2" />
-          </div>
-          <p className="text-[13px] text-[#667085] mt-1">
-            Ghi nhận sản lượng đánh giá, tình trạng lỗi phát sinh và ảnh hiện trường theo ca trực phân xưởng.
-          </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h1 className="text-[22px] leading-7 font-bold tracking-[-0.015em] text-[#101828]">
+            Báo cáo Ca sản xuất
+          </h1>
+          {isFixedWorkshopAccount && session.user.workshop_unit?.name && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-[#F2F4F7] text-[#344054] border border-[#EAECF0]">
+              <Factory className="w-3.5 h-3.5 text-[#667085] shrink-0" />
+              {session.user.workshop_unit.name}
+            </span>
+          )}
+          <div ref={setHeaderBadgeEl} className="flex flex-wrap items-center gap-2" />
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -215,10 +257,10 @@ export const WorkshopPortalPage: React.FC<Props> = ({
             <button
               type="button"
               onClick={onOpenReportBook}
-              className="h-9 flex items-center gap-1.5 bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-[#344054] px-3.5 rounded-lg text-[13px] font-medium transition"
+              className="h-9 flex items-center gap-1.5 bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-[#344054] px-3 rounded-lg text-[13px] font-medium transition"
             >
               <BookOpen className="w-3.5 h-3.5 text-[#667085]" />
-              <span>Mở Sổ báo cáo</span>
+              <span>Sổ báo cáo</span>
             </button>
           )}
 
@@ -227,26 +269,22 @@ export const WorkshopPortalPage: React.FC<Props> = ({
       </div>
 
       {/* HÀNG 2: KHUNG THÔNG TIN CA TRỰC & NGƯỜI LẬP ĐỒNG NHẤT VỚI CÁC BIỂU MẪU KHÁC */}
-      <div className="bg-white border border-[#EAECF0] rounded-xl p-4 shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
+      <div className="bg-white border border-[#EAECF0] rounded-xl p-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
-          <div className="lg:col-span-3">
-            <label className="block text-[12px] font-semibold text-[#344054] mb-1">
-              Phân xưởng
-            </label>
-            {isFixedWorkshopAccount ? (
-              <div className="h-9 px-3 rounded-lg border border-[#EAECF0] bg-[#F9FAFB] flex items-center gap-2 text-[13px] font-semibold text-[#101828]">
-                <Factory className="w-3.5 h-3.5 text-[#667085] shrink-0" />
-                <span className="truncate">{session.user.workshop_unit?.name}</span>
-              </div>
-            ) : (
+          {!isFixedWorkshopAccount && (
+            <div className="lg:col-span-4">
+              <label className="block text-[12px] font-semibold text-[#344054] mb-1">
+                Phân xưởng
+              </label>
               <select
                 aria-label="Chọn phân xưởng"
+                disabled={isViewOnly}
                 value={selectedWorkshopCode}
                 onChange={(e) => {
                   onClearEditingTarget?.();
                   setSelectedWorkshopCode(e.target.value);
                 }}
-                className="h-9 w-full bg-white border border-[#D0D5DD] rounded-lg px-3 text-[13px] font-medium text-[#101828] focus:outline-none focus:border-[#4F46E5]"
+                className="h-9 w-full bg-white border border-[#D0D5DD] rounded-lg px-3 text-[13px] font-medium text-[#101828] focus:outline-none focus:border-[#4F46E5] disabled:bg-[#F9FAFB] disabled:text-[#475467] disabled:cursor-default"
               >
                 {workshops.map((ws) => (
                   <option key={ws.id} value={ws.code}>
@@ -254,34 +292,36 @@ export const WorkshopPortalPage: React.FC<Props> = ({
                   </option>
                 ))}
               </select>
-            )}
-          </div>
+            </div>
+          )}
 
-          <div className="lg:col-span-4">
+          <div className={isFixedWorkshopAccount ? 'lg:col-span-6' : 'lg:col-span-4'}>
             <label className="block text-[12px] font-semibold text-[#344054] mb-1">
               Ca sản xuất
             </label>
             {shiftInfo ? (
-              <div className="flex gap-2">
+              <div className="flex flex-wrap min-[420px]:flex-nowrap gap-2">
                 <input
                   type="date"
                   aria-label="Ngày báo cáo"
+                  disabled={isViewOnly}
                   value={shiftInfo.report_date}
                   onChange={(e) => {
                     onClearEditingTarget?.();
                     changeShiftContext(e.target.value, shiftInfo.shift_code);
                   }}
-                  className="h-9 w-[150px] shrink-0 bg-white border border-[#D0D5DD] rounded-lg px-2.5 text-[13px] text-[#101828] focus:outline-none focus:border-[#4F46E5]"
+                  className="h-9 w-full min-[420px]:w-[148px] sm:w-[150px] shrink-0 bg-white border border-[#D0D5DD] rounded-lg px-2.5 text-[13px] text-[#101828] focus:outline-none focus:border-[#4F46E5] disabled:bg-[#F9FAFB] disabled:text-[#475467] disabled:cursor-default"
                 />
                 <select
                   aria-label="Chọn ca sản xuất"
                   title={shiftInfo.display_label}
+                  disabled={isViewOnly}
                   value={shiftInfo.shift_code}
                   onChange={(e) => {
                     onClearEditingTarget?.();
                     changeShiftContext(shiftInfo.report_date, e.target.value);
                   }}
-                  className="h-9 min-w-0 flex-1 bg-white border border-[#D0D5DD] rounded-lg px-2.5 text-[13px] text-[#101828] focus:outline-none focus:border-[#4F46E5]"
+                  className="h-9 min-w-0 flex-1 bg-white border border-[#D0D5DD] rounded-lg px-2.5 text-[13px] text-[#101828] focus:outline-none focus:border-[#4F46E5] disabled:bg-[#F9FAFB] disabled:text-[#475467] disabled:cursor-default"
                 >
                   {!shiftOptions.some((s) => s.code === shiftInfo.shift_code) && (
                     <option value={shiftInfo.shift_code}>{shiftInfo.shift_name}</option>
@@ -301,7 +341,7 @@ export const WorkshopPortalPage: React.FC<Props> = ({
             )}
           </div>
 
-          <div className={session.permissions['products.propose_new'] ? 'lg:col-span-3' : 'lg:col-span-5'}>
+          <div className={isFixedWorkshopAccount ? 'lg:col-span-6' : 'lg:col-span-4'}>
             <label className="block text-[12px] font-semibold text-[#344054] mb-1">
               Người lập báo cáo *
             </label>
@@ -309,30 +349,14 @@ export const WorkshopPortalPage: React.FC<Props> = ({
               <UserCheck className="w-3.5 h-3.5 text-[#98A2B3] absolute left-3 pointer-events-none" />
               <input
                 type="text"
+                disabled={isViewOnly}
                 placeholder="Nhập họ tên người lập..."
                 value={reporterName}
                 onChange={(e) => handleReporterChange(e.target.value)}
-                className="h-9 w-full bg-white border border-[#D0D5DD] rounded-lg pl-8 pr-3 text-[13px] text-[#101828] focus:outline-none focus:border-[#4F46E5]"
+                className="h-9 w-full bg-white border border-[#D0D5DD] rounded-lg pl-8 pr-3 text-[13px] text-[#101828] focus:outline-none focus:border-[#4F46E5] disabled:bg-[#F9FAFB] disabled:text-[#475467] disabled:cursor-default"
               />
             </div>
           </div>
-
-          {session.permissions['products.propose_new'] && (
-            <div className="lg:col-span-2 flex lg:justify-end">
-              <button
-                type="button"
-                onClick={() => setShowProposeForm((v) => !v)}
-                className={`h-9 w-full lg:w-auto flex items-center justify-center gap-1.5 border px-3.5 rounded-lg text-[13px] font-medium transition ${
-                  showProposeForm
-                    ? 'bg-[#EEF2FF] border-[#C7D2FE] text-[#4338CA]'
-                    : 'bg-white border-[#D0D5DD] hover:bg-[#F9FAFB] text-[#344054]'
-                }`}
-              >
-                <PlusCircle className="w-3.5 h-3.5 text-[#4F46E5] shrink-0" />
-                <span>Đề xuất SP mới</span>
-              </button>
-            </div>
-          )}
         </div>
       </div>
 
@@ -426,8 +450,13 @@ export const WorkshopPortalPage: React.FC<Props> = ({
             editingTarget?.formCode === 'BM.KTCN.04.02' ? editingTarget.reportId : null
           }
           onClearTargetReport={onClearEditingTarget}
+          readOnlyView={isViewOnly}
+          onEnterEditMode={onSwitchToEditMode}
           headerBadgeEl={headerBadgeEl}
           headerActionsEl={headerActionsEl}
+          canProposeProduct={!isViewOnly && Boolean(session.permissions['products.propose_new'])}
+          showProposeForm={showProposeForm}
+          onToggleProposeForm={() => setShowProposeForm((v) => !v)}
         />
       ) : (
         <BM0403ReportWorkspace
@@ -443,8 +472,13 @@ export const WorkshopPortalPage: React.FC<Props> = ({
             editingTarget?.formCode === 'BM.KTCN.04.03' ? editingTarget.reportId : null
           }
           onClearTargetReport={onClearEditingTarget}
+          readOnlyView={isViewOnly}
+          onEnterEditMode={onSwitchToEditMode}
           headerBadgeEl={headerBadgeEl}
           headerActionsEl={headerActionsEl}
+          canProposeProduct={!isViewOnly && Boolean(session.permissions['products.propose_new'])}
+          showProposeForm={showProposeForm}
+          onToggleProposeForm={() => setShowProposeForm((v) => !v)}
         />
       )}
     </div>

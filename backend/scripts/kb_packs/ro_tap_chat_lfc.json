@@ -1,0 +1,282 @@
+{
+  "pack_id": "ro_tap_chat_lfc_v1",
+  "version": "1.0.0",
+  "markdown_path": "I:\\My Drive\\6. AI\\Projects\\FreeCad\\De_tai_Cong nghe\\Bài về rỗ tạp chất - Phiên bản chuẩn hóa VICO.md",
+  "reference_book": {
+    "doc_code": "REF-LFC-INCLUSION-01",
+    "title": "Giáo trình & Sổ tay Chẩn đoán Rỗ Tạp chất Lost Foam VICO",
+    "process_scope": "MOLDING_LFC",
+    "is_restricted": false,
+    "target_words": 550
+  },
+  "sop_sections": [
+    {
+      "doc_code": "SOP-LFC-INCLUSION-01",
+      "title": "[SOP-NCCN] 11 Quy định Kiểm soát Phòng ngừa Rỗ Tạp chất LFC & Bảng Thông số VICO",
+      "process_scope": "MOLDING_LFC",
+      "start_heading": "## CHƯƠNG 6.",
+      "end_heading": "## CHƯƠNG 7."
+    }
+  ],
+  "ontology_rules": [
+    {
+      "concept_code": "OXIDE_INCLUSION",
+      "canonical_name": "Rỗ màng oxit kim loại (FeO, MnO, SiO₂, Al₂O₃)",
+      "metallurgical_class": "Tạp chất oxit nội sinh/tái oxy hóa (Oxide Inclusion)",
+      "process_scope": "MOLDING_LFC",
+      "shop_synonyms": [
+        "rỗ oxit",
+        "rỗ xám đen gần ingate",
+        "tạp chất oxit nhôm",
+        "màng oxit MnO",
+        "tái oxy hóa dòng rót"
+      ],
+      "linked_process_params": [
+        "Vận tốc qua rãnh vào V_ingate (0.5–0.8 m/s)",
+        "Hệ rót áp dương Full runner & ống rót côn 4%",
+        "Quy trình khử oxy Al/Si tại lò & gầu",
+        "Nhiệt độ rót theo mác thép (đặc biệt Mn13–Mn22)"
+      ],
+      "recommended_checks_markdown": "Kiểm tra hướng tia phun từ `ingate`, độ chảy êm trong bát rót, thời gian giữ thép hở mặt lò nấu và soi SEM/EDS tìm tổ hợp `O cao + Fe/Mn/Si/Al` (cụm Al₂O₃ sắc cạnh nếu khử oxy Al dư)."
+    },
+    {
+      "concept_code": "BIFILM_ENTRAINMENT",
+      "canonical_name": "Màng oxit kép cuốn gập do dòng chảy rối (Bifilm)",
+      "metallurgical_class": "Khuyết tật động lực học dòng chảy cuốn màng oxit (Campbell Bifilm)",
+      "process_scope": "MOLDING_LFC",
+      "shop_synonyms": [
+        "bifilm",
+        "màng oxit kép",
+        "rỗ khe gần ingate",
+        "rỗ dẹt theo dòng chảy",
+        "rỗ khí thành đen",
+        "vết nứt giả gần cửa vào"
+      ],
+      "linked_process_params": [
+        "Vận tốc tới hạn Campbell v_crit ≈ 0.5 m/s",
+        "V_ingate chuẩn VICO 0.5–0.8 m/s (rối nặng > 1.2 m/s)",
+        "Chỉ số Reynolds nút chuyển hướng (Re > 4,000–10,000)",
+        "Đuôi runner extension 2.0–2.5W & giếng đáy D60x60 mm",
+        "Rót mồi mềm 2–5 giây đầu & giữ đầy bát rót liên tục"
+      ],
+      "recommended_checks_markdown": "Không kết luận nhầm là `nứt nóng` hoặc `rỗ khí thuần` khi lỗ tròn nhưng thành rỗ xỉn đen. Kiểm tra phim RT tìm vệt khe mảnh dọc hướng dòng chảy gần `ingate`, đo tiết diện hệ rót chống chảy nửa tiết diện hoặc tia rơi tự do."
+    },
+    {
+      "concept_code": "LFC_TAR_CARBON_INCLUSION",
+      "canonical_name": "Rỗ cặn nhựa đường (Tar) & Muội carbon mẫu xốp/keo",
+      "metallurgical_class": "Khuyết tật nhiệt phân mẫu xốp & keo dán LFC (Pyrolytic Carbon / Tar)",
+      "process_scope": "MOLDING_LFC",
+      "shop_synonyms": [
+        "cặn tar",
+        "nhựa đường mẫu xốp",
+        "rỗ đen vùng hub",
+        "bóng râm đầm chặt",
+        "compaction shadow",
+        "cháy cát đen hub",
+        "muội đen mép keo"
+      ],
+      "linked_process_params": [
+        "Tỷ trọng mẫu xốp (EPS 18–24 kg/m³; STMMA 18–20 kg/m³)",
+        "Làm rỗng đậu/ống rót thành xốp 35–40 mm",
+        "Vận tốc dâng mặt trận V_rise (15–38 mm/s)",
+        "Góc nghiêng đặt chùm mẫu (20°–32°) hoặc lõi tự rắn tại hốc mù",
+        "Độ thông khí & chiều dày sơn (0.8–1.2 mm; hub 1.2–1.5 mm)",
+        "Áp âm chân không ổn định (-0.30 đến -0.50 bar)"
+      ],
+      "recommended_checks_markdown": "Kiểm tra hướng đặt mặt `hub`/hốc mù (nguy cơ bóng râm đầm chặt cát `compaction shadow` khi rung 3D), đo tỷ trọng xốp thực tế (cảnh báo EPS > 26 kg/m³), kiểm tra lượng keo dán ghép mẫu và áp âm thực tế lúc rót."
+    },
+    {
+      "concept_code": "SLAG_LADLE_INCLUSION",
+      "canonical_name": "Rỗ xỉ luyện kim từ lò nấu & nồi rót (Slag Inclusion)",
+      "metallurgical_class": "Tạp chất xỉ luyện kim ngoại sinh (Slag Inclusion)",
+      "process_scope": "MELTING_POURING",
+      "shop_synonyms": [
+        "xỉ cuối nồi",
+        "gõ nồi rót",
+        "gõ thành nồi",
+        "rỗ xỉ đen xốp",
+        "cuốn xỉ nồi rót"
+      ],
+      "linked_process_params": [
+        "Vớt xỉ sạch 2 cấp (trên lò nấu và trên nồi rót)",
+        "Nghiêm cấm gõ thành nồi rót & bỏ thép cạn cuối nồi",
+        "Bẫy xỉ (Slag trap) & đuôi runner extension 2.0–2.5W",
+        "Lưới lọc gốm (Ceramic filter) có bù nhiệt độ rót"
+      ],
+      "recommended_checks_markdown": "Đối chiếu thứ tự khuôn rót đầu nồi và cuối nồi trong ca đúc (`BM.KTCN.04.02`). Nếu lỗi tăng vọt ở khuôn cuối nồi hoặc có thao tác gõ nồi, xác minh xỉ bằng phổ EDS tìm tổ hợp `Ca + Mg + Al + Si + O` dạng xốp bọt."
+    },
+    {
+      "concept_code": "SAND_COATING_INCLUSION",
+      "canonical_name": "Rỗ hạt cát & Mảnh sơn chịu lửa bong tróc",
+      "metallurgical_class": "Tạp chất ngoại sinh từ khuôn cát khô & lớp sơn (Sand / Coating)",
+      "process_scope": "MOLDING_LFC",
+      "shop_synonyms": [
+        "lỗ đốm trắng",
+        "mảnh sơn bong",
+        "bong coating",
+        "rỗ cát",
+        "vi cầu sơn",
+        "cát nóng làm nứt sơn"
+      ],
+      "linked_process_params": [
+        "Độ dày sơn khô (0.8–1.2 mm) & độ ẩm sau sấy (< 0.3% ở 45–52 °C)",
+        "Nhiệt độ cát khô tuần hoàn (< 45 °C) & tỷ lệ bụi mịn",
+        "Tần số và thời gian bàn rung 3 chiều (không rung quá mạnh xước sơn)",
+        "Độ kín áo mưa PE, lưới hút & giữ áp chân không liên tục"
+      ],
+      "recommended_checks_markdown": "Phân biệt rõ với `Cháy cát thấm thép` bề mặt ngoài: rỗ cát/mảnh sơn nằm kẹt bên trong thành kim loại khi gia công. Kiểm tra nhiệt độ cát tuần hoàn (< 45 °C), vết rạn chân chim khi sấy sơn và soi SEM/EDS (Al–Si–O–Ti–K–Ca hoặc Zr–O)."
+    },
+    {
+      "concept_code": "FLUX_INCLUSION",
+      "canonical_name": "Rỗ tạp chất do dư chất gom xỉ (Flux Inclusion)",
+      "metallurgical_class": "Tạp chất hóa chất trợ luyện / gom xỉ sót trong gầu",
+      "process_scope": "MELTING_POURING",
+      "shop_synonyms": [
+        "dư chất gom xỉ",
+        "tạp chất flux",
+        "vớt xỉ không sạch",
+        "bọt xỉ trắng xám"
+      ],
+      "linked_process_params": [
+        "Định lượng chất gom xỉ & thời điểm rắc trên nồi rót",
+        "Quy trình hớt sạch màng chất gom xỉ trước khi mở dòng rót",
+        "Chiều cao xỉ còn lại khi rót cuối nồi"
+      ],
+      "recommended_checks_markdown": "Kiểm tra thao tác rắc và hớt chất gom xỉ tại nồi rót; soi hốc rỗ bọt xốp màu xám/trắng/đen giàu `Ca–Si–Al–O` kèm thành phần trợ dung đặc thù."
+    },
+    {
+      "concept_code": "REFRACTORY_INCLUSION",
+      "canonical_name": "Rỗ dị vật vật liệu chịu lửa bong tróc (Refractory)",
+      "metallurgical_class": "Tạp chất chịu lửa ngoại sinh kích thước lớn rất cứng",
+      "process_scope": "MELTING_POURING",
+      "shop_synonyms": [
+        "hạt cứng mẻ dao",
+        "mòn dao tiện",
+        "bong tường lò",
+        "bong vòi rót nozzle",
+        "bong nút rót stopper"
+      ],
+      "linked_process_params": [
+        "Kiểm tra tường lò cảm ứng trung tần & vật liệu vá lò",
+        "Tình trạng lớp lót nồi rót, vòi rót (nozzle) và nút rót (stopper)",
+        "Phù hợp vật liệu chịu lửa theo mác thép (C thấp vs. Mn cao)"
+      ],
+      "recommended_checks_markdown": "Khi gia công tiện/phay phát hiện dị vật góc cạnh làm mẻ mảnh dao hợp kim đồng loạt trên 1 mẻ đúc, phải kiểm tra ngay tường lò, vòi rót, nút rót trước khi chỉnh hệ rót; xác minh SEM/EDS nhóm `Al, Si, Mg, Ca, Zr, O`."
+    }
+  ],
+  "lesson_cards": [
+    {
+      "doc_code": "LC-LFC-INCL-01",
+      "title": "Case thực nghiệm FEI-HUST: Giải mã khuyết tật 'Lỗ đốm trắng' bằng SEM/EDS",
+      "process_scope": "MOLDING_LFC",
+      "symptom": "Trên bề mặt chi tiết thép sau gia công tiện/mài xuất hiện các 'lỗ đốm trắng' (~300 µm). Ảnh SEM cho thấy trong hốc chứa dày đặc hạt vi cầu (microspheres) xen pha nền xám và pha hữu cơ tối màu.",
+      "root_cause": "Mảng sơn chịu lửa (coating gốc alumino-silicat / bauxite có chứa hạt cầu khoáng) bị bong tróc vào dòng thép lỏng, cuốn kẹt theo cặn hữu cơ nhiệt phân mẫu xốp/keo dán (Điểm 7 có C = 59.61%, Cl = 0.92%, K = 0.88%) và phản ứng thứ cấp với Mangan tạo pha xỉ lỏng phức hợp MnO–Al₂O₃–SiO₂ (Điểm 2, 5 có Mn đột biến 18.66–20.57%, Al 9.91–19.91%, O 16.90–55.20%, Ti 0.39–2.09%; không có Zr/Mg của gạch kiềm; nền thép sạch Điểm 10, 12 đạt Fe 96.58–97.18%).",
+      "successful_fix": "Kiểm soát độ bền cơ/bền nóng và độ dày khô lớp sơn chịu lửa (coating 0.8–1.2 mm), sấy tuần hoàn 45–52 °C đạt độ ẩm < 0.3% không gây nứt rạn màng sơn; giảm rung va xước sơn khi chèn cát khô (< 45 °C); hạn chế keo dán tràn khe ghép.",
+      "failed_fixes": "Chỉ dựa vào màu trắng/xám rồi kết luận là xỉ lò nấu luyện thông thường mà bỏ qua kiểm tra quy trình sơn–sấy coating và bong sơn."
+    },
+    {
+      "doc_code": "LC-LFC-INCL-02",
+      "title": "Case 1 (Thực chiến LFC): Xử lý Hub cánh xoắn cháy cát đen và cụm rỗ 2–8 mm",
+      "process_scope": "MOLDING_LFC",
+      "symptom": "Vùng hub sâu của cánh xoắn xuất hiện lớp cháy cát bám đen rất khó làm sạch, bên dưới lộ cụm rỗ kích thước 2–8 mm với thành lỗ đen nhám kèm muội carbon.",
+      "root_cause": "Cộng hưởng 2 cơ chế tại vùng kín hub/hốc mù úp ngược: (1) Bóng râm đầm chặt cát khô (compaction shadow) khi rung bàn 3 chiều làm hở cát đỡ sau lưng màng sơn (mất ứng suất kẹp σ'); (2) Khí CO/H₂ và nhựa đường tar nhiệt phân mẫu xốp dày không thoát kịp qua lớp sơn bí khí khiến P_gas tăng cục bộ phá vỡ màng sơn.",
+      "successful_fix": "Xoay nghiêng tư thế đặt chùm mẫu góc 20°–32° hoặc đắp sẵn lõi cát nhựa/Chromite tự rắn cục bộ trong lòng hốc mù; làm rỗng xốp dày hoặc chuyển sang hạt Copolymer STMMA (18–20 kg/m³); cân bằng độ dày và độ thông khí sơn vùng hub; ổn định chân không và hướng dòng ingate tránh dồn khí vào hub.",
+      "failed_fixes": "Thấy cháy cát ở hub liền tự ý nhúng/quét lớp sơn thật dày để cố chống thấm — làm bí khí nhiệt phân, gây nổ bung màng sơn và sinh rỗ đen carbon/tar nặng hơn."
+    },
+    {
+      "doc_code": "LC-LFC-INCL-03",
+      "title": "Case 2 (Thực chiến LFC): Xử lý rỗ dẹt dạng khe gần cửa vào (Ingate)",
+      "process_scope": "MOLDING_LFC",
+      "symptom": "Xuất hiện khuyết tật rỗ dẹt dạng khe kéo dài dọc theo hướng dòng chảy ngay gần vị trí cửa vào (ingate); nhìn nhanh bằng mắt dễ chẩn đoán nhầm thành nứt nóng (hot tear).",
+      "root_cause": "Bifilm (màng oxit kép Campbell) bị cuốn gập do dòng chảy rối: cửa vào tiết diện nhỏ làm vận tốc phun tia cục bộ vượt ngưỡng V_ingate > 1.0–1.2 m/s (vượt v_crit ≈ 0.5 m/s), ống rót/runner không duy trì đầy áp dương và thiếu đuôi dẫn xỉ khiến dòng đầu bẩn đi thẳng vào vật đúc, sau đó khí H₂/CO thổi phồng khe bifilm thành rỗ dẹt.",
+      "successful_fix": "Thiết kế hệ rót giữ đầy áp dương (full runner tỷ lệ LFC 1 : 1.5~2 : 1.5~2, ống rót côn ~4%, giếng đáy D60×60 mm); mở rộng tiết diện hoặc tăng số cửa ingate để hạ V_ingate về dải êm 0.5–0.8 m/s; bổ sung đuôi runner extension dài 2.0–2.5 lần chiều rộng runner và bẫy xỉ (slag trap).",
+      "failed_fixes": "Nhầm là nứt nóng do cản co nên đi sửa cổ đậu/chill hoặc chỉ thay đổi nhiệt độ rót trong khi giữ nguyên hệ rót gây phun tia dòng rối."
+    },
+    {
+      "doc_code": "LC-LFC-INCL-04",
+      "title": "Case 3 (Thực chiến Đúc): Chặn cụm rỗ xỉ đen xốp do gõ nồi và rót cạn cuối nồi",
+      "process_scope": "MELTING_POURING",
+      "symptom": "Sau các mẻ rót đầu ổn định, vật đúc ở những khuôn cuối nồi bất ngờ xuất hiện cụm tạp chất xốp đen bất quy tắc, tỷ lệ NG tăng vọt ngay các chùm cuối ladle.",
+      "root_cause": "Thao tác gõ mạnh thành nồi rót (ladle) để vét thép làm mảng xỉ bám quanh thành nồi vỡ rơi thẳng vào dòng rót; khi mực thép trong nồi quá cạn tạo phễu xoáy hút lớp xỉ/chất gom xỉ nổi đi qua bát rót.",
+      "successful_fix": "Cấm tuyệt đối gõ mạnh thành nồi khi rót hàng yêu cầu chất lượng; tách bỏ phần thép cạn cuối nồi; thực hiện vớt sạch xỉ 2 cấp cả trên lò nấu lẫn trên nồi rót; bổ sung đuôi runner/slag trap hoặc lưới lọc phù hợp và rót đều tay không ngắt quãng.",
+      "failed_fixes": "Chỉ tăng nhiệt độ rót cuối nồi hoặc tăng chất gom xỉ mà vẫn để thợ gõ nồi và rót vét cạn đáy ladle."
+    },
+    {
+      "doc_code": "LC-LFC-INCL-05",
+      "title": "Case 4 (Thực chiến Gia công): Truy nguồn rỗ đen kèm hạt cứng gây mòn/mẻ dao hợp kim",
+      "process_scope": "MELTING_POURING",
+      "symptom": "Khi tiện/phay gặp lỗ rỗ bất quy tắc thành xám đen có lẫn hạt rắn rất cứng làm mòn nhanh hoặc va đập gây mẻ mảnh dao hợp kim.",
+      "root_cause": "Cần phân tách nguồn dị vật cứng theo trình tự: (1) Hạt rất cứng, góc cạnh sắc, xuất hiện hàng loạt trong một mẻ đúc thường là vật liệu chịu lửa bong từ tường lò trung tần/vòi rót (nozzle)/nút rót (stopper) hoặc cụm Al₂O₃ khử oxy; (2) Nếu xốp bở đen xám là xỉ/flux; (3) Nếu sát vỏ ngoài/hub là cát hoặc mảng sơn bong.",
+      "successful_fix": "Áp dụng quy trình 4 bước: soi độ cứng & góc cạnh hạt, cắt mẫu đo SEM/EDS (tìm dấu vết Al/Si/Mg/Ca/Zr/O cho chịu lửa vs. Si/O hay Al-Si-Ti-K-Ca cho cát/sơn), kiểm tra sửa chữa tường lò/vòi rót/nồi rót trước khi sửa hệ thống rót.",
+      "failed_fixes": "Mặc định mọi hạt cứng mẻ dao đều là 'rỗ xỉ' rồi tự ý thay đổi hệ thống rót mà bỏ qua kiểm tra tường lò trung tần và vòi rót."
+    },
+    {
+      "doc_code": "LC-LFC-INCL-06",
+      "title": "Case 5 (Thực chiến Thép Mn cao): Kiểm soát tạp chất kép trên Mn13–Mn22",
+      "process_scope": "MOLDING_LFC",
+      "symptom": "Chi tiết thép Mangan cao (Mn13, Mn18Cr2, Mn22Cr3) bị rỗ tạp chất kép kèm cháy cát bề mặt hoặc nứt chân đậu sau nhiệt luyện tôi nước.",
+      "root_cause": "Mn có ái lực oxy cao dễ phản ứng tạo màng MnO và silicat mangan (MnO–SiO₂) với lớp sơn gốc axit/silic khi rót quá nhiệt; mặt khác thép Mn dẫn nhiệt kém, độ co lớn và rót chậm dễ đọng cặn tar ở tấm lót mỏng/rãnh sâu.",
+      "successful_fix": "Ưu tiên dòng rót đùn êm từ dưới lên giữ V_rise 15–38 mm/s; khống chế nhiệt độ rót ở ngưỡng hợp lý (thấp hơn thép cacbon thường, tránh quá nhiệt cao); dùng sơn bền nhiệt gốc kiềm/Magnesite hoặc Zircon thông khí tốt; bo bán kính R đầy đủ tại chân đậu.",
+      "failed_fixes": "Đẩy nhiệt độ rót lên quá cao để ép chảy gân mỏng gây phản ứng MnO ăn mòn sơn và cháy cát nặng."
+    },
+    {
+      "doc_code": "LC-LFC-INCL-07",
+      "title": "Case 6 (Kaizen tổng hợp VICO): Giảm NG cánh xoắn Thép Mn từ ~18% xuống 4–6%",
+      "process_scope": "MOLDING_LFC",
+      "symptom": "Sản phẩm cánh xoắn LFC thép Mangan cao gặp lỗi cháy cát vùng hub và rỗ đen với tỷ lệ phế phẩm NG lên tới ~18%.",
+      "root_cause": "Do cộng hưởng đồng thời 4 yếu tố: áp suất chân không thấp và dao động trong khi rót, lớp sơn vùng hub quá dày bí khí, cửa ingate phun tia trực diện gây dòng rối, và tốc độ rót của thợ thiếu ổn định lúc nhanh lúc chậm.",
+      "successful_fix": "Triển khai cải tiến đồng bộ 5 điểm trên 2–3 chùm đối chứng đánh dấu nổi: (1) Ổn định đường ống và van hút chân không suốt quá trình rót; (2) Hạ tốc độ dòng qua ingate chống phun tia; (3) Điều chỉnh lại chiều dày và độ thông khí sơn vùng hub; (4) Bổ sung đường thoát khí vùng kín; (5) Chỉnh hướng dâng mặt trận thép lỏng không dồn khí vào góc cụt → Giảm NG từ ~18% xuống còn 4–6%.",
+      "failed_fixes": "Sửa đơn lẻ 1 thông số rời rạc hoặc đổi đồng loạt 4–5 biến nhưng không đánh dấu 2–3 chùm đối chứng nên không xác định được yếu tố tạo hiệu quả."
+    }
+  ],
+  "eval_cases": [
+    {
+      "question": "Lỗi lỗ đốm trắng sau gia công soi SEM/EDS thấy hạt vi cầu giàu Al Si O Mn Ti K Ca là do xỉ lò hay bong sơn coating?",
+      "expected_source_type": "LESSON_CARD",
+      "expected_keywords": ["lo dom trang", "coating", "mno"],
+      "notes": "Phải truy trúng ca SEM/EDS FEI-HUST LC-LFC-INCL-01."
+    },
+    {
+      "question": "Quy định VAT 2-5 giây đầu chân không -0.28 bar và yêu cầu cát phủ 150 mm đậu ngầm mẫu xốp tại xưởng VICO là gì?",
+      "expected_source_type": "SOP",
+      "expected_keywords": ["0.28", "150", "vat"],
+      "notes": "Phải truy trúng Chương 6 (11 quy định xưởng VICO) ở bậc SOP."
+    },
+    {
+      "question": "Cách phân biệt và xử lý rỗ dẹt dạng khe gần ingate hay bị nhầm với nứt nóng hot tear?",
+      "expected_source_type": null,
+      "expected_keywords": ["bifilm", "ingate", "0.5"],
+      "notes": "Phải truy trúng cơ chế Bifilm và hạ V_ingate 0.5-0.8 m/s."
+    },
+    {
+      "question": "Vì sao vùng hub cánh xoắn hay bị cháy cát đen và cụm rỗ 2-8 mm do compaction shadow khi rung cát 3D?",
+      "expected_source_type": null,
+      "expected_keywords": ["compaction shadow", "hub", "stmma"],
+      "notes": "Phải truy trúng Case 1 hoặc Mục 2.3 về bóng râm đầm chặt cát và STMMA."
+    },
+    {
+      "question": "Hiện tượng rỗ xỉ đen xốp tăng vọt ở những khuôn rót cuối nồi khi thợ gõ thành nồi ladle thì xử lý thế nào?",
+      "expected_source_type": "LESSON_CARD",
+      "expected_keywords": ["go manh thanh noi", "cuoi noi"],
+      "notes": "Phải truy trúng Case 3 LC-LFC-INCL-04."
+    },
+    {
+      "question": "Tiện phay gặp lỗ rỗ có hạt rất cứng sắc cạnh làm mẻ dao hợp kim thì kiểm tra tường lò nozzle và SEM EDS theo trình tự nào?",
+      "expected_source_type": "LESSON_CARD",
+      "expected_keywords": ["me dao", "eds"],
+      "notes": "Phải truy trúng Case 4 LC-LFC-INCL-05."
+    },
+    {
+      "question": "Công thức chênh áp xuyên màng sơn capillary và tại sao hút chân không vacuum quá cao lại gây cháy cát thấm thép?",
+      "expected_source_type": "REFERENCE_BOOK",
+      "expected_keywords": ["capillary", "vacuum", "tham thep"],
+      "notes": "Phải truy trúng Mục 2.3 cân bằng áp suất Darcy trong REFERENCE_BOOK."
+    },
+    {
+      "question": "Nên dùng tỷ trọng mẫu xốp STMMA bao nhiêu cho thép cacbon thấp và giới hạn nhiệt độ cát khô tuần hoàn?",
+      "expected_source_type": null,
+      "expected_keywords": ["stmma", "45", "18"],
+      "notes": "Phải truy trúng thông số STMMA 18-20 kg/m3 và cát < 45 C."
+    }
+  ]
+}

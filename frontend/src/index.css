@@ -28,22 +28,33 @@
 }
 
 html.dark {
-  --color-primary: #6366f1;
-  --color-primary-hover: #818cf8;
+  --color-primary: #818cf8;
+  --color-primary-hover: #a5b4fc;
   --color-secondary: #818cf8;
-  --color-sidebar: #111827;
-  --color-sidebar-darker: #0b1120;
-  --color-background: #0b1120;
-  --color-surface: #111827;
-  --color-surface-elevated: #1e293b;
-  --color-muted: #1e293b;
-  --color-foreground: #f8fafc;
-  --color-muted-foreground: #94a3b8;
-  --color-border: #263248;
+  --color-sidebar: #141416;
+  --color-sidebar-darker: #111113;
+  --color-background: #0a0a0a;
+  --color-surface: #18181b;
+  --color-surface-elevated: #202024;
+  --color-muted: #202024;
+  --color-foreground: #f4f4f5;
+  --color-muted-foreground: #a1a1aa;
+  --color-border: #2e2e33;
   --color-destructive: #f87171;
   --color-success: #34d399;
   --color-ring: #818cf8;
   color-scheme: dark;
+}
+
+html.dark body {
+  background-color: #0a0a0a;
+  color: #f4f4f5;
+}
+
+html,
+body {
+  overflow-x: clip;
+  -webkit-tap-highlight-color: transparent;
 }
 
 body {
@@ -54,6 +65,28 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Chống iOS Safari tự phóng to (auto-zoom) khi chạm ô nhập & tắt cột sticky che bảng trên điện thoại */
+@media (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+
+  .vico-theme-scope table th.sticky.right-0,
+  .vico-theme-scope table td.sticky.right-0 {
+    position: static !important;
+  }
 }
 
 code,
@@ -148,138 +181,485 @@ html:not(.dark) .vico-theme-scope .border-slate-300 {
 }
 
 /* ==========================================================================
-   Đồng bộ Dark Mode toàn cục khi bật chế độ Tối
+   Đồng bộ Dark Mode toàn cục — Nền đen #0A0A0A, Thẻ xám #18181B tách viền rõ
    ========================================================================== */
 html.dark .vico-theme-scope {
-  color: #e2e8f0;
+  color: #f4f4f5;
 }
 
-html.dark .vico-theme-scope .bg-white:not(.vico-keep-surface) {
+/* 1. Nền trắng & nền trung tính sáng -> thẻ xám đậm tách bạch trên nền đen */
+html.dark .vico-theme-scope [class~="bg-white"]:not(.vico-keep-surface),
+html.dark .vico-theme-scope [class*="bg-white/"]:not(.vico-keep-surface) {
+  background-color: #18181b !important;
+  color: #f4f4f5;
+}
+
+html.dark .vico-theme-scope [class~="bg-[#F8F9FB]"] {
+  background-color: #111113 !important;
+}
+
+html.dark .vico-theme-scope [class~="bg-[#F9FAFB]"],
+html.dark .vico-theme-scope [class*="bg-[#F9FAFB]/"],
+html.dark .vico-theme-scope [class~="bg-[#F2F4F7]"],
+html.dark .vico-theme-scope [class~="bg-slate-50"]:not(.vico-keep-surface),
+html.dark .vico-theme-scope [class*="bg-slate-50/"]:not(.vico-keep-surface),
+html.dark .vico-theme-scope [class~="bg-slate-100"]:not(.vico-keep-surface),
+html.dark .vico-theme-scope [class*="bg-slate-100/"]:not(.vico-keep-surface) {
+  background-color: #202024 !important;
+}
+
+/* 2. Thẻ màu nhạt (-50 & hex pastel) -> nền thẻ xám trung tính #18181B + viền màu nổi bật */
+html.dark .vico-theme-scope [class~="bg-[#FFFDF5]"],
+html.dark .vico-theme-scope [class~="bg-[#FFFAEB]"],
+html.dark .vico-theme-scope [class~="bg-amber-50"],
+html.dark .vico-theme-scope [class*="bg-amber-50/"],
+html.dark .vico-theme-scope [class~="bg-yellow-50"],
+html.dark .vico-theme-scope [class*="bg-yellow-50/"] {
+  background-color: #18181b !important;
+  border-color: rgba(251, 191, 36, 0.45) !important;
+}
+
+html.dark .vico-theme-scope [class~="bg-[#FFF6ED]"] {
+  background-color: #18181b !important;
+  border-color: rgba(251, 146, 60, 0.45) !important;
+}
+
+html.dark .vico-theme-scope [class~="bg-[#FFF8F8]"],
+html.dark .vico-theme-scope [class~="bg-[#FEF3F2]"],
+html.dark .vico-theme-scope [class~="bg-rose-50"],
+html.dark .vico-theme-scope [class*="bg-rose-50/"],
+html.dark .vico-theme-scope [class~="bg-red-50"],
+html.dark .vico-theme-scope [class*="bg-red-50/"] {
+  background-color: #18181b !important;
+  border-color: rgba(248, 113, 113, 0.45) !important;
+}
+
+html.dark .vico-theme-scope [class~="bg-[#F8FAFF]"] {
   background-color: #111827 !important;
-  color: #e2e8f0;
 }
 
-html.dark .vico-theme-scope .bg-\[\#FFFDF5\],
-html.dark .vico-theme-scope .bg-amber-50,
-html.dark .vico-theme-scope .bg-amber-50\/90 {
-  background-color: rgba(120, 53, 15, 0.25) !important;
+html.dark .vico-theme-scope [class~="bg-[#FFF9F5]"] {
+  background-color: #1c1410 !important;
+}
+
+html.dark .vico-theme-scope [class~="bg-[#EFF4FF]"] {
+  background-color: rgba(59, 130, 246, 0.16) !important;
+  border-color: rgba(96, 165, 250, 0.38) !important;
+}
+
+html.dark .vico-theme-scope [class~="bg-[#FFF7ED]"] {
+  background-color: rgba(251, 146, 60, 0.16) !important;
+  border-color: rgba(251, 146, 60, 0.38) !important;
+}
+
+html.dark .vico-theme-scope [class~="bg-[#EEF2FF]"],
+html.dark .vico-theme-scope [class*="bg-[#EEF2FF]/"],
+html.dark .vico-theme-scope [class~="bg-indigo-50"],
+html.dark .vico-theme-scope [class*="bg-indigo-50/"],
+html.dark .vico-theme-scope [class~="bg-blue-50"],
+html.dark .vico-theme-scope [class*="bg-blue-50/"],
+html.dark .vico-theme-scope [class~="bg-sky-50"],
+html.dark .vico-theme-scope [class*="bg-sky-50/"],
+html.dark .vico-theme-scope [class~="bg-orange-50"],
+html.dark .vico-theme-scope [class*="bg-orange-50/"] {
+  background-color: #18181b !important;
+  border-color: rgba(129, 140, 248, 0.45) !important;
+}
+
+html.dark .vico-theme-scope [class~="bg-[#ECFDF3]"],
+html.dark .vico-theme-scope [class~="bg-emerald-50"],
+html.dark .vico-theme-scope [class*="bg-emerald-50/"],
+html.dark .vico-theme-scope [class~="bg-green-50"],
+html.dark .vico-theme-scope [class*="bg-green-50/"] {
+  background-color: #18181b !important;
+  border-color: rgba(52, 211, 153, 0.45) !important;
+}
+
+html.dark .vico-theme-scope [class~="bg-[#F9F5FF]"],
+html.dark .vico-theme-scope [class~="bg-purple-50"],
+html.dark .vico-theme-scope [class*="bg-purple-50/"],
+html.dark .vico-theme-scope [class~="bg-violet-50"],
+html.dark .vico-theme-scope [class*="bg-violet-50/"] {
+  background-color: #18181b !important;
+  border-color: rgba(192, 132, 252, 0.45) !important;
+}
+
+/* 3. Badge / Pill (-100, -200) -> nền màu đậm nhẹ vừa đọc, viền rõ */
+html.dark .vico-theme-scope [class~="bg-amber-100"],
+html.dark .vico-theme-scope [class*="bg-amber-100/"],
+html.dark .vico-theme-scope [class~="bg-amber-200"],
+html.dark .vico-theme-scope [class~="bg-orange-100"],
+html.dark .vico-theme-scope [class~="bg-orange-200"],
+html.dark .vico-theme-scope [class~="bg-yellow-100"],
+html.dark .vico-theme-scope [class~="bg-yellow-200"] {
+  background-color: rgba(251, 191, 36, 0.16) !important;
   border-color: rgba(251, 191, 36, 0.35) !important;
 }
 
-html.dark .vico-theme-scope .bg-\[\#FFF8F8\],
-html.dark .vico-theme-scope .bg-\[\#FEF3F2\],
-html.dark .vico-theme-scope .bg-rose-50,
-html.dark .vico-theme-scope .bg-rose-50\/60,
-html.dark .vico-theme-scope .bg-rose-50\/40 {
-  background-color: rgba(127, 29, 29, 0.25) !important;
+html.dark .vico-theme-scope [class~="bg-rose-100"],
+html.dark .vico-theme-scope [class*="bg-rose-100/"],
+html.dark .vico-theme-scope [class~="bg-rose-200"],
+html.dark .vico-theme-scope [class~="bg-red-100"],
+html.dark .vico-theme-scope [class~="bg-red-200"] {
+  background-color: rgba(248, 113, 113, 0.16) !important;
   border-color: rgba(248, 113, 113, 0.35) !important;
 }
 
-html.dark .vico-theme-scope .bg-\[\#EFF4FF\],
-html.dark .vico-theme-scope .bg-\[\#EEF2FF\],
-html.dark .vico-theme-scope .bg-blue-50,
-html.dark .vico-theme-scope .bg-indigo-50,
-html.dark .vico-theme-scope .bg-indigo-50\/40 {
-  background-color: rgba(49, 46, 129, 0.3) !important;
+html.dark .vico-theme-scope [class~="bg-indigo-100"],
+html.dark .vico-theme-scope [class*="bg-indigo-100/"],
+html.dark .vico-theme-scope [class~="bg-indigo-200"],
+html.dark .vico-theme-scope [class~="bg-blue-100"],
+html.dark .vico-theme-scope [class*="bg-blue-100/"],
+html.dark .vico-theme-scope [class~="bg-blue-200"],
+html.dark .vico-theme-scope [class~="bg-sky-100"],
+html.dark .vico-theme-scope [class~="bg-sky-200"] {
+  background-color: rgba(129, 140, 248, 0.16) !important;
   border-color: rgba(129, 140, 248, 0.35) !important;
 }
 
-html.dark .vico-theme-scope .bg-\[\#ECFDF3\],
-html.dark .vico-theme-scope .bg-emerald-50,
-html.dark .vico-theme-scope .bg-emerald-50\/70 {
-  background-color: rgba(6, 78, 59, 0.28) !important;
+html.dark .vico-theme-scope [class~="bg-emerald-100"],
+html.dark .vico-theme-scope [class*="bg-emerald-100/"],
+html.dark .vico-theme-scope [class~="bg-emerald-200"],
+html.dark .vico-theme-scope [class~="bg-green-100"],
+html.dark .vico-theme-scope [class~="bg-green-200"] {
+  background-color: rgba(52, 211, 153, 0.16) !important;
   border-color: rgba(52, 211, 153, 0.35) !important;
 }
 
-html.dark .vico-theme-scope .bg-\[\#F9F5FF\] {
-  background-color: rgba(88, 28, 135, 0.25) !important;
+html.dark .vico-theme-scope [class~="bg-purple-100"],
+html.dark .vico-theme-scope [class*="bg-purple-100/"],
+html.dark .vico-theme-scope [class~="bg-purple-200"],
+html.dark .vico-theme-scope [class~="bg-violet-100"],
+html.dark .vico-theme-scope [class~="bg-violet-200"] {
+  background-color: rgba(192, 132, 252, 0.16) !important;
   border-color: rgba(192, 132, 252, 0.35) !important;
 }
 
-html.dark .vico-theme-scope .bg-\[\#FFF6ED\] {
-  background-color: rgba(124, 45, 18, 0.25) !important;
-  border-color: rgba(251, 146, 60, 0.35) !important;
+/* 4. Trạng thái Hover trung tính & màu */
+html.dark .vico-theme-scope [class~="hover:bg-white"]:hover,
+html.dark .vico-theme-scope [class~="hover:bg-[#F9FAFB]"]:hover,
+html.dark .vico-theme-scope [class*="hover:bg-[#F9FAFB]/"]:hover,
+html.dark .vico-theme-scope [class~="hover:bg-[#F2F4F7]"]:hover,
+html.dark .vico-theme-scope [class~="hover:bg-slate-50"]:hover,
+html.dark .vico-theme-scope [class*="hover:bg-slate-50/"]:hover,
+html.dark .vico-theme-scope [class~="hover:bg-slate-100"]:hover,
+html.dark .vico-theme-scope [class~="hover:bg-slate-200"]:hover {
+  background-color: #27272c !important;
 }
 
-html.dark .vico-theme-scope .bg-\[\#F9FAFB\],
-html.dark .vico-theme-scope .bg-\[\#F2F4F7\],
-html.dark .vico-theme-scope .bg-slate-50:not(.vico-keep-surface),
-html.dark .vico-theme-scope .bg-slate-50\/50,
-html.dark .vico-theme-scope .bg-slate-50\/60,
-html.dark .vico-theme-scope .bg-slate-50\/70,
-html.dark .vico-theme-scope .bg-slate-100:not(.vico-keep-surface) {
-  background-color: #1e293b !important;
+html.dark .vico-theme-scope [class~="hover:bg-[#EEF2FF]"]:hover,
+html.dark .vico-theme-scope [class~="hover:bg-[#E0E7FF]"]:hover,
+html.dark .vico-theme-scope [class~="hover:bg-indigo-50"]:hover,
+html.dark .vico-theme-scope [class~="hover:bg-indigo-100"]:hover,
+html.dark .vico-theme-scope [class*="hover:bg-indigo-100/"]:hover,
+html.dark .vico-theme-scope [class~="hover:bg-blue-100"]:hover,
+html.dark .vico-theme-scope [class*="hover:bg-blue-100/"]:hover,
+html.dark .vico-theme-scope [class~="hover:bg-orange-100"]:hover,
+html.dark .vico-theme-scope [class~="hover:bg-orange-200"]:hover {
+  background-color: rgba(129, 140, 248, 0.22) !important;
 }
 
-html.dark .vico-theme-scope .border-\[\#EAECF0\],
-html.dark .vico-theme-scope .border-\[\#D0D5DD\],
-html.dark .vico-theme-scope .border-\[\#E4E7EC\],
-html.dark .vico-theme-scope .border-slate-200,
-html.dark .vico-theme-scope .border-slate-300,
-html.dark .vico-theme-scope .border-slate-100 {
-  border-color: #2b384e !important;
+html.dark .vico-theme-scope [class~="hover:bg-[#E0EAFF]"]:hover {
+  background-color: rgba(96, 165, 250, 0.26) !important;
 }
 
-html.dark .vico-theme-scope .divide-\[\#F2F4F7\] > :not([hidden]) ~ :not([hidden]),
-html.dark .vico-theme-scope .divide-slate-100 > :not([hidden]) ~ :not([hidden]),
-html.dark .vico-theme-scope .divide-slate-200 > :not([hidden]) ~ :not([hidden]) {
-  border-color: #1e293b !important;
+html.dark .vico-theme-scope [class~="hover:bg-[#FEE4E2]"]:hover,
+html.dark .vico-theme-scope [class~="hover:bg-rose-50"]:hover,
+html.dark .vico-theme-scope [class~="hover:bg-rose-100"]:hover,
+html.dark .vico-theme-scope [class~="hover:bg-rose-200"]:hover {
+  background-color: rgba(248, 113, 113, 0.22) !important;
 }
 
-html.dark .vico-theme-scope .text-\[\#101828\],
-html.dark .vico-theme-scope .text-slate-900,
-html.dark .vico-theme-scope .text-slate-950,
-html.dark .vico-theme-scope .text-slate-800 {
-  color: #f8fafc !important;
+html.dark .vico-theme-scope [class~="hover:bg-[#FEF0C7]"]:hover,
+html.dark .vico-theme-scope [class~="hover:bg-amber-50"]:hover,
+html.dark .vico-theme-scope [class~="hover:bg-amber-100"]:hover,
+html.dark .vico-theme-scope [class*="hover:bg-amber-100/"]:hover,
+html.dark .vico-theme-scope [class~="hover:bg-amber-200"]:hover {
+  background-color: rgba(251, 191, 36, 0.22) !important;
 }
 
-html.dark .vico-theme-scope .text-\[\#344054\],
-html.dark .vico-theme-scope .text-\[\#475467\],
-html.dark .vico-theme-scope .text-slate-700,
-html.dark .vico-theme-scope .text-slate-600 {
-  color: #cbd5e1 !important;
+html.dark .vico-theme-scope [class~="hover:bg-black/5"]:hover {
+  background-color: rgba(255, 255, 255, 0.08) !important;
 }
 
-html.dark .vico-theme-scope .text-\[\#667085\],
-html.dark .vico-theme-scope .text-slate-500,
-html.dark .vico-theme-scope .text-slate-400 {
-  color: #94a3b8 !important;
+html.dark .vico-theme-scope [class~="hover:text-[#B42318]"]:hover {
+  color: #f87171 !important;
 }
 
-html.dark .vico-theme-scope .text-rose-700,
-html.dark .vico-theme-scope .text-rose-800,
-html.dark .vico-theme-scope .text-rose-900,
-html.dark .vico-theme-scope .text-\[\#B42318\] {
-  color: #fca5a5 !important;
+html.dark .vico-theme-scope [class~="hover:bg-emerald-50"]:hover,
+html.dark .vico-theme-scope [class~="hover:bg-emerald-100"]:hover,
+html.dark .vico-theme-scope [class*="hover:bg-emerald-100/"]:hover,
+html.dark .vico-theme-scope [class~="hover:bg-emerald-200"]:hover {
+  background-color: rgba(52, 211, 153, 0.22) !important;
 }
 
-html.dark .vico-theme-scope .text-amber-700,
-html.dark .vico-theme-scope .text-amber-800,
-html.dark .vico-theme-scope .text-amber-900,
-html.dark .vico-theme-scope .text-amber-950,
-html.dark .vico-theme-scope .text-\[\#B54708\] {
-  color: #fde68a !important;
+/* 5. Viền trung tính & viền màu rõ nét tách thẻ khỏi nền đen */
+html.dark .vico-theme-scope [class~="border-[#EAECF0]"],
+html.dark .vico-theme-scope [class~="border-[#D0D5DD]"],
+html.dark .vico-theme-scope [class~="border-[#E4E7EC]"],
+html.dark .vico-theme-scope [class~="border-[#F2F4F7]"],
+html.dark .vico-theme-scope [class~="border-slate-100"],
+html.dark .vico-theme-scope [class~="border-slate-200"],
+html.dark .vico-theme-scope [class*="border-slate-200/"],
+html.dark .vico-theme-scope [class~="border-slate-300"] {
+  border-color: #2e2e33 !important;
 }
 
-html.dark .vico-theme-scope .text-emerald-700,
-html.dark .vico-theme-scope .text-emerald-800,
-html.dark .vico-theme-scope .text-emerald-900,
-html.dark .vico-theme-scope .text-\[\#027A48\] {
-  color: #6ee7b7 !important;
+html.dark .vico-theme-scope [class~="border-amber-100"],
+html.dark .vico-theme-scope [class~="border-amber-200"],
+html.dark .vico-theme-scope [class*="border-amber-200/"],
+html.dark .vico-theme-scope [class~="border-amber-300"],
+html.dark .vico-theme-scope [class~="border-[#FDE68A]"],
+html.dark .vico-theme-scope [class~="border-[#FEDF89]"] {
+  border-color: rgba(251, 191, 36, 0.45) !important;
 }
 
-html.dark .vico-theme-scope .text-\[\#4F46E5\],
-html.dark .vico-theme-scope .text-\[\#4338CA\],
-html.dark .vico-theme-scope .text-indigo-700,
-html.dark .vico-theme-scope .text-blue-700,
-html.dark .vico-theme-scope .text-blue-800 {
-  color: #a5b4fc !important;
+html.dark .vico-theme-scope [class~="border-rose-100"],
+html.dark .vico-theme-scope [class~="border-rose-200"],
+html.dark .vico-theme-scope [class*="border-rose-200/"],
+html.dark .vico-theme-scope [class~="border-rose-300"],
+html.dark .vico-theme-scope [class~="border-red-200"],
+html.dark .vico-theme-scope [class~="border-red-300"],
+html.dark .vico-theme-scope [class~="border-[#FECACA]"],
+html.dark .vico-theme-scope [class~="border-[#FECDCA]"] {
+  border-color: rgba(248, 113, 113, 0.45) !important;
 }
 
+html.dark .vico-theme-scope [class~="border-emerald-100"],
+html.dark .vico-theme-scope [class~="border-emerald-200"],
+html.dark .vico-theme-scope [class*="border-emerald-200/"],
+html.dark .vico-theme-scope [class~="border-emerald-300"],
+html.dark .vico-theme-scope [class~="border-green-200"],
+html.dark .vico-theme-scope [class~="border-green-300"],
+html.dark .vico-theme-scope [class~="border-[#ABEFC6]"],
+html.dark .vico-theme-scope [class~="border-[#D1FAE5]"] {
+  border-color: rgba(52, 211, 153, 0.45) !important;
+}
+
+html.dark .vico-theme-scope [class~="border-indigo-100"],
+html.dark .vico-theme-scope [class~="border-indigo-200"],
+html.dark .vico-theme-scope [class*="border-indigo-200/"],
+html.dark .vico-theme-scope [class~="border-indigo-300"],
+html.dark .vico-theme-scope [class~="border-blue-100"],
+html.dark .vico-theme-scope [class~="border-blue-200"],
+html.dark .vico-theme-scope [class*="border-blue-200/"],
+html.dark .vico-theme-scope [class~="border-blue-300"],
+html.dark .vico-theme-scope [class~="border-orange-200"],
+html.dark .vico-theme-scope [class~="border-orange-300"],
+html.dark .vico-theme-scope [class~="border-[#C7D2FE]"],
+html.dark .vico-theme-scope [class~="border-[#DBEAFE]"] {
+  border-color: rgba(129, 140, 248, 0.45) !important;
+}
+
+html.dark .vico-theme-scope [class~="border-purple-100"],
+html.dark .vico-theme-scope [class~="border-purple-200"],
+html.dark .vico-theme-scope [class*="border-purple-200/"],
+html.dark .vico-theme-scope [class~="border-purple-300"],
+html.dark .vico-theme-scope [class~="border-violet-200"],
+html.dark .vico-theme-scope [class~="border-[#EDE9FE]"] {
+  border-color: rgba(192, 132, 252, 0.45) !important;
+}
+
+html.dark .vico-theme-scope [class~="border-[#FFEDD5]"],
+html.dark .vico-theme-scope [class~="border-[#FDE2CE]"] {
+  border-color: rgba(251, 146, 60, 0.45) !important;
+}
+
+html.dark .vico-theme-scope [class~="border-[#DCE7FE]"],
+html.dark .vico-theme-scope [class~="border-[#C7D7FE]"],
+html.dark .vico-theme-scope [class~="border-[#B2DDFF]"] {
+  border-color: rgba(96, 165, 250, 0.4) !important;
+}
+
+html.dark .vico-theme-scope [class~="border-[#4F46E5]"] {
+  border-color: #6366f1 !important;
+}
+
+html.dark .vico-theme-scope [class*="ring-offset-"] {
+  --tw-ring-offset-color: #18181b !important;
+}
+
+html.dark .vico-theme-scope [class~="divide-[#F2F4F7]"] > :not([hidden]) ~ :not([hidden]),
+html.dark .vico-theme-scope [class~="divide-slate-100"] > :not([hidden]) ~ :not([hidden]),
+html.dark .vico-theme-scope [class~="divide-slate-200"] > :not([hidden]) ~ :not([hidden]) {
+  border-color: #26262b !important;
+}
+
+/* 6. Hệ thống màu chữ có độ tương phản cao (mờ nhất >= #A1A1AA, kể cả biến thể /N) */
+html.dark .vico-theme-scope [class~="text-[#101828]"],
+html.dark .vico-theme-scope [class~="text-slate-800"],
+html.dark .vico-theme-scope [class~="text-slate-900"],
+html.dark .vico-theme-scope [class~="text-slate-950"],
+html.dark .vico-theme-scope [class~="text-black"]:not(.vico-keep-surface) {
+  color: #f4f4f5 !important;
+}
+
+html.dark .vico-theme-scope [class~="text-[#344054]"],
+html.dark .vico-theme-scope [class~="text-[#475467]"],
+html.dark .vico-theme-scope [class~="text-slate-600"],
+html.dark .vico-theme-scope [class~="text-slate-700"] {
+  color: #d4d4d8 !important;
+}
+
+html.dark .vico-theme-scope [class~="text-[#667085]"],
+html.dark .vico-theme-scope [class~="text-[#98A2B3]"],
+html.dark .vico-theme-scope [class~="text-slate-400"],
+html.dark .vico-theme-scope [class*="text-slate-400/"],
+html.dark .vico-theme-scope [class~="text-slate-500"],
+html.dark .vico-theme-scope [class*="text-slate-500/"] {
+  color: #a1a1aa !important;
+}
+
+html.dark .vico-theme-scope [class~="text-[#B42318]"],
+html.dark .vico-theme-scope [class~="text-[#D92D20]"],
+html.dark .vico-theme-scope [class~="text-rose-600"],
+html.dark .vico-theme-scope [class~="text-rose-700"],
+html.dark .vico-theme-scope [class*="text-rose-700/"],
+html.dark .vico-theme-scope [class~="text-rose-800"],
+html.dark .vico-theme-scope [class*="text-rose-800/"],
+html.dark .vico-theme-scope [class~="text-rose-900"],
+html.dark .vico-theme-scope [class~="text-rose-950"],
+html.dark .vico-theme-scope [class~="text-red-600"],
+html.dark .vico-theme-scope [class~="text-red-700"],
+html.dark .vico-theme-scope [class~="text-red-800"],
+html.dark .vico-theme-scope [class~="text-red-900"] {
+  color: #f87171 !important;
+}
+
+html.dark .vico-theme-scope [class~="text-[#B54708]"],
+html.dark .vico-theme-scope [class~="text-[#D97706]"],
+html.dark .vico-theme-scope [class~="text-[#F79009]"],
+html.dark .vico-theme-scope [class~="text-amber-600"],
+html.dark .vico-theme-scope [class~="text-amber-700"],
+html.dark .vico-theme-scope [class*="text-amber-700/"],
+html.dark .vico-theme-scope [class~="text-amber-800"],
+html.dark .vico-theme-scope [class*="text-amber-800/"],
+html.dark .vico-theme-scope [class~="text-amber-900"],
+html.dark .vico-theme-scope [class*="text-amber-900/"],
+html.dark .vico-theme-scope [class~="text-amber-950"],
+html.dark .vico-theme-scope [class~="text-orange-700"],
+html.dark .vico-theme-scope [class~="text-orange-800"],
+html.dark .vico-theme-scope [class~="text-orange-900"],
+html.dark .vico-theme-scope [class~="text-orange-950"],
+html.dark .vico-theme-scope [class~="text-yellow-700"],
+html.dark .vico-theme-scope [class~="text-yellow-800"],
+html.dark .vico-theme-scope [class~="text-yellow-900"] {
+  color: #fbbf24 !important;
+}
+
+html.dark .vico-theme-scope [class~="text-[#027A48]"],
+html.dark .vico-theme-scope [class~="text-emerald-600"],
+html.dark .vico-theme-scope [class~="text-emerald-700"],
+html.dark .vico-theme-scope [class*="text-emerald-700/"],
+html.dark .vico-theme-scope [class~="text-emerald-800"],
+html.dark .vico-theme-scope [class*="text-emerald-800/"],
+html.dark .vico-theme-scope [class~="text-emerald-900"],
+html.dark .vico-theme-scope [class~="text-emerald-950"],
+html.dark .vico-theme-scope [class~="text-green-600"],
+html.dark .vico-theme-scope [class~="text-green-700"],
+html.dark .vico-theme-scope [class~="text-green-800"],
+html.dark .vico-theme-scope [class~="text-green-900"] {
+  color: #34d399 !important;
+}
+
+html.dark .vico-theme-scope [class~="text-[#1D4ED8]"] {
+  color: #60a5fa !important;
+}
+
+html.dark .vico-theme-scope [class~="text-[#C2410C]"] {
+  color: #fb923c !important;
+}
+
+html.dark .vico-theme-scope [class~="text-[#1E1B4B]"] {
+  color: #c7d2fe !important;
+}
+
+html.dark .vico-theme-scope [class~="text-[#4F46E5]"],
+html.dark .vico-theme-scope [class~="text-[#4338CA]"],
+html.dark .vico-theme-scope [class~="text-[#312E81]"],
+html.dark .vico-theme-scope [class~="text-orange-600"],
+html.dark .vico-theme-scope [class~="text-indigo-600"],
+html.dark .vico-theme-scope [class~="text-indigo-700"],
+html.dark .vico-theme-scope [class*="text-indigo-700/"],
+html.dark .vico-theme-scope [class~="text-indigo-800"],
+html.dark .vico-theme-scope [class*="text-indigo-800/"],
+html.dark .vico-theme-scope [class~="text-indigo-900"],
+html.dark .vico-theme-scope [class~="text-indigo-950"],
+html.dark .vico-theme-scope [class~="text-blue-600"],
+html.dark .vico-theme-scope [class~="text-blue-700"],
+html.dark .vico-theme-scope [class~="text-blue-800"],
+html.dark .vico-theme-scope [class*="text-blue-800/"],
+html.dark .vico-theme-scope [class~="text-blue-900"],
+html.dark .vico-theme-scope [class~="text-blue-950"] {
+  color: #818cf8 !important;
+}
+
+html.dark .vico-theme-scope [class~="text-purple-600"],
+html.dark .vico-theme-scope [class~="text-purple-700"],
+html.dark .vico-theme-scope [class~="text-purple-800"],
+html.dark .vico-theme-scope [class~="text-purple-900"],
+html.dark .vico-theme-scope [class~="text-violet-600"],
+html.dark .vico-theme-scope [class~="text-violet-700"],
+html.dark .vico-theme-scope [class~="text-violet-800"] {
+  color: #c084fc !important;
+}
+
+/* 7. Bảng dữ liệu kiểu Enterprise Dark (header #202024, sọc nhẹ #141416, hover #27272C) */
+html.dark .vico-theme-scope table:not(.vico-keep-surface) thead tr {
+  background-color: #202024 !important;
+  color: #d4d4d8 !important;
+}
+
+html.dark .vico-theme-scope table:not(.vico-keep-surface) tbody tr:nth-child(even) {
+  background-color: #141416 !important;
+}
+
+html.dark .vico-theme-scope table:not(.vico-keep-surface) tbody tr:hover {
+  background-color: #27272c !important;
+}
+
+/* 8. Ô nhập liệu tối #0F0F11 + viền #3F3F46 */
 html.dark .vico-theme-scope input:not([type="checkbox"]):not([type="radio"]),
 html.dark .vico-theme-scope select,
 html.dark .vico-theme-scope textarea {
-  background-color: #0b1120 !important;
-  color: #f8fafc !important;
-  border-color: #334155 !important;
+  background-color: #0f0f11 !important;
+  color: #f4f4f5 !important;
+  border-color: #3f3f46 !important;
+}
+
+html.dark .vico-theme-scope input::placeholder,
+html.dark .vico-theme-scope textarea::placeholder {
+  color: #71717a !important;
+}
+
+/* 9. Bảo vệ mặt giấy trắng cho bản xem trước In A4 trong Dark Mode */
+html.dark .vico-theme-scope .vico-keep-surface,
+html.dark .vico-theme-scope .vico-keep-surface [class~="bg-white"] {
+  background-color: #ffffff !important;
+  color: #000000 !important;
+}
+html.dark .vico-theme-scope .vico-keep-surface .text-black,
+html.dark .vico-theme-scope .vico-keep-surface [class~="text-black"] {
+  color: #000000 !important;
+}
+html.dark .vico-theme-scope .vico-keep-surface table thead tr,
+html.dark .vico-theme-scope .vico-keep-surface .bg-slate-100 {
+  background-color: #f1f5f9 !important;
+  color: #000000 !important;
+}
+html.dark .vico-theme-scope .vico-keep-surface table tbody tr:nth-child(even),
+html.dark .vico-theme-scope .vico-keep-surface table tbody tr:hover {
+  background-color: #ffffff !important;
+}
+html.dark .vico-theme-scope .vico-keep-surface .border-black {
+  border-color: #000000 !important;
+}
+html.dark .vico-theme-scope .vico-keep-surface .text-\[\#475467\] {
+  color: #475467 !important;
+}
+html.dark .vico-theme-scope .vico-keep-surface .text-slate-500 {
+  color: #64748b !important;
+}
+html.dark .vico-theme-scope .vico-keep-surface .border-\[\#D0D5DD\] {
+  border-color: #d0d5dd !important;
 }

@@ -22,6 +22,7 @@ build/
 drive_sandbox/
 drive_sandbox_qa/
 qa/.last_build_sha
+.auth/
 pgdata/
 backups/
 *.log

@@ -3,6 +3,7 @@ import secrets
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.models import (
     Customer,
     DailyReport,
@@ -32,7 +33,7 @@ from app.models import (
     User,
     WorkshopUnit,
 )
-from app.security import PERMISSION_DEFINITIONS
+from app.security import PERMISSION_DEFINITIONS, hash_password
 from app.services.code_generator import (
     CANONICAL_PRODUCT_GROUPS,
     generate_accompanying_doc_codes,
@@ -68,10 +69,26 @@ def seed_rbac_permissions(db: Session) -> None:
     db.flush()
 
 
+_SEED_PASSWORD_CACHE: dict[str, str] = {}
+
+
+def _default_seed_password_hash() -> str | None:
+    raw = settings.default_seed_password.strip()
+    if not raw:
+        return None
+    cached = _SEED_PASSWORD_CACHE.get(raw)
+    if cached is None:
+        cached = hash_password(raw)
+        _SEED_PASSWORD_CACHE[raw] = cached
+    return cached
+
+
 def seed_master_data(db: Session, drive_adapter: DriveAdapter | None = None) -> None:
     seed_rbac_permissions(db)
     get_or_create_ai_config(db)
     get_or_create_plant_profile(db)
+    default_pw_hash = _default_seed_password_hash()
+    now_utc = datetime.now(UTC)
 
     # Nếu cơ sở dữ liệu đã được khởi tạo trước đó, không khôi phục các danh mục người dùng đã xóa
     if db.scalar(select(User.id).limit(1)) is not None:
@@ -82,6 +99,8 @@ def seed_master_data(db: Session, drive_adapter: DriveAdapter | None = None) -> 
                     full_name="Giám đốc Kỹ thuật VICO",
                     role_code="GIAM_DOC_KY_THUAT",
                     workshop_unit_id=None,
+                    password_hash=default_pw_hash,
+                    password_updated_at=now_utc if default_pw_hash else None,
                     created_by="system_seed",
                 )
             )
@@ -95,9 +114,21 @@ def seed_master_data(db: Session, drive_adapter: DriveAdapter | None = None) -> 
                     full_name="Phòng Kiểm soát Chất lượng (KSCL / KCS)",
                     role_code="PHONG_KSCL",
                     workshop_unit_id=kscl_ws.id if kscl_ws else None,
+                    password_hash=default_pw_hash,
+                    password_updated_at=now_utc if default_pw_hash else None,
                     created_by="system_seed",
                 )
             )
+        if default_pw_hash:
+            seed_users_without_pw = db.scalars(
+                select(User).where(
+                    User.created_by == "system_seed",
+                    User.password_hash.is_(None),
+                )
+            ).all()
+            for u in seed_users_without_pw:
+                u.password_hash = default_pw_hash
+                u.password_updated_at = now_utc
         db.commit()
         return
 
@@ -207,6 +238,8 @@ def seed_master_data(db: Session, drive_adapter: DriveAdapter | None = None) -> 
                     full_name=fname,
                     role_code=role_code,
                     workshop_unit_id=ws_map[ws_code].id if ws_code else None,
+                    password_hash=default_pw_hash,
+                    password_updated_at=now_utc if default_pw_hash else None,
                     created_by="system_seed",
                 )
             )

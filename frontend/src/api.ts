@@ -1,6 +1,26 @@
-export const API_BASE =
-  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ||
-  'http://localhost:8000';
+function resolveApiBase(): string {
+  const raw =
+    (import.meta.env.VITE_API_BASE_URL as string | undefined)
+      ?.trim()
+      .replace(/\/$/, '') || '';
+
+  if (!raw) return '';
+
+  const pointsToLocalhost = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(
+    raw,
+  );
+  if (pointsToLocalhost && typeof window !== 'undefined') {
+    const host = window.location.hostname;
+    if (host && host !== 'localhost' && host !== '127.0.0.1') {
+      // Khi truy cập từ điện thoại/iPad qua IP LAN hoặc tên miền, đi qua same-origin /api proxy
+      return '';
+    }
+  }
+
+  return raw;
+}
+
+export const API_BASE = resolveApiBase();
 
 const TOKEN_STORAGE_KEY = 'vico_qms_token';
 export const REPORTER_STORAGE_PREFIX = 'vico_qms_reporter_';

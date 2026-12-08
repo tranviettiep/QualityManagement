@@ -1,0 +1,215 @@
+# ==============================================================================
+# VICO QMS — Policy Oracle: Finite State Machines (FSM)
+# Quy định vòng đời trạng thái của các đối tượng nghiệp vụ.
+#
+# NGUYÊN TẮC BẤT BIẾN ĐÃ XÁC NHẬN:
+# 1. CHỈ CÓ luồng duyệt công nhật (`PieceworkClaimSheet`) có luồng trả lại (`RETURNED`).
+# 2. Các luồng khác KHÔNG có trả lại (`allow_return: false`).
+# 3. KHÔNG luồng nào có ủy quyền (`allow_delegation: false`).
+# ==============================================================================
+
+version: "1.0.0-signed"
+global_invariants:
+  allow_delegation: false
+  only_piecework_has_return_flow: true
+
+entities:
+  PieceworkClaimSheet:
+    description: "Phiếu tổng hợp bổ sung lương khoán kỳ (Hàng hủy & Hàng lỗi xử lý phát sinh)"
+    allow_return: true
+    allow_delegation: false
+    initial_state: "DRAFT"
+    terminal_states:
+      - "APPROVED"
+    editable_states:
+      - "DRAFT"
+      - "RETURNED"
+    deletable_states:
+      - "DRAFT"
+      - "RETURNED"
+    states:
+      - "DRAFT"
+      - "PENDING_KSCL"
+      - "PENDING_TECH_DIRECTOR"
+      - "RETURNED"
+      - "APPROVED"
+    transitions:
+      - name: "submit_from_draft"
+        from: "DRAFT"
+        to: "PENDING_KSCL"
+        endpoint: "POST /api/piecework/sheets/{sheet_id}/submit"
+        required_permission: "piecework.create_edit_own"
+        workshop_scope: "own_workshop"
+        preconditions:
+          - "Phiếu phải có ít nhất 1 dòng kê khai (entries non-empty)"
+          - "Tất cả dòng trong phiếu phải đã được KCS xác nhận hiện trường (kcs_verified == true)"
+          - "Dòng SCRAP phải có đầy đủ piece_serial_code, weight_kg > 0, stage_completion_pct (1..100), unit_price_vnd >= 0"
+
+      - name: "resubmit_from_returned"
+        from: "RETURNED"
+        to: "PENDING_KSCL"
+        endpoint: "POST /api/piecework/sheets/{sheet_id}/submit"
+        required_permission: "piecework.create_edit_own"
+        workshop_scope: "own_workshop"
+        preconditions:
+          - "Tất cả dòng trong phiếu phải đã được KCS xác nhận hiện trường (kcs_verified == true)"
+
+      - name: "kscl_approve"
+        from: "PENDING_KSCL"
+        to: "PENDING_TECH_DIRECTOR"
+        endpoint: "POST /api/piecework/sheets/{sheet_id}/kscl-review?decision=approve"
+        required_permission: "piecework.verify_kscl"
+        workshop_scope: "all"
+
+      - name: "kscl_return"
+        from: "PENDING_KSCL"
+        to: "RETURNED"
+        endpoint: "POST /api/piecework/sheets/{sheet_id}/kscl-review?decision=return"
+        required_permission: "piecework.verify_kscl"
+        workshop_scope: "all"
+        preconditions:
+          - "Bắt buộc phải nhập lý do trả lại (note non-empty)"
+
+      - name: "director_approve"
+        from: "PENDING_TECH_DIRECTOR"
+        to: "APPROVED"
+        endpoint: "POST /api/piecework/sheets/{sheet_id}/director-decision?decision=approve"
+        required_permission: "piecework.approve_tech_director"
+        workshop_scope: "all"
+
+      - name: "director_return"
+        from: "PENDING_TECH_DIRECTOR"
+        to: "RETURNED"
+        endpoint: "POST /api/piecework/sheets/{sheet_id}/director-decision?decision=return"
+        required_permission: "piecework.approve_tech_director"
+        workshop_scope: "all"
+        preconditions:
+          - "Bắt buộc phải nhập lý do trả lại (note non-empty)"
+
+    forbidden_transitions:
+      - description: "GĐKT duyệt thẳng phiếu đang ở DRAFT (bỏ qua bước trình duyệt và bước KSCL)"
+        from: "DRAFT"
+        endpoint: "POST /api/piecework/sheets/{sheet_id}/director-decision?decision=approve"
+        expected_status: 400
+      - description: "GĐKT duyệt thẳng phiếu đang ở PENDING_KSCL (bỏ qua bước KSCL thẩm tra)"
+        from: "PENDING_KSCL"
+        endpoint: "POST /api/piecework/sheets/{sheet_id}/director-decision?decision=approve"
+        expected_status: 400
+      - description: "KSCL thẩm tra phiếu đang ở DRAFT (chưa được phân xưởng trình duyệt)"
+        from: "DRAFT"
+        endpoint: "POST /api/piecework/sheets/{sheet_id}/kscl-review?decision=approve"
+        expected_status: 400
+      - description: "KSCL trả lại phiếu nhưng không ghi lý do (note rỗng)"
+        from: "PENDING_KSCL"
+        endpoint: "POST /api/piecework/sheets/{sheet_id}/kscl-review?decision=return"
+        expected_status: 400
+      - description: "GĐKT trả lại phiếu nhưng không ghi lý do (note rỗng)"
+        from: "PENDING_TECH_DIRECTOR"
+        endpoint: "POST /api/piecework/sheets/{sheet_id}/director-decision?decision=return"
+        expected_status: 400
+      - description: "Sửa hoặc xóa phiếu đang ở trạng thái PENDING_KSCL, PENDING_TECH_DIRECTOR hoặc APPROVED"
+        from: "PENDING_KSCL"
+        endpoint: "DELETE /api/piecework/sheets/{sheet_id}"
+        expected_status: 400
+
+  DailyReport:
+    description: "Báo cáo chất lượng hàng ngày (BM.KTCN.04.03 & BM.KTCN.04.02) với khóa 24h"
+    allow_return: false
+    allow_delegation: false
+    initial_state: "SUBMITTED_WITHIN_24H"
+    states:
+      - "SUBMITTED_WITHIN_24H"
+      - "LOCKED_AFTER_24H"
+      - "UNLOCKED_OVERRIDE_24H"
+    transitions:
+      - name: "auto_lock_after_24h"
+        from: "SUBMITTED_WITHIN_24H"
+        to: "LOCKED_AFTER_24H"
+        trigger: "now > created_at + 24h"
+      - name: "unlock_override_24h"
+        from: "LOCKED_AFTER_24H"
+        to: "UNLOCKED_OVERRIDE_24H"
+        endpoint: "POST /api/reports/bm0403/{report_id}/unlock"
+        required_permission: "reports.unlock_override_24h"
+
+  ProductProposal:
+    description: "Đề xuất mã sản phẩm mới từ phân xưởng"
+    allow_return: false
+    allow_delegation: false
+    initial_state: "PENDING_APPROVAL"
+    terminal_states:
+      - "APPROVED"
+    states:
+      - "PENDING_APPROVAL"
+      - "APPROVED"
+    transitions:
+      - name: "approve_product_proposal"
+        from: "PENDING_APPROVAL"
+        to: "APPROVED"
+        endpoint: "POST /api/products/{product_id}/approve"
+        required_permission: "products.approve_new"
+
+  DefectTicket:
+    description: "Hồ sơ Không Phù Hợp (KPH) 4 bước trong Họp Công nghệ"
+    allow_return: false
+    allow_delegation: false
+    initial_state: "OPEN"
+    terminal_states:
+      - "CLOSED_EFFECTIVE"
+    states:
+      - "OPEN"
+      - "DRAFT_READY"
+      - "MONITORING"
+      - "IN_MEETING"
+      - "PENDING_LESSON_APPROVAL"
+      - "CLOSED_EFFECTIVE"
+    transitions:
+      - name: "save_draft"
+        from: "OPEN"
+        to: "DRAFT_READY"
+        endpoint: "PUT /api/tech-meeting/tickets/{ticket_id}/draft"
+        required_permission: "tech_meeting.manage"
+      - name: "create_recommendation"
+        from: "DRAFT_READY"
+        to: "MONITORING"
+        endpoint: "POST /api/tech-meeting/tickets/{ticket_id}/recommendations"
+        required_permission: "tech_meeting.manage"
+      - name: "mark_not_effective"
+        from: "MONITORING"
+        to: "IN_MEETING"
+        endpoint: "PUT /api/tech-meeting/recommendations/{rec_id}/result"
+        required_permission: "tech_meeting.manage"
+      - name: "submit_close_report"
+        from: "MONITORING"
+        to: "PENDING_LESSON_APPROVAL"
+        endpoint: "POST /api/tech-meeting/tickets/{ticket_id}/close"
+        required_permission: "tech_meeting.manage"
+      - name: "approve_lesson_to_kb"
+        from: "PENDING_LESSON_APPROVAL"
+        to: "CLOSED_EFFECTIVE"
+        endpoint: "POST /api/tech-meeting/tickets/{ticket_id}/approve-lesson"
+        required_permission: "tech_meeting.approve_lesson"
+
+  KaizenProjectAndReport:
+    description: "Dự án cải tiến & Báo cáo cải tiến"
+    allow_return: false
+    allow_delegation: false
+    initial_state: "IN_PROGRESS"
+    terminal_states:
+      - "COMPLETED"
+    states:
+      - "DRAFT"
+      - "IN_PROGRESS"
+      - "PENDING_APPROVAL"
+      - "COMPLETED"
+    transitions:
+      - name: "approve_kaizen_project"
+        from: "IN_PROGRESS"
+        to: "COMPLETED"
+        endpoint: "POST /api/kaizen/projects/{project_id}/approve"
+        required_permission: "kaizen.approve"
+      - name: "approve_kaizen_report"
+        from: "PENDING_APPROVAL"
+        to: "COMPLETED"
+        endpoint: "POST /api/kaizen/reports/{report_id}/approve"
+        required_permission: "kaizen.approve"

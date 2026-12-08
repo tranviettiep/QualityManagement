@@ -9,6 +9,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -128,6 +129,13 @@ class User(Base):
     workshop_unit_id: Mapped[int | None] = mapped_column(
         ForeignKey("workshop_units.id", ondelete="SET NULL"), index=True, nullable=True
     )
+    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    must_change_password: Mapped[bool] = mapped_column(
+        Boolean, default=False, nullable=False
+    )
+    password_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_by: Mapped[str | None] = mapped_column(String(150), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -135,6 +143,10 @@ class User(Base):
     )
 
     workshop_unit: Mapped["WorkshopUnit | None"] = relationship(back_populates="users")
+
+    @property
+    def has_password(self) -> bool:
+        return bool(self.password_hash)
 
 
 class Customer(Base):
@@ -500,6 +512,25 @@ class ReportLine(Base):
         JSON, nullable=True
     )
 
+    # Liên kết dữ liệu chân không 1 Hz (MiniPC) & Bãi rót LFC
+    vacuum_batch_id: Mapped[int | None] = mapped_column(
+        ForeignKey("vacuum_batches.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    vacuum_window_start_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    vacuum_window_end_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    flask_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    pump_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    lfc_flask_id: Mapped[int | None] = mapped_column(
+        ForeignKey("lfc_flasks.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    lfc_line_key: Mapped[str | None] = mapped_column(
+        String(160), index=True, nullable=True
+    )
+
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_by: Mapped[str | None] = mapped_column(String(150), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -509,6 +540,11 @@ class ReportLine(Base):
     daily_report: Mapped["DailyReport"] = relationship(back_populates="lines")
     product: Mapped["Product"] = relationship()
     pour_group: Mapped["PourGroup | None"] = relationship(back_populates="lines")
+    vacuum_batch: Mapped["VacuumBatch | None"] = relationship()
+    lfc_clusters: Mapped[list["LfcFlaskCluster"]] = relationship(
+        back_populates="report_line",
+        order_by="LfcFlaskCluster.cluster_seq",
+    )
     defect_rows: Mapped[list["ReportDefectRow"]] = relationship(
         back_populates="report_line",
         cascade="all, delete-orphan",
@@ -1389,3 +1425,360 @@ class PieceworkEntry(Base):
     source_defect_row: Mapped["ReportDefectRow | None"] = relationship()
     product: Mapped["Product"] = relationship()
     defect_type: Mapped["DefectType | None"] = relationship()
+
+
+class EdgeDeviceConfig(Base):
+    """Cấu hình kết nối MiniPC Edge đo áp suất chân không LFC (AnalogRecoder cổng 8010)."""
+
+    __tablename__ = "edge_device_configs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    device_id: Mapped[str] = mapped_column(
+        String(64), unique=True, index=True, default="MINIPC-DUC1", nullable=False
+    )
+    label: Mapped[str] = mapped_column(
+        String(150), default="MiniPC Đo Chân Không Đúc 1", nullable=False
+    )
+    base_url: Mapped[str] = mapped_column(
+        String(255), default="", nullable=False
+    )
+    api_key: Mapped[str] = mapped_column(
+        String(255), default="", nullable=False
+    )
+    pumps_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON,
+        default=lambda: [
+            {"code": 1, "label": "Bơm 1 (Bơm cũ)"},
+            {"code": 2, "label": "Bơm 2 (Bơm mới)"},
+        ],
+        nullable=False,
+    )
+    timeout_sec: Mapped[float] = mapped_column(Float, default=2.5, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    last_health_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_health_json: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON, nullable=True
+    )
+    tb_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    tb_base_url: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    tb_device_id: Mapped[str] = mapped_column(
+        String(64), default="79c167e0-f089-11f1-932e-8de2b05d79fd", nullable=False
+    )
+    tb_device_name: Mapped[str] = mapped_column(
+        String(120), default="DUC01_VACUUM_PUMP", nullable=False
+    )
+    tb_username: Mapped[str] = mapped_column(String(150), default="", nullable=False)
+    tb_password: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    tb_device_access_token: Mapped[str] = mapped_column(
+        String(255), default="", nullable=False
+    )
+    tb_pressure_unit: Mapped[str] = mapped_column(
+        String(24), default="auto", nullable=False
+    )
+    tb_last_sync_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    tb_last_status_json: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON, nullable=True
+    )
+    updated_by: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+
+class VacuumBatch(Base):
+    """Mẻ đo áp suất chân không LFC 1 Hz đồng bộ từ MiniPC Edge."""
+
+    __tablename__ = "vacuum_batches"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    batch_uid: Mapped[str] = mapped_column(
+        String(128), unique=True, index=True, nullable=False
+    )
+    device_id: Mapped[str] = mapped_column(
+        String(64), index=True, default="MINIPC-DUC1", nullable=False
+    )
+    edge_batch_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cluster_no: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    flask_no: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    pump_code: Mapped[int] = mapped_column(Integer, index=True, default=1, nullable=False)
+    pump_label: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    flask_label: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    parallel_flasks: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    source: Mapped[str] = mapped_column(String(32), default="LIVE_PLC", nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="COMPLETED", nullable=False)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), index=True, nullable=False
+    )
+    ended_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), index=True, nullable=True
+    )
+    duration_sec: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    unit: Mapped[str] = mapped_column(String(24), default="kg/cm²", nullable=False)
+    working_threshold_kpa: Mapped[float] = mapped_column(
+        Float, default=-10.0, nullable=False
+    )
+
+    p_sand_peak_kgcm2: Mapped[float | None] = mapped_column(Float, nullable=True)
+    p_sand_worst_dip_kgcm2: Mapped[float | None] = mapped_column(Float, nullable=True)
+    p_sand_avg_working_kgcm2: Mapped[float | None] = mapped_column(Float, nullable=True)
+    p_source_peak_kgcm2: Mapped[float | None] = mapped_column(Float, nullable=True)
+    delta_p_avg_working_kgcm2: Mapped[float | None] = mapped_column(Float, nullable=True)
+    summary_kpa_json: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON, nullable=True
+    )
+    samples_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    samples: Mapped[list["VacuumSample"]] = relationship(
+        back_populates="batch",
+        cascade="all, delete-orphan",
+        order_by="VacuumSample.seq_sec",
+    )
+
+
+class VacuumSample(Base):
+    """Chuỗi dữ liệu 1 Hz của một mẻ chân không LFC."""
+
+    __tablename__ = "vacuum_samples"
+    __table_args__ = (
+        Index("ix_vacuum_samples_batch_recorded", "vacuum_batch_id", "recorded_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    vacuum_batch_id: Mapped[int] = mapped_column(
+        ForeignKey("vacuum_batches.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    seq_sec: Mapped[int] = mapped_column(Integer, nullable=False)
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), index=True, nullable=False
+    )
+    p_sand_kgcm2: Mapped[float | None] = mapped_column(Float, nullable=True)
+    p_source_kgcm2: Mapped[float | None] = mapped_column(Float, nullable=True)
+    delta_p_kgcm2: Mapped[float | None] = mapped_column(Float, nullable=True)
+    p_sand_kpa: Mapped[float] = mapped_column(Float, nullable=False)
+    p_source_kpa: Mapped[float | None] = mapped_column(Float, nullable=True)
+    delta_p_kpa: Mapped[float | None] = mapped_column(Float, nullable=True)
+    status_word: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    alarm_text: Mapped[str] = mapped_column(
+        String(255), default="Bình thường", nullable=False
+    )
+
+    batch: Mapped["VacuumBatch"] = relationship(back_populates="samples")
+
+
+class CastingPlan(Base):
+    """Kế hoạch đúc theo ngày/ca (BM.KHVT.01.11)."""
+
+    __tablename__ = "casting_plans"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    workshop_unit_id: Mapped[int] = mapped_column(
+        ForeignKey("workshop_units.id", ondelete="RESTRICT"), index=True, nullable=False
+    )
+    plan_date: Mapped[date] = mapped_column(Date, index=True, nullable=False)
+    shift_code: Mapped[str] = mapped_column(
+        String(50), default="DUC1_CA_DEM", nullable=False
+    )
+    source_filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    sheet_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default="ACTIVE", nullable=False)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    workshop_unit: Mapped["WorkshopUnit"] = relationship()
+    items: Mapped[list["CastingPlanItem"]] = relationship(
+        back_populates="plan",
+        cascade="all, delete-orphan",
+        order_by="CastingPlanItem.line_no",
+    )
+
+
+class CastingPlanItem(Base):
+    """Từng dòng sản phẩm trong Kế hoạch đúc BM.KHVT.01.11 (phân loại LFC / ALFASET)."""
+
+    __tablename__ = "casting_plan_items"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    casting_plan_id: Mapped[int] = mapped_column(
+        ForeignKey("casting_plans.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    line_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    raw_product_name: Mapped[str] = mapped_column(String(300), nullable=False)
+    product_name_clean: Mapped[str] = mapped_column(String(255), nullable=False)
+    serial_range_text: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    product_id: Mapped[int | None] = mapped_column(
+        ForeignKey("products.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    is_test_sample: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    customer_name_raw: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    steel_grade_raw: Mapped[str | None] = mapped_column(Text, nullable=True)
+    weight_per_piece_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
+    weight_per_cluster_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
+    required_qty: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    plan_expr: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    process_type: Mapped[str] = mapped_column(
+        String(16), index=True, default="LFC", nullable=False
+    )  # LFC | ALFASET
+    planned_clusters: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    pcs_per_cluster: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    planned_total_pcs: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    heat_group_weight_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
+    heat_batch_no: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    actual_qty_raw: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    plan: Mapped["CastingPlan"] = relationship(back_populates="items")
+    product: Mapped["Product | None"] = relationship()
+    flask_clusters: Mapped[list["LfcFlaskCluster"]] = relationship(
+        back_populates="plan_item"
+    )
+
+
+class LfcFlask(Base):
+    """Thùng cát LFC xếp ở khâu Rung chèn và theo dõi rót ở Bãi rót."""
+
+    __tablename__ = "lfc_flasks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    workshop_unit_id: Mapped[int] = mapped_column(
+        ForeignKey("workshop_units.id", ondelete="RESTRICT"), index=True, nullable=False
+    )
+    casting_plan_id: Mapped[int | None] = mapped_column(
+        ForeignKey("casting_plans.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    report_date: Mapped[date] = mapped_column(Date, index=True, nullable=False)
+    shift_code: Mapped[str] = mapped_column(String(50), index=True, nullable=False)
+    flask_no: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    cycle_no: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    flask_label: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(24), index=True, default="PACKING", nullable=False
+    )  # PACKING | READY_TO_POUR | POURING | POURED | SYNCED_BM0402
+    pump_code: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    parallel_flasks: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    heat_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    pour_temp_c: Mapped[float | None] = mapped_column(Float, nullable=True)
+    daily_report_id: Mapped[int | None] = mapped_column(
+        ForeignKey("daily_reports.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    pour_group_id: Mapped[int | None] = mapped_column(
+        ForeignKey("pour_groups.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    packed_by: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    poured_by: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    workshop_unit: Mapped["WorkshopUnit"] = relationship()
+    casting_plan: Mapped["CastingPlan | None"] = relationship()
+    daily_report: Mapped["DailyReport | None"] = relationship()
+    pour_group: Mapped["PourGroup | None"] = relationship()
+    clusters: Mapped[list["LfcFlaskCluster"]] = relationship(
+        back_populates="flask",
+        cascade="all, delete-orphan",
+        order_by="LfcFlaskCluster.cluster_seq",
+    )
+
+
+class LfcFlaskCluster(Base):
+    """Từng chùm sản phẩm (1..10) bên trong một Thùng cát LFC."""
+
+    __tablename__ = "lfc_flask_clusters"
+    __table_args__ = (
+        UniqueConstraint("flask_id", "cluster_seq", name="uq_lfc_flask_cluster_seq"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    flask_id: Mapped[int] = mapped_column(
+        ForeignKey("lfc_flasks.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    cluster_seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    casting_plan_item_id: Mapped[int | None] = mapped_column(
+        ForeignKey("casting_plan_items.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    product_id: Mapped[int | None] = mapped_column(
+        ForeignKey("products.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    product_name_snapshot: Mapped[str] = mapped_column(String(255), nullable=False)
+    pcs_per_cluster: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    weight_per_cluster_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    status: Mapped[str] = mapped_column(
+        String(24), index=True, default="WAITING", nullable=False
+    )  # WAITING | POURING | POURED | SKIPPED
+    pump_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    parallel_flasks: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    heat_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    pour_temp_c: Mapped[float | None] = mapped_column(Float, nullable=True)
+    pour_start_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), index=True, nullable=True
+    )
+    pour_end_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    pour_time_s: Mapped[float | None] = mapped_column(Float, nullable=True)
+    pour_time_manual_override: Mapped[bool] = mapped_column(
+        Boolean, default=False, nullable=False
+    )
+    pour_speed_kgs: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    plc_sync_status: Mapped[str] = mapped_column(
+        String(24), default="PENDING", nullable=False
+    )
+    plc_sync_error: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    plc_d200_cluster_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    vacuum_batch_id: Mapped[int | None] = mapped_column(
+        ForeignKey("vacuum_batches.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    vacuum_actual_min_kgcm2: Mapped[float | None] = mapped_column(Float, nullable=True)
+    vacuum_actual_max_kgcm2: Mapped[float | None] = mapped_column(Float, nullable=True)
+    vacuum_avg_kgcm2: Mapped[float | None] = mapped_column(Float, nullable=True)
+    vacuum_matched_samples: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    vacuum_match_note: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    report_line_id: Mapped[int | None] = mapped_column(
+        ForeignKey("report_lines.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    anomaly_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    client_event_id: Mapped[str | None] = mapped_column(
+        String(64), unique=True, nullable=True
+    )
+
+    flask: Mapped["LfcFlask"] = relationship(back_populates="clusters")
+    plan_item: Mapped["CastingPlanItem | None"] = relationship(
+        back_populates="flask_clusters"
+    )
+    product: Mapped["Product | None"] = relationship()
+    vacuum_batch: Mapped["VacuumBatch | None"] = relationship()
+    report_line: Mapped["ReportLine | None"] = relationship(
+        back_populates="lfc_clusters"
+    )
