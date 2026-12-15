@@ -6,6 +6,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.errors import REPORT_LOCKED_24H, DefectQtyExceedsError, GuidedHTTPException
 from app.models import DailyReport, ReportDefectRow, ReportLine, User
 from app.security import has_permission
 
@@ -84,7 +85,7 @@ def compute_bm0403_line_rows(
     if total_scrap < 0:
         raise ValueError("Số lượng hỏng không được âm.")
     if total_scrap > evaluated_qty:
-        raise ValueError(
+        raise DefectQtyExceedsError(
             f"Tổng SL Hỏng ({total_scrap}) vượt quá SL Đánh giá ({evaluated_qty})."
         )
 
@@ -97,7 +98,7 @@ def compute_bm0403_line_rows(
         if r.scrap_qty > 0 and r.scrap_defect_type_id is None:
             raise ValueError(f"Dòng lỗi #{idx}: Có SL Hỏng ({r.scrap_qty}) nhưng chưa chọn Tình trạng hỏng.")
         if total_scrap + r.rework_qty > evaluated_qty:
-            raise ValueError(
+            raise DefectQtyExceedsError(
                 f"Dòng lỗi #{idx}: SL Xử lý ({r.rework_qty}) + Tổng SL Hỏng ({total_scrap}) vượt quá SL Đánh giá ({evaluated_qty})."
             )
 
@@ -264,6 +265,23 @@ def enforce_report_view_permission(
     )
 
 
+def enforce_report_workshop_write_scope(
+    db: Session, *, user: User, workshop_unit_id: int
+) -> None:
+    """Tài khoản gắn xưởng chỉ ghi được xưởng mình; chưa gắn xưởng thì phải có quyền toàn nhà máy."""
+    if user.workshop_unit_id is None:
+        if not has_permission(db, user, "reports.view_all"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Tài khoản chưa được gán phân xưởng nên chưa lập/sửa được báo cáo. Vui lòng báo Admin.",
+            )
+    elif user.workshop_unit_id != workshop_unit_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Tài khoản phân xưởng chỉ được phép lập/sửa báo cáo của chính phân xưởng mình.",
+        )
+
+
 def enforce_report_edit_permission(
     db: Session,
     *,
@@ -284,16 +302,15 @@ def enforce_report_edit_permission(
             detail="Tài khoản của bạn không có quyền tạo/sửa báo cáo ngày.",
         )
 
-    if user.workshop_unit_id is not None and user.workshop_unit_id != report.workshop_unit_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Tài khoản phân xưởng chỉ được phép sửa báo cáo của chính phân xưởng mình.",
-        )
+    enforce_report_workshop_write_scope(
+        db, user=user, workshop_unit_id=report.workshop_unit_id
+    )
 
     if not within_window and not can_override_24h:
-        raise HTTPException(
+        raise GuidedHTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Báo cáo đã tự động khóa sau 24h kể từ lúc gửi. Vui lòng nhờ Phòng NCCN hoặc Admin mở khóa.",
+            code=REPORT_LOCKED_24H,
         )
 
     return not within_window

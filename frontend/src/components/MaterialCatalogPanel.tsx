@@ -24,6 +24,9 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch, apiFetchBlob, apiPostFormData } from '../api';
+import { ConfirmReasonModal } from './ui/ConfirmReasonModal';
+import { useEscapeKey } from '../hooks/useEscapeKey';
+import { useToast } from './ui/ToastProvider';
 import {
   MaterialChemRow,
   MaterialCompareResponse,
@@ -36,6 +39,24 @@ import {
 } from '../types';
 
 type CatalogViewMode = 'internal' | 'international' | 'spectrometer' | 'compare';
+
+function useIsMobile(): boolean {
+  const [isMobile, setIsMobile] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.matchMedia ? window.matchMedia('(max-width: 767px)').matches : window.innerWidth < 768;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const sync = () => setIsMobile(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  return isMobile;
+}
 
 const VICO_GSHEET_URL =
   'https://docs.google.com/spreadsheets/d/1IcZfCBDyr1oQjFc1bkEJ_0ZdO2imQ114SVj0KYR5u4c/edit';
@@ -178,6 +199,8 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
   onNotify,
   onMetaChanged,
 }) => {
+  const { toast } = useToast();
+  const isMobile = useIsMobile();
   const [meta, setMeta] = useState<MaterialMetaResponse | null>(null);
   const [mode, setMode] = useState<CatalogViewMode>('internal');
 
@@ -211,6 +234,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
 
   // --- Modal chi tiết mác & Bảng quy đổi ---
   const [detailItem, setDetailItem] = useState<MaterialDetailItem | null>(null);
+  useEscapeKey(detailItem !== null, () => setDetailItem(null));
   const [loadingDetail, setLoadingDetail] = useState(false);
 
   // --- So sánh đối chiếu tối đa 6 mác ---
@@ -254,6 +278,9 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
     { dimen: 'Mẫu đúc tiêu chuẩn', y_min: null, y_max: null, t_min: null, t_max: null, e_min: null, i_min: null, hardness: '' },
   ]);
   const [savingForm, setSavingForm] = useState(false);
+  const [pendingDeleteGrade, setPendingDeleteGrade] = useState<MaterialSummaryItem | null>(null);
+  const [deletingGrade, setDeletingGrade] = useState(false);
+  const [confirmSyncSheetOpen, setConfirmSyncSheetOpen] = useState(false);
 
   const loadMeta = useCallback(async () => {
     const m = await apiFetch<MaterialMetaResponse>('/api/materials/meta');
@@ -350,9 +377,9 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
     setLoadingCompare(true);
     apiFetch<MaterialCompareResponse>(`/api/materials/compare?vk_keys=${compareKeys.join(',')}`)
       .then(setCompareData)
-      .catch((err) => alert((err as Error).message))
+      .catch((err) => toast.error((err as Error).message))
       .finally(() => setLoadingCompare(false));
-  }, [mode, compareKeys]);
+  }, [mode, compareKeys, toast]);
 
   const openMaterialDetail = async (vkKey: number) => {
     setLoadingDetail(true);
@@ -360,23 +387,20 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
       const d = await apiFetch<MaterialDetailItem>(`/api/materials/${vkKey}`);
       setDetailItem(d);
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     } finally {
       setLoadingDetail(false);
     }
   };
 
   const toggleCompareKey = (vkKey: number) => {
-    setCompareKeys((prev) => {
-      if (prev.includes(vkKey)) {
-        return prev.filter((k) => k !== vkKey);
-      }
-      if (prev.length >= 6) {
-        alert('Chỉ có thể chọn tối đa 6 mác vật liệu để so sánh đối chiếu cùng lúc.');
-        return prev;
-      }
-      return [...prev, vkKey];
-    });
+    if (!compareKeys.includes(vkKey) && compareKeys.length >= 6) {
+      toast.warning('Chỉ có thể chọn tối đa 6 mác vật liệu để so sánh đối chiếu cùng lúc.');
+      return;
+    }
+    setCompareKeys((prev) =>
+      prev.includes(vkKey) ? prev.filter((k) => k !== vkKey) : [...prev, vkKey],
+    );
   };
 
   const resetAllFilters = () => {
@@ -469,7 +493,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
       setDetailItem(null);
       setShowWriteForm(true);
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
@@ -509,14 +533,14 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
       setDetailItem(null);
       setShowWriteForm(true);
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
   const handleSaveInternalMaterial = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formMaterial.trim()) {
-      alert('Vui lòng nhập Tên mác vật liệu.');
+      toast.warning('Vui lòng nhập Tên mác vật liệu.');
       return;
     }
     setSavingForm(true);
@@ -568,28 +592,32 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
       setEditingVkKey(null);
       await Promise.all([loadMeta(), loadCatalogList()]);
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     } finally {
       setSavingForm(false);
     }
   };
 
-  const handleDeleteInternalGrade = async (item: MaterialSummaryItem) => {
-    if (
-      !window.confirm(
-        `Xác nhận xóa mác nội bộ "${item.material}" khỏi Danh mục Chuẩn NCCN?`,
-      )
-    ) {
-      return;
-    }
+  const handleDeleteInternalGrade = (item: MaterialSummaryItem) => {
+    setPendingDeleteGrade(item);
+  };
+
+  const executeDeleteInternalGrade = async () => {
+    if (!pendingDeleteGrade) return;
+    setDeletingGrade(true);
     try {
-      await apiFetch(`/api/materials/internal/${item.vk_key}`, { method: 'DELETE' });
-      onNotify(`Đã xóa mác nội bộ "${item.material}".`);
-      setCompareKeys((prev) => prev.filter((k) => k !== item.vk_key));
-      if (detailItem?.vk_key === item.vk_key) setDetailItem(null);
+      await apiFetch(`/api/materials/internal/${pendingDeleteGrade.vk_key}`, { method: 'DELETE' });
+      const msg = `Đã xóa mác nội bộ "${pendingDeleteGrade.material}".`;
+      onNotify(msg);
+      toast.success(msg);
+      setCompareKeys((prev) => prev.filter((k) => k !== pendingDeleteGrade.vk_key));
+      if (detailItem?.vk_key === pendingDeleteGrade.vk_key) setDetailItem(null);
+      setPendingDeleteGrade(null);
       await Promise.all([loadMeta(), loadCatalogList()]);
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
+    } finally {
+      setDeletingGrade(false);
     }
   };
 
@@ -610,7 +638,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     } finally {
       setBusyAction(false);
     }
@@ -626,26 +654,23 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
         '/api/materials/import-excel',
         fd,
       );
-      onNotify(
-        `Đã nạp Excel Danh mục Vật liệu & Mác thép: thêm mới ${res.created_count} mác, cập nhật ${res.updated_count} mác!`,
-      );
+      const msg = `Đã nạp Excel Danh mục Vật liệu & Mác thép: thêm mới ${res.created_count} mác, cập nhật ${res.updated_count} mác!`;
+      onNotify(msg);
+      toast.success(msg);
       await Promise.all([loadMeta(), loadCatalogList()]);
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     } finally {
       setBusyAction(false);
       if (excelInputRef.current) excelInputRef.current.value = '';
     }
   };
 
-  const handleSyncGoogleSheet = async () => {
-    if (
-      !window.confirm(
-        "Đồng bộ trực tiếp các mác mới từ Google Sheet 'NCCN-Vật liệu - Mác thép' về hệ thống QMS?",
-      )
-    ) {
-      return;
-    }
+  const handleSyncGoogleSheet = () => {
+    setConfirmSyncSheetOpen(true);
+  };
+
+  const executeSyncGoogleSheet = async () => {
     setBusyAction(true);
     try {
       const res = await apiFetch<{
@@ -655,9 +680,11 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
         message: string;
       }>('/api/materials/sync-google-sheet', { method: 'POST' });
       onNotify(res.message);
+      toast.success(res.message);
+      setConfirmSyncSheetOpen(false);
       await Promise.all([loadMeta(), loadCatalogList()]);
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     } finally {
       setBusyAction(false);
     }
@@ -677,7 +704,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
       }
     }
     if (Object.keys(elements).length === 0) {
-      alert('Vui lòng nhập hàm lượng (%) ít nhất 1 nguyên tố hóa học từ phiếu bắn quang phổ.');
+      toast.warning('Vui lòng nhập hàm lượng (%) ít nhất 1 nguyên tố hóa học từ phiếu bắn quang phổ.');
       return;
     }
     setLoadingSpec(true);
@@ -699,7 +726,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
       );
       setSpecResult(res);
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     } finally {
       setLoadingSpec(false);
     }
@@ -868,7 +895,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                   setFormEqVkKey(null);
                   setFormEqLabel('');
                 }}
-                className="text-[11px] font-semibold underline"
+                className="vico-hit text-[11px] font-semibold underline"
               >
                 Bỏ liên kết
               </button>
@@ -1024,7 +1051,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                   onClick={() => {
                     const parsed = parseQuickChemString(quickChemText);
                     if (parsed.length === 0) {
-                      alert('Không tách được nguyên tố nào từ chuỗi vừa nhập.');
+                      toast.warning('Không tách được nguyên tố nào từ chuỗi vừa nhập.');
                       return;
                     }
                     setFormChemRows(parsed);
@@ -1427,21 +1454,21 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
       {/* ==================================================================== */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-visible">
         {/* THANH CHUYỂN CHẾ ĐỘ & TOOLBAR CHUẨN NCCN */}
-        <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex flex-wrap items-center bg-[#F9FAFB] border border-[#EAECF0] rounded-lg p-0.5 gap-0.5 text-xs">
+        <div className="p-3.5 sm:p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex flex-wrap items-center bg-[#F9FAFB] border border-[#EAECF0] rounded-lg p-0.5 gap-0.5 text-xs w-full xl:w-auto">
             <button
               type="button"
               onClick={() => {
                 setMode('internal');
                 setPage(1);
               }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-semibold transition ${
+              className={`min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-semibold transition ${
                 mode === 'internal'
                   ? 'bg-[#4F46E5] text-white shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <ShieldCheck className="w-3.5 h-3.5" />
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
               Mác Nội bộ NCCN ({meta?.internal_materials ?? 0})
             </button>
 
@@ -1451,39 +1478,39 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                 setMode('international');
                 setPage(1);
               }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-semibold transition ${
+              className={`min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-semibold transition ${
                 mode === 'international'
                   ? 'bg-[#4F46E5] text-white shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Database className="w-3.5 h-3.5" />
+              <Database className="w-3.5 h-3.5 shrink-0" />
               Tra cứu &amp; Quy đổi Quốc tế ({(meta?.total_materials ?? 0).toLocaleString('vi-VN')})
             </button>
 
             <button
               type="button"
               onClick={() => setMode('spectrometer')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-semibold transition ${
+              className={`min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-semibold transition ${
                 mode === 'spectrometer'
                   ? 'bg-[#4F46E5] text-white shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <FlaskConical className="w-3.5 h-3.5" />
+              <FlaskConical className="w-3.5 h-3.5 shrink-0" />
               Đối sánh Quang phổ Lò nấu
             </button>
 
             <button
               type="button"
               onClick={() => setMode('compare')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-semibold transition ${
+              className={`min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-semibold transition ${
                 mode === 'compare'
                   ? 'bg-[#4F46E5] text-white shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <GitCompare className="w-3.5 h-3.5" />
+              <GitCompare className="w-3.5 h-3.5 shrink-0" />
               So sánh Đối chiếu ({compareKeys.length}/6)
             </button>
           </div>
@@ -1494,7 +1521,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
               type="button"
               disabled={loadingList || busyAction}
               onClick={() => Promise.all([loadMeta(), loadCatalogList()]).catch(console.error)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
+              className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loadingList ? 'animate-spin' : ''}`} />
               Làm mới
@@ -1504,7 +1531,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
               href={VICO_GSHEET_URL}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
+              className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
               title="Mở bảng Google Sheet gốc NCCN-Vật liệu - Mác thép"
             >
               Sheet gốc
@@ -1517,7 +1544,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                   type="button"
                   disabled={busyAction}
                   onClick={handleSyncGoogleSheet}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-200 bg-[#EEF2FF] hover:bg-indigo-100 disabled:opacity-60 text-[#4338CA] font-semibold transition"
+                  className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-200 bg-[#EEF2FF] hover:bg-indigo-100 disabled:opacity-60 text-[#4338CA] font-semibold transition"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${busyAction ? 'animate-spin' : ''}`} />
                   Đồng bộ Sheet
@@ -1534,7 +1561,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                   type="button"
                   disabled={busyAction}
                   onClick={() => excelInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-700 font-semibold transition"
+                  className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-700 font-semibold transition"
                 >
                   <Upload className="w-3.5 h-3.5 text-[#4F46E5]" />
                   Import Excel
@@ -1546,7 +1573,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
               type="button"
               disabled={busyAction}
               onClick={() => handleExportExcel()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-700 font-semibold transition"
+              className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-700 font-semibold transition"
             >
               <Download className="w-3.5 h-3.5 text-emerald-600" />
               Export Excel
@@ -1558,7 +1585,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                 onClick={() =>
                   showWriteForm ? setShowWriteForm(false) : openBlankCreateForm()
                 }
-                className="bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 shadow-2xs transition"
+                className="min-h-[44px] md:min-h-0 bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 shadow-2xs transition"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Thêm mác nội bộ
@@ -1572,10 +1599,10 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
         {/* ================================================================== */}
         {(mode === 'internal' || mode === 'international') && (
           <>
-            <div className="px-4 py-3 bg-slate-50/70 border-b border-slate-200 space-y-2.5 text-xs">
+            <div className="px-3.5 sm:px-4 py-3 bg-slate-50/70 border-b border-slate-200 space-y-2.5 text-xs">
               <div className="flex flex-wrap items-end gap-2.5">
                 {mode === 'internal' ? (
-                  <div>
+                  <div className="w-full sm:w-auto">
                     <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                       Phân nhóm NCCN
                     </label>
@@ -1585,7 +1612,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                         setSelectedSubgroup(e.target.value);
                         setPage(1);
                       }}
-                      className="border border-slate-300 rounded-lg px-2.5 py-1.5 font-medium bg-white text-slate-900 max-w-[260px]"
+                      className="border border-slate-300 rounded-lg px-2.5 py-2 md:py-1.5 font-medium bg-white text-slate-900 w-full sm:w-auto sm:max-w-[260px]"
                     >
                       <option value="">
                         Tất cả phân nhóm NCCN ({meta?.internal_materials ?? 0})
@@ -1598,7 +1625,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                     </select>
                   </div>
                 ) : (
-                  <div>
+                  <div className="w-full sm:w-auto">
                     <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                       Bộ tiêu chuẩn ({meta?.standards.length ?? 37})
                     </label>
@@ -1608,7 +1635,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                         setSelectedStandard(e.target.value);
                         setPage(1);
                       }}
-                      className="border border-slate-300 rounded-lg px-2.5 py-1.5 font-medium bg-white text-slate-900 max-w-[230px]"
+                      className="border border-slate-300 rounded-lg px-2.5 py-2 md:py-1.5 font-medium bg-white text-slate-900 w-full sm:w-auto sm:max-w-[230px]"
                     >
                       <option value="">Tất cả tiêu chuẩn</option>
                       {(meta?.standards ?? []).map((s) => (
@@ -1620,7 +1647,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                   </div>
                 )}
 
-                <div>
+                <div className="w-full sm:w-auto">
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                     Nhóm vật liệu
                   </label>
@@ -1630,7 +1657,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                       setSelectedGrpCode(e.target.value === '' ? '' : Number(e.target.value));
                       setPage(1);
                     }}
-                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 font-medium bg-white text-slate-900 max-w-[240px]"
+                    className="border border-slate-300 rounded-lg px-2.5 py-2 md:py-1.5 font-medium bg-white text-slate-900 w-full sm:w-auto sm:max-w-[240px]"
                   >
                     <option value="">Tất cả nhóm thép &amp; gang</option>
                     {(meta?.steel_groups ?? []).map((g) => (
@@ -1641,7 +1668,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                   </select>
                 </div>
 
-                <div>
+                <div className="w-full sm:w-auto">
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                     Liên kết SP QMS
                   </label>
@@ -1651,7 +1678,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                       setOnlyQmsLinked(e.target.value === 'LINKED');
                       setPage(1);
                     }}
-                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 font-medium bg-white text-slate-900"
+                    className="border border-slate-300 rounded-lg px-2.5 py-2 md:py-1.5 font-medium bg-white text-slate-900 w-full sm:w-auto"
                   >
                     <option value="ALL">Tất cả mác</option>
                     <option value="LINKED">
@@ -1660,17 +1687,17 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                   </select>
                 </div>
 
-                <div>
+                <div className="w-full sm:w-auto">
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                     Tìm kiếm nhanh mác / thành phần
                   </label>
                   <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-[15px] md:top-2" />
                     <input
                       value={searchInput}
                       onChange={(e) => setSearchInput(e.target.value)}
                       placeholder="VD: SCW480, WCB, FCD450, SUS304, Cr27..."
-                      className="border border-slate-300 rounded-lg pl-8 pr-2.5 py-1.5 bg-white w-64"
+                      className="border border-slate-300 rounded-lg pl-8 pr-2.5 py-2 md:py-1.5 bg-white w-full sm:w-64"
                     />
                   </div>
                 </div>
@@ -1678,7 +1705,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowAdvancedMech((prev) => !prev)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-semibold transition ${
+                  className={`min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-semibold transition ${
                     showAdvancedMech
                       ? 'border-[#4F46E5] bg-[#EEF2FF] text-[#4338CA]'
                       : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
@@ -1692,7 +1719,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                   <button
                     type="button"
                     onClick={resetAllFilters}
-                    className="text-xs font-semibold text-[#4F46E5] hover:underline py-1.5"
+                    className="min-h-[44px] md:min-h-0 text-xs font-semibold text-[#4F46E5] hover:underline py-1.5 px-1"
                   >
                     Xóa lọc
                   </button>
@@ -1808,8 +1835,154 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
               )}
             </div>
 
+            {isMobile ? (
+              <div className="p-3 space-y-3 text-xs">
+                {loadingList ? (
+                  <div className="py-10 text-center text-slate-400">
+                    Đang tải dữ liệu danh mục mác vật liệu...
+                  </div>
+                ) : listData.items.length === 0 ? (
+                  <div className="py-10 text-center text-slate-400">
+                    Không tìm thấy mác vật liệu nào khớp với điều kiện lọc hiện tại.
+                  </div>
+                ) : (
+                  listData.items.map((item) => {
+                    const inCompare = compareKeys.includes(item.vk_key);
+                    return (
+                      <div
+                        key={item.vk_key}
+                        className="rounded-xl border border-slate-200 p-3.5 bg-white space-y-2.5 shadow-2xs"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => openMaterialDetail(item.vk_key)}
+                                className="vico-hit font-mono font-bold text-sm text-[#4F46E5] hover:underline text-left whitespace-normal break-words leading-snug"
+                              >
+                                {item.material}
+                              </button>
+                              {item.is_internal === 1 && (
+                                <span className="px-1.5 py-0.5 rounded bg-[#EEF2FF] text-[#4338CA] font-semibold text-[10px]">
+                                  NỘI BỘ
+                                </span>
+                              )}
+                            </div>
+                            {item.internal_code && (
+                              <div className="text-[11px] font-mono text-slate-400 mt-0.5">
+                                {item.internal_code}
+                              </div>
+                            )}
+                          </div>
+                          <div className="text-right shrink-0">
+                            <span className="font-mono font-semibold bg-slate-100 text-slate-800 px-2 py-0.5 rounded">
+                              {item.standard}
+                            </span>
+                            {item.country && (
+                              <div className="text-[11px] text-slate-500 mt-0.5 whitespace-normal break-words leading-snug">
+                                {item.country}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="space-y-1">
+                          <div className="font-semibold text-slate-800 whitespace-normal break-words leading-snug">
+                            {item.subgroup || item.grp_desc_vi || '—'}
+                          </div>
+                          <div className="text-[11px] text-slate-500 whitespace-normal break-words leading-snug">
+                            Nhóm {item.grp_code}: {item.grp_desc_vi}
+                          </div>
+                        </div>
+
+                        <div className="bg-slate-50 rounded-lg border border-slate-200 p-2.5 space-y-1 text-[11px]">
+                          <div className="font-mono text-slate-700 whitespace-normal break-words leading-snug">
+                            <span className="font-sans font-semibold text-slate-500">Hóa học: </span>
+                            {item.chem_preview || 'Xem chi tiết quy đổi'}
+                          </div>
+                          <div className="text-slate-700 whitespace-normal break-words leading-snug">
+                            <span className="font-semibold text-slate-500">Cơ tính: </span>
+                            {item.mech_preview || item.application || '—'}
+                          </div>
+                        </div>
+
+                        {item.qms_product_count > 0 && (
+                          <div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onJumpToProductsByGrade(item.qms_matched_grade || item.material)
+                              }
+                              className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-semibold transition"
+                            >
+                              {item.qms_product_count} mã SP QMS
+                            </button>
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
+                          <button
+                            type="button"
+                            onClick={() => openMaterialDetail(item.vk_key)}
+                            className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1 font-semibold text-[#4338CA] bg-[#EEF2FF] hover:bg-indigo-100 px-2.5 py-1.5 rounded-lg transition"
+                          >
+                            Chi tiết
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => toggleCompareKey(item.vk_key)}
+                            className={`min-h-[44px] flex-1 inline-flex items-center justify-center gap-1 font-semibold px-2.5 py-1.5 rounded-lg border transition ${
+                              inCompare
+                                ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                                : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            <GitCompare className="w-3.5 h-3.5" />
+                            {inCompare ? 'Đã chọn' : 'So sánh'}
+                          </button>
+
+                          {canManage && item.is_internal === 1 && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => openEditInternalGrade(item.vk_key)}
+                                className="min-h-[44px] inline-flex items-center justify-center gap-1 font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-3 py-1.5 rounded-lg transition"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                                Sửa
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteInternalGrade(item)}
+                                aria-label={`Xóa ${item.material}`}
+                                className="min-h-[44px] inline-flex items-center justify-center gap-1 font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 px-3 py-1.5 rounded-lg transition"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          )}
+
+                          {canManage && item.is_internal !== 1 && (
+                            <button
+                              type="button"
+                              onClick={() => openCloneToInternal(item.vk_key)}
+                              className="min-h-[44px] inline-flex items-center justify-center gap-1 font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-lg transition"
+                            >
+                              <Copy className="w-3.5 h-3.5" />
+                              Nhân bản
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-xs border-collapse">
+              <table className="vico-table-fit w-full text-xs border-collapse">
                 <thead>
                   <tr className="bg-slate-100/90 text-slate-700 border-b border-slate-200 text-left">
                     <th className="py-2.5 px-3 font-bold whitespace-nowrap">Mác vật liệu</th>
@@ -1824,7 +1997,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                       Cơ tính / Độ cứng
                     </th>
                     <th className="py-2.5 px-3 font-bold whitespace-nowrap">Mã SP QMS</th>
-                    <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap sticky right-0 bg-slate-100">
+                    <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap sticky right-0 z-20 bg-slate-100 dark:bg-[#1E2430] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                       Thao tác
                     </th>
                   </tr>
@@ -1850,12 +2023,12 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                           key={item.vk_key}
                           className="hover:bg-slate-50/80 transition-colors"
                         >
-                          <td className="py-2.5 px-3 whitespace-nowrap">
-                            <div className="flex items-center gap-2">
+                          <td className="py-2.5 px-3 whitespace-normal break-words leading-snug">
+                            <div className="flex flex-wrap items-center gap-2">
                               <button
                                 type="button"
                                 onClick={() => openMaterialDetail(item.vk_key)}
-                                className="font-mono font-bold text-[#4F46E5] hover:text-[#4338CA] hover:underline text-left"
+                                className="vico-hit font-mono font-bold text-[#4F46E5] hover:text-[#4338CA] hover:underline text-left"
                               >
                                 {item.material}
                               </button>
@@ -1872,13 +2045,13 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                             )}
                           </td>
 
-                          <td className="py-2.5 px-3 whitespace-nowrap">
+                          <td className="py-2.5 px-3 whitespace-normal break-words leading-snug">
                             <span className="font-mono font-semibold bg-slate-100 text-slate-800 px-2 py-0.5 rounded">
                               {item.standard}
                             </span>
                             {item.country && (
                               <div
-                                className="text-[11px] text-slate-500 max-w-[150px] truncate mt-0.5"
+                                className="text-[11px] text-slate-500 mt-0.5 whitespace-normal break-words leading-snug"
                                 title={item.country}
                               >
                                 {item.country}
@@ -1886,20 +2059,20 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                             )}
                           </td>
 
-                          <td className="py-2.5 px-3 max-w-[230px]">
+                          <td className="py-2.5 px-3 min-w-[140px]">
                             <div
-                              className="font-semibold text-slate-800 truncate"
+                              className="font-semibold text-slate-800 whitespace-normal break-words leading-snug"
                               title={item.subgroup || item.grp_desc_vi}
                             >
                               {item.subgroup || item.grp_desc_vi || '—'}
                             </div>
-                            <div className="text-[11px] text-slate-500 truncate">
+                            <div className="text-[11px] text-slate-500 whitespace-normal break-words leading-snug mt-0.5">
                               Nhóm {item.grp_code}: {item.grp_desc_vi}
                             </div>
                           </td>
 
                           <td
-                            className="py-2.5 px-3 font-mono text-[11px] text-slate-700 max-w-[290px] truncate"
+                            className="py-2.5 px-3 font-mono text-[11px] text-slate-700 min-w-[170px] whitespace-normal break-words leading-snug"
                             title={item.chem_preview || item.casting_notes || ''}
                           >
                             {item.chem_preview || (
@@ -1910,7 +2083,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                           </td>
 
                           <td
-                            className="py-2.5 px-3 text-[11px] text-slate-700 max-w-[210px] truncate"
+                            className="py-2.5 px-3 text-[11px] text-slate-700 min-w-[130px] whitespace-normal break-words leading-snug"
                             title={item.mech_preview || item.application || ''}
                           >
                             {item.mech_preview || item.application || '—'}
@@ -1926,7 +2099,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                                   )
                                 }
                                 title=" Bấm để mở danh sách Sản phẩm đang dùng mác này"
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-semibold transition"
+                                className="vico-hit inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-semibold transition"
                               >
                                 {item.qms_product_count} mã SP
                               </button>
@@ -1935,7 +2108,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                             )}
                           </td>
 
-                          <td className="py-2 px-3 text-right whitespace-nowrap sticky right-0 bg-white/95">
+                          <td className="py-2 px-3 text-right whitespace-nowrap sticky right-0 z-10 bg-white dark:bg-[#161B26] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                             <div className="inline-flex items-center gap-1.5">
                               <button
                                 type="button"
@@ -1999,6 +2172,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                 </tbody>
               </table>
             </div>
+            )}
 
             {/* PHÂN TRANG */}
             <div className="px-4 py-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
@@ -2020,7 +2194,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                   type="button"
                   disabled={page <= 1}
                   onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 font-semibold text-slate-700"
+                  className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 font-semibold text-slate-700"
                 >
                   <ChevronLeft className="w-3.5 h-3.5" /> Trước
                 </button>
@@ -2031,7 +2205,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                   type="button"
                   disabled={page >= totalPages}
                   onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 font-semibold text-slate-700"
+                  className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 font-semibold text-slate-700"
                 >
                   Sau <ChevronRight className="w-3.5 h-3.5" />
                 </button>
@@ -2117,15 +2291,15 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
               </div>
 
               <div className="flex flex-wrap items-end justify-between gap-3 pt-2 border-t border-slate-200">
-                <div className="flex flex-wrap items-end gap-3">
-                  <div>
+                <div className="flex flex-wrap items-end gap-3 w-full lg:w-auto">
+                  <div className="w-full sm:w-auto">
                     <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                       Dung sai mở rộng
                     </label>
                     <select
                       value={specTolPct}
                       onChange={(e) => setSpecTolPct(e.target.value)}
-                      className="border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white font-medium"
+                      className="w-full sm:w-auto border border-slate-300 rounded-lg px-2.5 py-2 md:py-1.5 bg-white font-medium"
                     >
                       <option value="10">Chặt (±10%)</option>
                       <option value="15">Tiêu chuẩn (±15%)</option>
@@ -2133,14 +2307,14 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                     </select>
                   </div>
 
-                  <div>
+                  <div className="w-full sm:w-auto">
                     <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                       Giới hạn Tiêu chuẩn
                     </label>
                     <select
                       value={specStandard}
                       onChange={(e) => setSpecStandard(e.target.value)}
-                      className="border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white font-medium max-w-[200px]"
+                      className="w-full sm:w-auto border border-slate-300 rounded-lg px-2.5 py-2 md:py-1.5 bg-white font-medium sm:max-w-[200px]"
                     >
                       <option value="">Tất cả tiêu chuẩn</option>
                       {(meta?.standards ?? []).map((s) => (
@@ -2151,7 +2325,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                     </select>
                   </div>
 
-                  <div>
+                  <div className="w-full sm:w-auto">
                     <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                       Giới hạn Nhóm vật liệu
                     </label>
@@ -2160,7 +2334,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                       onChange={(e) =>
                         setSpecGrpCode(e.target.value === '' ? '' : Number(e.target.value))
                       }
-                      className="border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white font-medium max-w-[220px]"
+                      className="w-full sm:w-auto border border-slate-300 rounded-lg px-2.5 py-2 md:py-1.5 bg-white font-medium sm:max-w-[220px]"
                     >
                       <option value="">Tất cả nhóm vật liệu</option>
                       {(meta?.steel_groups ?? []).map((g) => (
@@ -2185,7 +2359,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                   type="button"
                   disabled={loadingSpec}
                   onClick={() => runSpectrometerMatch()}
-                  className="bg-[#4F46E5] hover:bg-[#4338CA] disabled:opacity-60 text-white font-semibold px-4 py-2 rounded-lg inline-flex items-center gap-1.5 shadow-2xs"
+                  className="min-h-[44px] md:min-h-0 w-full sm:w-auto justify-center bg-[#4F46E5] hover:bg-[#4338CA] disabled:opacity-60 text-white font-semibold px-4 py-2 rounded-lg inline-flex items-center gap-1.5 shadow-2xs"
                 >
                   <FlaskConical className="w-4 h-4" />
                   {loadingSpec ? 'Đang chấm điểm quang phổ...' : 'Đối sánh mẫu quang phổ'}
@@ -2207,6 +2381,114 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                   </span>
                 </div>
 
+                {isMobile ? (
+                  <div className="space-y-2.5">
+                    {specResult.items.length === 0 ? (
+                      <div className="py-8 text-center text-slate-400 border border-slate-200 rounded-xl">
+                        Không có mác nào đạt ngưỡng tương thích (≥ 40%) với mẫu hóa học trên.
+                      </div>
+                    ) : (
+                      specResult.items.map((row) => (
+                        <div
+                          key={row.vk_key}
+                          className="rounded-xl border border-slate-200 p-3.5 bg-white space-y-2.5 text-xs"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => openMaterialDetail(row.vk_key)}
+                                  className="vico-hit font-mono font-bold text-sm text-[#4F46E5] hover:underline text-left whitespace-normal break-words leading-snug"
+                                >
+                                  {row.material}
+                                </button>
+                                {row.is_internal === 1 && (
+                                  <span className="px-1.5 py-0.5 rounded bg-[#EEF2FF] text-[#4338CA] font-semibold text-[10px]">
+                                    NỘI BỘ
+                                  </span>
+                                )}
+                              </div>
+                              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                <span className="font-mono font-semibold bg-slate-100 px-2 py-0.5 rounded">
+                                  {row.standard}
+                                </span>
+                                <span className="text-[11px] text-slate-500 whitespace-normal break-words leading-snug">
+                                  {row.grp_desc_vi}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="text-right shrink-0">
+                              <span
+                                className={`font-mono font-extrabold text-sm tabular-nums ${
+                                  row.match_pct >= 92
+                                    ? 'text-emerald-700'
+                                    : row.match_pct >= 75
+                                      ? 'text-[#4F46E5]'
+                                      : 'text-amber-700'
+                                }`}
+                              >
+                                {row.match_pct}%
+                              </span>
+                              <div className="w-20 h-1.5 bg-slate-200 rounded-full overflow-hidden mt-1">
+                                <div
+                                  className={`h-full rounded-full ${
+                                    row.match_pct >= 92
+                                      ? 'bg-emerald-500'
+                                      : row.match_pct >= 75
+                                        ? 'bg-[#4F46E5]'
+                                        : 'bg-amber-500'
+                                  }`}
+                                  style={{ width: `${Math.min(100, row.match_pct)}%` }}
+                                />
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap gap-1.5">
+                            {row.elem_details.map((ed, i) => {
+                              const chipCls =
+                                ed.status === 'ok'
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                  : ed.status === 'low'
+                                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                    : ed.status === 'missing'
+                                      ? 'bg-slate-100 text-slate-600 border-slate-300'
+                                      : 'bg-rose-50 text-rose-800 border-rose-200';
+                              return (
+                                <span
+                                  key={`${ed.element}-${i}`}
+                                  className={`inline-flex flex-wrap items-center gap-1 px-2 py-0.5 rounded border font-mono text-[11px] ${chipCls}`}
+                                >
+                                  <strong>{ed.element}</strong>: {ed.actual}%{' '}
+                                  <span className="opacity-75">[{ed.range}]</span>
+                                </span>
+                              );
+                            })}
+                          </div>
+
+                          <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+                            <button
+                              type="button"
+                              onClick={() => openMaterialDetail(row.vk_key)}
+                              className="min-h-[44px] flex-1 px-2.5 py-1.5 rounded-lg bg-[#EEF2FF] text-[#4338CA] font-semibold hover:bg-indigo-100"
+                            >
+                              Chi tiết
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => toggleCompareKey(row.vk_key)}
+                              className="min-h-[44px] flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
+                            >
+                              {compareKeys.includes(row.vk_key) ? 'Đã chọn' : '+ So sánh'}
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                ) : (
                 <div className="overflow-x-auto border border-slate-200 rounded-xl">
                   <table className="w-full text-xs border-collapse">
                     <thead>
@@ -2262,11 +2544,11 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                               </div>
                             </td>
 
-                            <td className="py-2.5 px-3 whitespace-nowrap">
+                            <td className="py-2.5 px-3 whitespace-normal break-words leading-snug">
                               <button
                                 type="button"
                                 onClick={() => openMaterialDetail(row.vk_key)}
-                                className="font-mono font-bold text-[#4F46E5] hover:underline"
+                                className="vico-hit font-mono font-bold text-[#4F46E5] hover:underline text-left"
                               >
                                 {row.material}
                               </button>
@@ -2277,7 +2559,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                               )}
                             </td>
 
-                            <td className="py-2.5 px-3 whitespace-nowrap">
+                            <td className="py-2.5 px-3 whitespace-normal break-words leading-snug">
                               <span className="font-mono font-semibold bg-slate-100 px-2 py-0.5 rounded">
                                 {row.standard}
                               </span>
@@ -2335,6 +2617,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                     </tbody>
                   </table>
                 </div>
+                )}
               </div>
             )}
           </div>
@@ -2375,7 +2658,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                         <button
                           type="button"
                           onClick={() => toggleCompareKey(m.vk_key)}
-                          className="text-slate-400 hover:text-rose-600"
+                          className="vico-hit text-slate-400 hover:text-rose-600"
                         >
                           <X className="w-3.5 h-3.5" />
                         </button>
@@ -2420,7 +2703,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                             <button
                               type="button"
                               onClick={() => openMaterialDetail(m.vk_key)}
-                              className="font-mono text-sm text-[#4F46E5] hover:underline"
+                              className="vico-hit font-mono text-sm text-[#4F46E5] hover:underline"
                             >
                               {m.material}
                             </button>
@@ -2526,89 +2809,108 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
       {/* MODAL CHI TIẾT KỸ THUẬT MÁC VẬT LIỆU & BẢNG QUY ĐỔI TƯƠNG ĐƯƠNG       */}
       {/* ==================================================================== */}
       {(detailItem || loadingDetail) && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-4xl overflow-hidden text-xs">
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-3 sm:p-4"
+        >
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-4xl max-h-[92dvh] flex flex-col overflow-hidden text-xs">
             {loadingDetail || !detailItem ? (
-              <div className="p-12 text-center text-slate-500">
-                Đang tải hồ sơ kỹ thuật mác vật liệu...
+              <div className="p-4 sm:p-5 flex items-start justify-between gap-3">
+                <div className="flex-1 py-8 text-center text-slate-500">
+                  Đang tải hồ sơ kỹ thuật mác vật liệu...
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDetailItem(null)}
+                  title="Đóng"
+                  aria-label="Đóng chi tiết mác vật liệu"
+                  className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:h-8 sm:w-8 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg inline-flex items-center justify-center shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
             ) : (
               <>
-                <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono font-extrabold text-base text-[#4F46E5]">
-                        {detailItem.material}
-                      </span>
-                      {detailItem.is_internal === 1 && (
-                        <span className="px-2 py-0.5 rounded bg-[#EEF2FF] text-[#4338CA] font-semibold text-[11px]">
-                          MÁC NỘI BỘ VICO
+                <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex items-start justify-between gap-3 bg-slate-50 shrink-0">
+                  <div className="min-w-0 flex-1 flex flex-wrap items-start justify-between gap-2.5">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono font-extrabold text-base text-[#4F46E5]">
+                          {detailItem.material}
                         </span>
-                      )}
-                      <span className="font-mono font-semibold bg-slate-200/80 text-slate-800 px-2 py-0.5 rounded">
-                        {detailItem.standard}
-                      </span>
+                        {detailItem.is_internal === 1 && (
+                          <span className="px-2 py-0.5 rounded bg-[#EEF2FF] text-[#4338CA] font-semibold text-[11px]">
+                            MÁC NỘI BỘ VICO
+                          </span>
+                        )}
+                        <span className="font-mono font-semibold bg-slate-200/80 text-slate-800 px-2 py-0.5 rounded">
+                          {detailItem.standard}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-600 mt-0.5 whitespace-normal break-words leading-snug">
+                        Nhóm {detailItem.grp_code}: {detailItem.grp_desc_vi}
+                        {detailItem.country ? ` · ${detailItem.country}` : ''}
+                        {detailItem.internal_code ? ` · Mã quản lý: ${detailItem.internal_code}` : ''}
+                      </div>
                     </div>
-                    <div className="text-[11px] text-slate-600 mt-0.5">
-                      Nhóm {detailItem.grp_code}: {detailItem.grp_desc_vi}
-                      {detailItem.country ? ` · ${detailItem.country}` : ''}
-                      {detailItem.internal_code ? ` · Mã quản lý: ${detailItem.internal_code}` : ''}
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => toggleCompareKey(detailItem.vk_key)}
+                        className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
+                      >
+                        <GitCompare className="w-3.5 h-3.5 text-[#4F46E5]" />
+                        {compareKeys.includes(detailItem.vk_key)
+                          ? 'Đã trong khay So sánh'
+                          : 'Đưa vào So sánh'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleExportExcel([detailItem.vk_key])}
+                        className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
+                      >
+                        <Download className="w-3.5 h-3.5 text-emerald-600" />
+                        Xuất Excel
+                      </button>
+
+                      {canManage &&
+                        (detailItem.is_internal === 1 ? (
+                          <button
+                            type="button"
+                            onClick={() => openEditInternalGrade(detailItem.vk_key)}
+                            className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            Chỉnh sửa mác nội bộ
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => openCloneToInternal(detailItem.vk_key)}
+                            className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                            Nhân bản sang Mác Nội bộ
+                          </button>
+                        ))}
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => toggleCompareKey(detailItem.vk_key)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
-                    >
-                      <GitCompare className="w-3.5 h-3.5 text-[#4F46E5]" />
-                      {compareKeys.includes(detailItem.vk_key)
-                        ? 'Đã trong khay So sánh'
-                        : 'Đưa vào So sánh'}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handleExportExcel([detailItem.vk_key])}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
-                    >
-                      <Download className="w-3.5 h-3.5 text-emerald-600" />
-                      Xuất Excel
-                    </button>
-
-                    {canManage &&
-                      (detailItem.is_internal === 1 ? (
-                        <button
-                          type="button"
-                          onClick={() => openEditInternalGrade(detailItem.vk_key)}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                          Chỉnh sửa mác nội bộ
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => openCloneToInternal(detailItem.vk_key)}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold"
-                        >
-                          <Copy className="w-3.5 h-3.5" />
-                          Nhân bản sang Mác Nội bộ
-                        </button>
-                      ))}
-
-                    <button
-                      type="button"
-                      onClick={() => setDetailItem(null)}
-                      className="text-slate-400 hover:text-slate-700 p-1 rounded"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDetailItem(null)}
+                    title="Đóng"
+                    aria-label="Đóng chi tiết mác vật liệu"
+                    className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:h-8 sm:w-8 text-slate-500 hover:text-slate-700 hover:bg-slate-100 border border-slate-200 bg-white rounded-lg inline-flex items-center justify-center shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
                 </div>
 
-                <div className="max-h-[80vh] overflow-y-auto p-5 space-y-5">
+                <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5">
                   {/* THÔNG TIN PHÂN LOẠI & LIÊN KẾT QMS */}
                   <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
                     <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
@@ -2787,6 +3089,45 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                       <div className="text-slate-400 italic">
                         Chưa ghi nhận mác quy đổi tương đương trực tiếp trong bảng Cross-Reference.
                       </div>
+                    ) : isMobile ? (
+                      <div className="space-y-2 max-h-64 overflow-y-auto">
+                        {detailItem.equivalents.map((eq) => (
+                          <div
+                            key={eq.vk_key}
+                            className="border border-slate-200 rounded-lg p-3 bg-slate-50/70 space-y-1.5"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => openMaterialDetail(eq.vk_key)}
+                                  className="vico-hit font-mono font-bold text-[#4F46E5] hover:underline"
+                                >
+                                  {eq.material}
+                                </button>
+                                {eq.is_internal === 1 && (
+                                  <span className="px-1.5 py-0.5 rounded bg-[#EEF2FF] text-[#4338CA] font-semibold text-[10px]">
+                                    NỘI BỘ
+                                  </span>
+                                )}
+                              </div>
+                              <span className="font-mono font-semibold bg-white border border-slate-200 px-2 py-0.5 rounded">
+                                {eq.standard} {eq.country ? `· ${eq.country}` : ''}
+                              </span>
+                            </div>
+                            <div className="font-mono text-[11px] text-slate-600 whitespace-normal break-words leading-snug">
+                              {eq.chem_preview || '—'}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => toggleCompareKey(eq.vk_key)}
+                              className="min-h-[44px] w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
+                            >
+                              {compareKeys.includes(eq.vk_key) ? 'Đã chọn' : '+ So sánh'}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
                     ) : (
                       <div className="overflow-x-auto border border-slate-200 rounded-xl max-h-64 overflow-y-auto">
                         <table className="w-full text-xs border-collapse">
@@ -2801,11 +3142,11 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                           <tbody className="divide-y divide-slate-100">
                             {detailItem.equivalents.map((eq) => (
                               <tr key={eq.vk_key} className="hover:bg-slate-50">
-                                <td className="py-2 px-3 whitespace-nowrap">
+                                <td className="py-2 px-3 whitespace-normal break-words leading-snug">
                                   <button
                                     type="button"
                                     onClick={() => openMaterialDetail(eq.vk_key)}
-                                    className="font-mono font-bold text-[#4F46E5] hover:underline"
+                                    className="vico-hit font-mono font-bold text-[#4F46E5] hover:underline"
                                   >
                                     {eq.material}
                                   </button>
@@ -2815,13 +3156,13 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                                     </span>
                                   )}
                                 </td>
-                                <td className="py-2 px-3 whitespace-nowrap">
+                                <td className="py-2 px-3 whitespace-normal break-words leading-snug">
                                   <span className="font-mono font-semibold bg-slate-100 px-2 py-0.5 rounded">
                                     {eq.standard}
                                   </span>{' '}
                                   <span className="text-slate-500">{eq.country}</span>
                                 </td>
-                                <td className="py-2 px-3 font-mono text-[11px] text-slate-600 max-w-xs truncate">
+                                <td className="py-2 px-3 font-mono text-[11px] text-slate-600 whitespace-normal break-words leading-snug">
                                   {eq.chem_preview || '—'}
                                 </td>
                                 <td className="py-2 px-3 text-right whitespace-nowrap">
@@ -2846,6 +3187,39 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
           </div>
         </div>
       )}
+
+      <ConfirmReasonModal
+        open={pendingDeleteGrade !== null}
+        variant="destructive"
+        loading={deletingGrade}
+        title="Xác nhận xóa mác vật liệu nội bộ"
+        description={
+          pendingDeleteGrade ? (
+            <>
+              Bạn chuẩn bị xóa mác nội bộ{' '}
+              <strong>{pendingDeleteGrade.material}</strong> khỏi Danh mục Chuẩn NCCN.
+            </>
+          ) : undefined
+        }
+        confirmLabel="Xóa mác nội bộ"
+        onCancel={() => {
+          if (!deletingGrade) setPendingDeleteGrade(null);
+        }}
+        onConfirm={executeDeleteInternalGrade}
+      />
+
+      <ConfirmReasonModal
+        open={confirmSyncSheetOpen}
+        variant="primary"
+        loading={busyAction}
+        title="Đồng bộ mác vật liệu từ Google Sheet"
+        description="Hệ thống sẽ đồng bộ trực tiếp các mác mới từ Google Sheet 'NCCN-Vật liệu - Mác thép' về danh mục QMS."
+        confirmLabel="Đồng bộ ngay"
+        onCancel={() => {
+          if (!busyAction) setConfirmSyncSheetOpen(false);
+        }}
+        onConfirm={executeSyncGoogleSheet}
+      />
     </div>
   );
 };

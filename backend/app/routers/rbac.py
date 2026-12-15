@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
@@ -6,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
-from app.models import AuditLog, RolePermission, User
+from app.models import AuditLog, RolePermission, User, WorkshopUnit
 from app.schemas import (
     AdminResetPasswordRequest,
     AuditLogOut,
@@ -20,21 +21,52 @@ from app.security import (
     ALL_ROLE_CODES,
     PERMISSION_DEFINITIONS,
     ROLE_DEFINITIONS,
-    get_permissions_for_role,
+    get_role_matrix,
     hash_password,
     require_permission,
     validate_password_strength,
 )
 from app.services.audit import record_audit_log
+from app.services.login_guard import LOGIN_ENTITY, clear_failures
 
 router = APIRouter(prefix="/api/rbac", tags=["rbac"])
+
+
+_EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _validate_user_payload(db: Session, payload: UserCreateUpdate) -> str:
+    """Kiểm tra vai trò, email và phân xưởng; trả về email đã chuẩn hóa."""
+    if payload.role_code not in ALL_ROLE_CODES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Vai trò '{payload.role_code}' không hợp lệ.",
+        )
+    email = payload.email.strip().lower()
+    if not _EMAIL_PATTERN.match(email):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Email '{email}' không đúng định dạng.",
+        )
+    if payload.workshop_unit_id is None:
+        if payload.role_code == "PHAN_XUONG":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Tài khoản vai trò Phân xưởng bắt buộc phải gán một phân xưởng.",
+            )
+    elif db.get(WorkshopUnit, payload.workshop_unit_id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Phân xưởng được gán không tồn tại.",
+        )
+    return email
 
 
 def _build_matrix_payload(db: Session) -> dict[str, Any]:
     matrix: dict[str, dict[str, bool]] = {}
     for r in ROLE_DEFINITIONS:
         r_code = r["code"]
-        matrix[r_code] = get_permissions_for_role(db, r_code)
+        matrix[r_code] = get_role_matrix(db, r_code)
     return {
         "roles": ROLE_DEFINITIONS,
         "permissions": [
@@ -123,6 +155,7 @@ def reset_rbac_defaults(
     actor: Annotated[User, Depends(require_permission("system_settings.manage_rbac"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> dict[str, Any]:
+    before = {r["code"]: get_role_matrix(db, r["code"]) for r in ROLE_DEFINITIONS}
     for perm_def in PERMISSION_DEFINITIONS:
         perm_key = str(perm_def["key"])
         defaults = dict(perm_def["defaults"])  # type: ignore[arg-type]
@@ -152,6 +185,7 @@ def reset_rbac_defaults(
         entity_id="ALL",
         action="RESET_DEFAULTS",
         actor=actor,
+        before_json=before,
         after_json={"reset": True},
     )
     db.commit()
@@ -176,12 +210,7 @@ def create_user(
     actor: Annotated[User, Depends(require_permission("system_settings.manage_rbac"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> User:
-    if payload.role_code not in ALL_ROLE_CODES:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Vai trò '{payload.role_code}' không hợp lệ.",
-        )
-    email = payload.email.strip().lower()
+    email = _validate_user_payload(db, payload)
     if db.scalar(select(User).where(User.email == email)):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -235,16 +264,11 @@ def update_user(
     actor: Annotated[User, Depends(require_permission("system_settings.manage_rbac"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> User:
-    if payload.role_code not in ALL_ROLE_CODES:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Vai trò '{payload.role_code}' không hợp lệ.",
-        )
+    new_email = _validate_user_payload(db, payload)
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy người dùng.")
 
-    new_email = payload.email.strip().lower()
     if new_email != user.email:
         conflict = db.scalar(select(User).where(User.email == new_email, User.id != user.id))
         if conflict is not None:
@@ -291,6 +315,7 @@ def update_user(
         user.must_change_password = bool(payload.must_change_password)
         user.password_updated_at = datetime.now(UTC)
         after["password_updated"] = True
+        clear_failures(db, user)
 
     record_audit_log(
         db,
@@ -355,6 +380,7 @@ def admin_reset_user_password(
     user.password_hash = hash_password(new_password)
     user.must_change_password = bool(payload.must_change_password)
     user.password_updated_at = datetime.now(UTC)
+    clear_failures(db, user)
 
     record_audit_log(
         db,
@@ -375,9 +401,16 @@ def list_audit_logs(
     _: Annotated[User, Depends(require_permission("system_settings.manage_rbac"))],
     db: Annotated[Session, Depends(get_db)],
     limit: int = 50,
+    logins: bool = False,
 ) -> list[AuditLog]:
+    """logins=true: chỉ nhật ký đăng nhập; mặc định: các thay đổi khác, không lẫn đăng nhập."""
+    entity_filter = (
+        AuditLog.entity_type == LOGIN_ENTITY
+        if logins
+        else AuditLog.entity_type != LOGIN_ENTITY
+    )
     return list(
         db.scalars(
-            select(AuditLog).order_by(AuditLog.id.desc()).limit(min(limit, 200))
+            select(AuditLog).where(entity_filter).order_by(AuditLog.id.desc()).limit(min(limit, 200))
         ).all()
     )

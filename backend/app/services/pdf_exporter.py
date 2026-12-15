@@ -30,6 +30,7 @@ def render_closed_ticket_summary_pdf(
     *,
     successful_fix_summary: str | None = None,
     failed_fixes_summary: str | None = None,
+    show_customer: bool = True,
 ) -> bytes:
     """
     Xuất Báo cáo Hành động Khắc phục (Hồ sơ KPH 4 bước — Phòng NCCN) khổ A4,
@@ -112,7 +113,7 @@ def render_closed_ticket_summary_pdf(
         y += 16
 
     prod = ticket.product
-    cust_name = prod.customer.name if prod and prod.customer else "—"
+    cust_name = prod.customer.name if show_customer and prod and prod.customer else "—"
     ws_name = ticket.workshop_unit.name if ticket.workshop_unit else "Theo tổng hợp báo cáo ngày"
     created_dt = ticket.created_at.strftime("%d/%m/%Y %H:%M") if ticket.created_at else "—"
 

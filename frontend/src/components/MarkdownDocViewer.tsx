@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Download, ExternalLink, FileSpreadsheet, FileText } from 'lucide-react';
 import { apiFetchBlob } from '../api';
+import { useToast } from './ui/ToastProvider';
 
 interface MarkdownDocViewerProps {
   title: string;
@@ -49,7 +50,7 @@ function renderFormattedBlocks(markdown: string): React.ReactNode[] {
               <thead>
                 <tr className="bg-slate-100 text-slate-800 border-b border-slate-200 text-left">
                   {header.map((cell, ci) => (
-                    <th key={ci} className="p-2 font-bold whitespace-nowrap">
+                    <th key={ci} className="p-2 font-bold whitespace-normal break-words leading-snug">
                       {cell || '—'}
                     </th>
                   ))}
@@ -59,7 +60,7 @@ function renderFormattedBlocks(markdown: string): React.ReactNode[] {
                 {body.map((row, ri) => (
                   <tr key={ri} className="hover:bg-slate-50">
                     {header.map((_, ci) => (
-                      <td key={ci} className="p-2 text-slate-700 align-top">
+                      <td key={ci} className="p-2 text-slate-700 align-top whitespace-normal break-words leading-snug">
                         {row[ci] || ''}
                       </td>
                     ))}
@@ -123,7 +124,7 @@ function renderFormattedBlocks(markdown: string): React.ReactNode[] {
     }
 
     nodes.push(
-      <p key={`p-${i}`} className="text-xs text-slate-700 leading-relaxed my-1 whitespace-pre-wrap">
+      <p key={`p-${i}`} className="text-xs text-slate-700 leading-relaxed my-1 whitespace-pre-wrap break-words">
         {raw}
       </p>,
     );
@@ -142,6 +143,7 @@ export const MarkdownDocViewer: React.FC<MarkdownDocViewerProps> = ({
   streamPath,
   driveWebLink,
 }) => {
+  const { toast } = useToast();
   const safeName = filename || '';
   const safeMime = mimeType || '';
   const lowerName = safeName.toLowerCase();
@@ -202,7 +204,7 @@ export const MarkdownDocViewer: React.FC<MarkdownDocViewerProps> = ({
       a.remove();
       URL.revokeObjectURL(url);
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message || 'Không thể tải tài liệu đính kèm.');
     }
   };
 
@@ -215,28 +217,32 @@ export const MarkdownDocViewer: React.FC<MarkdownDocViewerProps> = ({
 
   return (
     <div className="border border-slate-200 rounded-xl bg-white overflow-hidden">
-      <div className="bg-slate-50 border-b border-slate-200 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="bg-slate-50 border-b border-slate-200 px-3 sm:px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-start gap-2 min-w-0 flex-1">
           {lowerName.endsWith('.xlsx') || lowerName.endsWith('.xlsm') || lowerName.endsWith('.csv') ? (
-            <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
+            <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
           ) : (
-            <FileText className="w-4 h-4 text-indigo-600 shrink-0" />
+            <FileText className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
           )}
-          <div className="truncate">
-            <div className="font-bold text-xs text-slate-900 truncate">{title}</div>
+          <div className="min-w-0 flex-1">
+            <div className="font-bold text-xs text-slate-900 whitespace-normal break-words leading-snug">
+              {title}
+            </div>
             {safeName && safeName !== title && (
-              <div className="text-[11px] font-mono text-slate-500 truncate">{safeName}</div>
+              <div className="text-[11px] font-mono text-slate-500 whitespace-normal break-all leading-snug mt-0.5">
+                {safeName}
+              </div>
             )}
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] w-full sm:w-auto">
           {canPreviewOriginal && (
-            <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5">
+            <div className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-white p-0.5">
               <button
                 type="button"
                 onClick={() => setViewMode('original')}
-                className={`px-2.5 py-1 rounded-md font-semibold ${
+                className={`px-2.5 py-1 min-h-[44px] md:min-h-0 rounded-md font-semibold inline-flex items-center ${
                   viewMode === 'original'
                     ? 'bg-slate-900 text-white'
                     : 'text-slate-600 hover:text-slate-900'
@@ -247,7 +253,7 @@ export const MarkdownDocViewer: React.FC<MarkdownDocViewerProps> = ({
               <button
                 type="button"
                 onClick={() => setViewMode('formatted')}
-                className={`px-2.5 py-1 rounded-md font-semibold ${
+                className={`px-2.5 py-1 min-h-[44px] md:min-h-0 rounded-md font-semibold inline-flex items-center ${
                   viewMode === 'formatted'
                     ? 'bg-slate-900 text-white'
                     : 'text-slate-600 hover:text-slate-900'
@@ -262,7 +268,7 @@ export const MarkdownDocViewer: React.FC<MarkdownDocViewerProps> = ({
             <button
               type="button"
               onClick={handleDownload}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-semibold"
+              className="inline-flex items-center gap-1 px-2.5 py-1 min-h-[44px] md:min-h-0 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-semibold"
             >
               <Download className="w-3.5 h-3.5" />
               Tải về
@@ -274,7 +280,7 @@ export const MarkdownDocViewer: React.FC<MarkdownDocViewerProps> = ({
               href={driveWebLink}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-800 font-semibold"
+              className="inline-flex items-center gap-1 px-2.5 py-1 min-h-[44px] md:min-h-0 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-800 font-semibold"
             >
               <ExternalLink className="w-3.5 h-3.5" />
               Mở Drive
@@ -283,7 +289,7 @@ export const MarkdownDocViewer: React.FC<MarkdownDocViewerProps> = ({
         </div>
       </div>
 
-      <div className="p-4 max-h-[540px] overflow-y-auto bg-white">
+      <div className="p-3 sm:p-4 max-h-[540px] overflow-y-auto bg-white">
         {viewMode === 'original' && canPreviewOriginal ? (
           loadingBlob ? (
             <div className="py-12 text-center text-xs text-slate-400">
@@ -293,7 +299,7 @@ export const MarkdownDocViewer: React.FC<MarkdownDocViewerProps> = ({
             <iframe
               src={blobUrl}
               title={title}
-              className="w-full h-[480px] rounded-lg border border-slate-200"
+              className="w-full h-[320px] sm:h-[480px] rounded-lg border border-slate-200"
             />
           ) : blobUrl && isImage ? (
             <div className="flex justify-center">

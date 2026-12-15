@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowLeftRight,
   ArrowRight,
   CheckCircle2,
@@ -8,7 +7,9 @@ import {
   Flame,
   Plus,
   RefreshCw,
+  SlidersHorizontal,
   Smartphone,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
@@ -24,12 +25,16 @@ import {
   ResolvedShift,
   ShiftItem,
 } from '../types';
+import { useEscapeKey } from '../hooks/useEscapeKey';
+import { ConfirmReasonModal } from './ui/ConfirmReasonModal';
+import { useToast } from './ui/ToastProvider';
 
 interface Props {
   session: AuthSession;
   embedded?: boolean;
   controlledDate?: string;
   controlledShiftCode?: string;
+  onDateShiftChange?: (reportDate: string, shiftCode: string) => void;
   onOpenMobilePouring?: (reportDate: string, shiftCode: string) => void;
   onSwitchToBm0402?: (reportDate: string, shiftCode: string) => void;
 }
@@ -102,12 +107,12 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
   embedded = false,
   controlledDate,
   controlledShiftCode,
+  onDateShiftChange,
   onOpenMobilePouring,
   onSwitchToBm0402,
 }) => {
-  const canOperate = Boolean(
-    session.permissions['lfc_ops.operate'] || session.permissions['reports.create_edit_own_24h'],
-  );
+  const { toast } = useToast();
+  const canOperate = Boolean(session.permissions['lfc_ops.operate']);
 
   const [products, setProducts] = useState<ProductItem[]>([]);
   const [shifts, setShifts] = useState<ShiftItem[]>([]);
@@ -123,7 +128,12 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
   const [flasks, setFlasks] = useState<LfcFlaskData[]>([]);
   const [loadingData, setLoadingData] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // Chip action & safe delete confirmation modals
+  const [chipActionFlask, setChipActionFlask] = useState<LfcFlaskData | null>(null);
+  useEscapeKey(chipActionFlask !== null && busyKey === null, () => setChipActionFlask(null));
+  const [deleteTargetFlask, setDeleteTargetFlask] = useState<LfcFlaskData | null>(null);
+  const [deletingFlask, setDeletingFlask] = useState(false);
 
   // Per-row input values keyed by `${rowKey}:1` and `${rowKey}:2`
   const [pumpInputs, setPumpInputs] = useState<Record<string, string>>({});
@@ -176,7 +186,7 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
         prev && planList.some((p) => p.id === prev) ? prev : matchedPlan?.id ?? null,
       );
     } catch (err) {
-      setFeedback({ type: 'err', text: (err as Error).message });
+      toast.error((err as Error).message);
     } finally {
       setLoadingData(false);
     }
@@ -204,9 +214,10 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
       setShiftCode(initShift);
       setImportPlanDate(initDate);
       setImportShiftCode(initShift);
+      onDateShiftChange?.(initDate, initShift);
       await loadContext(initDate, initShift);
     };
-    boot().catch((err) => setFeedback({ type: 'err', text: (err as Error).message }));
+    boot().catch((err) => toast.error((err as Error).message));
   }, []);
 
   // Re-sync when parent shift changes in embedded mode
@@ -291,7 +302,6 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
 
   const runPreviewUpload = async (file: File, sheetName?: string) => {
     setUploadingPreview(true);
-    setFeedback(null);
     try {
       const fd = new FormData();
       fd.append('file', file);
@@ -308,7 +318,7 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
       }
       setSaveAliasMap(aliasDefaults);
     } catch (err) {
-      setFeedback({ type: 'err', text: (err as Error).message });
+      toast.error((err as Error).message);
     } finally {
       setUploadingPreview(false);
     }
@@ -325,7 +335,6 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
   const handleCommitPlan = async () => {
     if (!preview || previewRows.length === 0) return;
     setCommittingPlan(true);
-    setFeedback(null);
     try {
       const aliasMap = new Map<string, number>();
       for (const r of previewRows) {
@@ -361,12 +370,11 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
       setShowImportPanel(false);
       setSelectedPlanId(created.id);
       await loadContext(effectiveDate, effectiveShift);
-      setFeedback({
-        type: 'ok',
-        text: `Đã nạp Kế hoạch đúc ${created.items.filter((i) => i.process_type === 'LFC').length} dòng LFC thành công!`,
-      });
+      toast.success(
+        `Đã nạp Kế hoạch đúc ${created.items.filter((i) => i.process_type === 'LFC').length} dòng LFC thành công!`,
+      );
     } catch (err) {
-      setFeedback({ type: 'err', text: (err as Error).message });
+      toast.error((err as Error).message);
     } finally {
       setCommittingPlan(false);
     }
@@ -386,12 +394,11 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
     const raw = pumpInputs[params.inputKey] || '';
     const parsed = parseFlaskNosInput(raw);
     if (parsed.error) {
-      setFeedback({ type: 'err', text: parsed.error });
+      toast.error(parsed.error);
       return;
     }
 
     setBusyKey(params.inputKey);
-    setFeedback(null);
     try {
       const created = await apiFetch<LfcFlaskData[]>('/api/lfc/flasks/bulk-assign', {
         method: 'POST',
@@ -411,12 +418,11 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
       });
       setPumpInputs((prev) => ({ ...prev, [params.inputKey]: '' }));
       await loadContext(effectiveDate, effectiveShift);
-      setFeedback({
-        type: 'ok',
-        text: `Đã xếp ${created.length} thùng (${created.map((f) => `#${f.flask_no}`).join(', ')}) vào Bơm ${params.pumpCode} cho ${params.productName}!`,
-      });
+      toast.success(
+        `Đã xếp ${created.length} thùng (${created.map((f) => `#${f.flask_no}`).join(', ')}) vào Bơm ${params.pumpCode} cho ${params.productName}!`,
+      );
     } catch (err) {
-      setFeedback({ type: 'err', text: (err as Error).message });
+      toast.error((err as Error).message);
     } finally {
       setBusyKey(null);
     }
@@ -426,38 +432,42 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
     if (!canOperate || isFlaskLocked(flask)) return;
     const targetPump = (flask.pump_code || 1) === 1 ? 2 : 1;
     setBusyKey(`flask-${flask.id}`);
-    setFeedback(null);
     try {
       const updated = await apiFetch<LfcFlaskData>(`/api/lfc/flasks/${flask.id}`, {
         method: 'PUT',
         body: JSON.stringify({ pump_code: targetPump }),
       });
       setFlasks((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
-      setFeedback({
-        type: 'ok',
-        text: `Đã chuyển Thùng #${flask.flask_no} sang Bơm ${targetPump}.`,
-      });
+      setChipActionFlask(null);
+      toast.success(`Đã chuyển Thùng #${flask.flask_no} sang Bơm ${targetPump}.`);
     } catch (err) {
-      setFeedback({ type: 'err', text: (err as Error).message });
+      toast.error((err as Error).message);
     } finally {
       setBusyKey(null);
     }
   };
 
-  const handleDeleteFlask = async (flask: LfcFlaskData) => {
+  // Safe delete workflow: require ConfirmReasonModal instead of 1-click delete
+  const handleDeleteFlask = (flask: LfcFlaskData) => {
     if (!canOperate || isFlaskLocked(flask)) return;
-    setBusyKey(`flask-${flask.id}`);
-    setFeedback(null);
+    setChipActionFlask(null);
+    setDeleteTargetFlask(flask);
+  };
+
+  const confirmDeleteFlask = async () => {
+    if (!deleteTargetFlask || !canOperate || isFlaskLocked(deleteTargetFlask)) return;
+    const target = deleteTargetFlask;
+    setDeletingFlask(true);
+    setBusyKey(`flask-${target.id}`);
     try {
-      await apiFetch(`/api/lfc/flasks/${flask.id}`, { method: 'DELETE' });
+      await apiFetch(`/api/lfc/flasks/${target.id}`, { method: 'DELETE' });
+      setDeleteTargetFlask(null);
       await loadContext(effectiveDate, effectiveShift);
-      setFeedback({
-        type: 'ok',
-        text: `Đã xóa Thùng #${flask.flask_no}.`,
-      });
+      toast.success(`Đã xóa Thùng #${target.flask_no}.`);
     } catch (err) {
-      setFeedback({ type: 'err', text: (err as Error).message });
+      toast.error((err as Error).message);
     } finally {
+      setDeletingFlask(false);
       setBusyKey(null);
     }
   };
@@ -467,7 +477,7 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
     if (!canOperate) return;
     const prod = products.find((p) => p.id === customProdId);
     if (!prod) {
-      setFeedback({ type: 'err', text: 'Vui lòng chọn sản phẩm.' });
+      toast.error('Vui lòng chọn sản phẩm.');
       return;
     }
 
@@ -475,31 +485,27 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
       ? parseFlaskNosInput(customPump1Text)
       : { nos: [], error: null };
     if (p1Parsed.error) {
-      setFeedback({ type: 'err', text: `Bơm 1: ${p1Parsed.error}` });
+      toast.error(`Bơm 1: ${p1Parsed.error}`);
       return;
     }
     const p2Parsed = customPump2Text.trim()
       ? parseFlaskNosInput(customPump2Text)
       : { nos: [], error: null };
     if (p2Parsed.error) {
-      setFeedback({ type: 'err', text: `Bơm 2: ${p2Parsed.error}` });
+      toast.error(`Bơm 2: ${p2Parsed.error}`);
       return;
     }
     if (p1Parsed.nos.length === 0 && p2Parsed.nos.length === 0) {
-      setFeedback({ type: 'err', text: 'Nhập số thùng cho Bơm 1 hoặc Bơm 2.' });
+      toast.error('Nhập số thùng cho Bơm 1 hoặc Bơm 2.');
       return;
     }
     const overlap = p1Parsed.nos.filter((n) => p2Parsed.nos.includes(n));
     if (overlap.length > 0) {
-      setFeedback({
-        type: 'err',
-        text: `Số thùng bị trùng giữa Bơm 1 và Bơm 2: #${overlap.join(', #')}.`,
-      });
+      toast.error(`Số thùng bị trùng giữa Bơm 1 và Bơm 2: #${overlap.join(', #')}.`);
       return;
     }
 
     setBusyKey('custom-add');
-    setFeedback(null);
     try {
       let count = 0;
       if (p1Parsed.nos.length > 0) {
@@ -543,12 +549,9 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
       setCustomHeatCode('');
       setShowCustomForm(false);
       await loadContext(effectiveDate, effectiveShift);
-      setFeedback({
-        type: 'ok',
-        text: `Đã thêm ${count} thùng ngoài kế hoạch cho ${prod.name}!`,
-      });
+      toast.success(`Đã thêm ${count} thùng ngoài kế hoạch cho ${prod.name}!`);
     } catch (err) {
-      setFeedback({ type: 'err', text: (err as Error).message });
+      toast.error((err as Error).message);
     } finally {
       setBusyKey(null);
     }
@@ -563,9 +566,14 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
       return (
         <span
           key={f.id}
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FEF3F2] border border-[#FECDCA] text-[#B42318] text-xs font-bold"
+          className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1 rounded-xl border text-xs font-bold"
+          style={{
+            backgroundColor: 'var(--vico-danger-soft)',
+            borderColor: 'var(--vico-danger)',
+            color: 'var(--vico-danger-text)',
+          }}
         >
-          <Flame className="w-3 h-3 animate-pulse" />
+          <Flame className="w-3.5 h-3.5 animate-pulse" aria-hidden="true" />
           Thùng {f.flask_no} · Đang rót
         </span>
       );
@@ -575,7 +583,12 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
       return (
         <span
           key={f.id}
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#ECFDF3] border border-[#ABEFC6] text-[#027A48] text-xs font-semibold"
+          className="inline-flex items-center gap-1 min-h-[36px] px-3 py-1 rounded-xl border text-xs font-semibold"
+          style={{
+            backgroundColor: 'var(--vico-success-soft)',
+            borderColor: 'var(--vico-success)',
+            color: 'var(--vico-success-text)',
+          }}
         >
           ✓ Thùng {f.flask_no}
           {pouredTime != null ? ` (${pouredTime}s)` : ''}
@@ -583,37 +596,39 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
       );
     }
 
-    const otherPump = (f.pump_code || 1) === 1 ? 2 : 1;
+    if (!canOperate) {
+      return (
+        <span
+          key={f.id}
+          className="inline-flex items-center min-h-[36px] px-3 py-1 rounded-xl border text-xs font-semibold"
+          style={{
+            backgroundColor: 'var(--vico-info-soft)',
+            borderColor: 'var(--vico-info)',
+            color: 'var(--vico-info-text)',
+          }}
+        >
+          Thùng {f.flask_no}
+        </span>
+      );
+    }
+
     return (
-      <span
+      <button
         key={f.id}
-        className="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-lg bg-[#EFF4FF] border border-[#B2DDFF] text-[#1D4ED8] text-xs font-semibold"
+        type="button"
+        disabled={isBusy}
+        onClick={() => setChipActionFlask(f)}
+        title={`Bấm để chuyển bơm hoặc xóa Thùng #${f.flask_no}`}
+        className="inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-semibold transition hover:opacity-90 active:scale-[0.98] disabled:opacity-50"
+        style={{
+          backgroundColor: 'var(--vico-info-soft)',
+          borderColor: 'var(--vico-info)',
+          color: 'var(--vico-info-text)',
+        }}
       >
         <span>Thùng {f.flask_no}</span>
-        {canOperate && (
-          <>
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() => handleToggleFlaskPump(f)}
-              title={`Chuyển sang Bơm ${otherPump}`}
-              className="ml-0.5 px-1.5 py-0.5 rounded bg-white/80 hover:bg-white text-[11px] text-[#344054] border border-[#D0D5DD] inline-flex items-center gap-0.5 transition disabled:opacity-50"
-            >
-              <ArrowLeftRight className="w-2.5 h-2.5" />
-              B{otherPump}
-            </button>
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() => handleDeleteFlask(f)}
-              title={`Xóa Thùng ${f.flask_no}`}
-              className="p-0.5 rounded hover:bg-[#FEE4E2] text-[#667085] hover:text-[#B42318] transition disabled:opacity-50"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </>
-        )}
-      </span>
+        <SlidersHorizontal className="w-3 h-3 opacity-80" aria-hidden="true" />
+      </button>
     );
   };
 
@@ -627,21 +642,24 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
     const isSubmitting = busyKey === params.inputKey;
     return (
       <div
-        className={`rounded-lg border p-2.5 flex flex-wrap items-center gap-2 ${
-          isP1 ? 'bg-[#F8FAFF] border-[#DCE7FE]' : 'bg-[#FFF9F5] border-[#FDE2CE]'
-        }`}
+        className="rounded-xl border p-2.5 flex flex-wrap items-center gap-2"
+        style={{
+          backgroundColor: isP1 ? 'var(--vico-info-soft)' : 'var(--vico-warning-soft)',
+          borderColor: isP1 ? 'var(--vico-info)' : 'var(--vico-warning)',
+        }}
       >
         <span
-          className={`shrink-0 px-2.5 py-1 rounded-md text-xs font-bold ${
-            isP1 ? 'bg-[#1D4ED8] text-white' : 'bg-[#C2410C] text-white'
-          }`}
+          className="shrink-0 px-2.5 py-1 rounded-md text-xs font-bold text-white"
+          style={{ backgroundColor: isP1 ? '#1D4ED8' : '#C2410C' }}
         >
           BƠM {params.pumpCode}
         </span>
 
-        <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-[160px]">
+        <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-0">
           {params.rowFlasks.length === 0 ? (
-            <span className="text-xs text-[#667085] italic">Chưa gán thùng nào</span>
+            <span className="text-xs italic" style={{ color: 'var(--vico-text-muted)' }}>
+              Chưa gán thùng nào
+            </span>
           ) : (
             params.rowFlasks.map(renderFlaskChip)
           )}
@@ -662,17 +680,21 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
                 }
               }}
               placeholder={isP1 ? 'Số thùng Bơm 1 (VD: 1,2,3 hoặc 1-4)' : 'Số thùng Bơm 2 (VD: 5-8)'}
-              className="h-9 flex-1 sm:w-52 bg-white border border-[#D0D5DD] rounded-lg px-2.5 text-xs font-medium text-[#101828] focus:outline-none focus:border-[#4F46E5]"
+              className="min-h-[44px] md:min-h-0 md:h-9 flex-1 min-w-0 sm:w-52 border rounded-lg px-2.5 text-xs font-medium focus:outline-none"
+              style={{
+                backgroundColor: 'var(--vico-bg-surface)',
+                borderColor: 'var(--vico-border-strong)',
+                color: 'var(--vico-text-primary)',
+              }}
             />
             <button
               type="button"
               disabled={isSubmitting}
               onClick={params.onAssign}
-              className={`h-9 px-3 rounded-lg text-xs font-semibold text-white shrink-0 inline-flex items-center gap-1 transition disabled:opacity-50 ${
-                isP1 ? 'bg-[#1D4ED8] hover:bg-[#1E40AF]' : 'bg-[#C2410C] hover:bg-[#9A3412]'
-              }`}
+              className="min-h-[44px] md:min-h-0 md:h-9 px-3 rounded-lg text-xs font-semibold text-white shrink-0 inline-flex items-center gap-1 transition disabled:opacity-50"
+              style={{ backgroundColor: isP1 ? '#1D4ED8' : '#C2410C' }}
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
               {isSubmitting ? 'Đang lưu...' : `Bơm ${params.pumpCode}`}
             </button>
           </div>
@@ -687,14 +709,17 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
       {!embedded && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-[22px] leading-7 font-bold tracking-[-0.015em] text-[#101828]">
+            <h1
+              className="text-[22px] leading-7 font-bold tracking-[-0.015em]"
+              style={{ color: 'var(--vico-text-primary)' }}
+            >
               Kế hoạch &amp; Xếp thùng LFC
             </h1>
-            <p className="text-xs text-[#667085] mt-0.5">
+            <p className="text-xs mt-0.5" style={{ color: 'var(--vico-text-muted)' }}>
               Nhập danh sách số thùng cho từng sản phẩm (chia sẵn Bơm 1 / Bơm 2) để chuyển ra Bãi rót.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <input
               type="date"
               value={reportDate}
@@ -702,9 +727,15 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
                 const d = e.target.value;
                 setReportDate(d);
                 setImportPlanDate(d);
+                onDateShiftChange?.(d, shiftCode);
                 loadContext(d, shiftCode).catch(console.error);
               }}
-              className="h-9 bg-white border border-[#D0D5DD] rounded-lg px-2.5 text-[13px] text-[#101828]"
+              className="min-h-[44px] md:min-h-0 md:h-9 flex-1 sm:flex-none border rounded-lg px-2.5 text-[13px]"
+              style={{
+                backgroundColor: 'var(--vico-bg-surface)',
+                borderColor: 'var(--vico-border-strong)',
+                color: 'var(--vico-text-primary)',
+              }}
             />
             <select
               value={shiftCode}
@@ -712,9 +743,15 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
                 const s = e.target.value;
                 setShiftCode(s);
                 setImportShiftCode(s);
+                onDateShiftChange?.(reportDate, s);
                 loadContext(reportDate, s).catch(console.error);
               }}
-              className="h-9 bg-white border border-[#D0D5DD] rounded-lg px-2.5 text-[13px] text-[#101828]"
+              className="min-h-[44px] md:min-h-0 md:h-9 flex-1 sm:flex-none border rounded-lg px-2.5 text-[13px]"
+              style={{
+                backgroundColor: 'var(--vico-bg-surface)',
+                borderColor: 'var(--vico-border-strong)',
+                color: 'var(--vico-text-primary)',
+              }}
             >
               {shifts.map((s) => (
                 <option key={s.id} value={s.code}>
@@ -727,12 +764,24 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
       )}
 
       {/* Thanh điều khiển 1 dòng gọn */}
-      <div className="bg-white border border-[#EAECF0] rounded-xl p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3 shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
-        <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[240px]">
+      <div
+        className="border rounded-xl p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3"
+        style={{
+          backgroundColor: 'var(--vico-bg-surface)',
+          borderColor: 'var(--vico-border)',
+          boxShadow: 'var(--vico-shadow-sm)',
+        }}
+      >
+        <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0 w-full lg:w-auto">
           <select
             value={selectedPlanId || ''}
             onChange={(e) => setSelectedPlanId(e.target.value ? Number(e.target.value) : null)}
-            className="h-9 max-w-full sm:w-80 bg-white border border-[#D0D5DD] rounded-lg px-2.5 text-xs font-medium text-[#101828]"
+            className="min-h-[44px] md:min-h-0 md:h-9 w-full sm:w-80 max-w-full border rounded-lg px-2.5 text-xs font-medium"
+            style={{
+              backgroundColor: 'var(--vico-bg-surface)',
+              borderColor: 'var(--vico-border-strong)',
+              color: 'var(--vico-text-primary)',
+            }}
           >
             {plans.length === 0 ? (
               <option value="">-- Chưa có Kế hoạch đúc nào --</option>
@@ -746,37 +795,53 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
           </select>
 
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="px-2.5 py-1 rounded-full bg-[#F2F4F7] text-[#344054] font-semibold">
+            <span
+              className="px-2.5 py-1 rounded-full font-semibold"
+              style={{
+                backgroundColor: 'var(--vico-bg-muted)',
+                color: 'var(--vico-text-secondary)',
+              }}
+            >
               Tổng ca: {pumpStats.total} thùng
             </span>
-            <span className="px-2.5 py-1 rounded-full bg-[#EFF4FF] text-[#1D4ED8] font-semibold">
+            <span
+              className="px-2.5 py-1 rounded-full font-semibold"
+              style={{
+                backgroundColor: 'var(--vico-info-soft)',
+                color: 'var(--vico-info-text)',
+              }}
+            >
               Bơm 1: {pumpStats.p1}
             </span>
-            <span className="px-2.5 py-1 rounded-full bg-[#FFF7ED] text-[#C2410C] font-semibold">
+            <span
+              className="px-2.5 py-1 rounded-full font-semibold"
+              style={{
+                backgroundColor: 'var(--vico-warning-soft)',
+                color: 'var(--vico-warning-text)',
+              }}
+            >
               Bơm 2: {pumpStats.p2}
             </span>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
           {canOperate && (
             <button
               type="button"
               onClick={() => setShowImportPanel((v) => !v)}
-              className={`h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border transition ${
-                showImportPanel
-                  ? 'bg-[#EEF2FF] border-[#C7D2FE] text-[#4338CA]'
-                  : 'bg-white border-[#D0D5DD] hover:bg-[#F9FAFB] text-[#344054]'
+              className={`min-h-[44px] md:min-h-0 md:h-9 flex-1 sm:flex-none px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition ${
+                showImportPanel ? 'vico-btn-tonal' : 'vico-btn-secondary'
               }`}
             >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-[#4F46E5]" />
+              <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--vico-primary)' }} />
               <span>{showImportPanel ? 'Đóng Import Excel' : 'Import KH Đúc (Excel)'}</span>
             </button>
           )}
           <button
             type="button"
             onClick={() => loadContext(effectiveDate, effectiveShift)}
-            className="h-9 px-3 rounded-lg bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-xs font-medium text-[#344054] inline-flex items-center gap-1.5"
+            className="min-h-[44px] md:min-h-0 md:h-9 px-3 rounded-lg vico-btn-secondary text-xs font-medium inline-flex items-center justify-center gap-1.5"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin' : ''}`} />
             Làm mới
@@ -785,7 +850,7 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => onSwitchToBm0402(effectiveDate, effectiveShift)}
-              className="h-9 px-3 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs transition"
+              className="min-h-[44px] md:min-h-0 md:h-9 w-full sm:w-auto px-3 rounded-lg vico-btn-primary text-xs font-semibold inline-flex items-center justify-center gap-1.5"
             >
               <span>Sang Báo cáo BM.04.02</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -794,45 +859,29 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
         </div>
       </div>
 
-      {feedback && (
-        <div
-          className={`p-3 rounded-xl border text-xs font-medium flex items-center justify-between gap-2 ${
-            feedback.type === 'ok'
-              ? 'bg-[#ECFDF3] border-[#ABEFC6] text-[#027A48]'
-              : 'bg-[#FEF3F2] border-[#FECDCA] text-[#B42318]'
-          }`}
-        >
-          <span className="flex items-center gap-2">
-            {feedback.type === 'ok' ? (
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-            ) : (
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-            )}
-            <span>{feedback.text}</span>
-          </span>
-          <button
-            type="button"
-            onClick={() => setFeedback(null)}
-            className="p-0.5 rounded hover:bg-black/5"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
-
       {/* Khung Import Excel (thu gọn khi chưa bấm) */}
       {showImportPanel && (
-        <div className="bg-white rounded-xl border border-[#C7D2FE] p-4 sm:p-5 space-y-4 shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
+        <div
+          className="rounded-xl border p-4 sm:p-5 space-y-4"
+          style={{
+            backgroundColor: 'var(--vico-bg-surface)',
+            borderColor: 'var(--vico-primary)',
+            boxShadow: 'var(--vico-shadow-sm)',
+          }}
+        >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-[15px] font-bold text-[#101828]">
+              <h2
+                className="text-[15px] font-bold"
+                style={{ color: 'var(--vico-text-primary)' }}
+              >
                 Nạp file Kế hoạch đúc Excel (BM.KHVT.01.11 / KH Duc.xlsx)
               </h2>
-              <p className="text-xs text-[#667085] mt-0.5">
+              <p className="text-xs mt-0.5" style={{ color: 'var(--vico-text-muted)' }}>
                 Tự động tách dòng LFC / Alphaset, đọc khối lượng/chùm và mẻ nấu từ file Excel.
               </p>
             </div>
-            <div>
+            <div className="w-full sm:w-auto">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -844,7 +893,7 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
                 type="button"
                 disabled={uploadingPreview}
                 onClick={() => fileInputRef.current?.click()}
-                className="h-9 px-4 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white text-[13px] font-semibold inline-flex items-center gap-1.5 shadow-2xs transition disabled:opacity-50"
+                className="min-h-[44px] md:min-h-0 md:h-9 w-full sm:w-auto px-4 rounded-lg vico-btn-primary text-[13px] font-semibold inline-flex items-center justify-center gap-1.5"
               >
                 <Upload className="w-4 h-4" />
                 {uploadingPreview ? 'Đang phân tích Excel...' : 'Chọn file KH Duc.xlsx'}
@@ -853,16 +902,29 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
           </div>
 
           {preview && (
-            <div className="space-y-4 pt-3 border-t border-[#EAECF0]">
+            <div
+              className="space-y-4 pt-3 border-t"
+              style={{ borderColor: 'var(--vico-border)' }}
+            >
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end text-xs">
                 <div>
-                  <label className="block font-semibold text-[#344054] mb-1">Sheet ngày</label>
+                  <label
+                    className="block font-semibold mb-1"
+                    style={{ color: 'var(--vico-text-secondary)' }}
+                  >
+                    Sheet ngày
+                  </label>
                   <select
                     value={preview.sheet_name}
                     onChange={(e) => {
                       if (selectedFile) runPreviewUpload(selectedFile, e.target.value);
                     }}
-                    className="h-9 w-full bg-white border border-[#D0D5DD] rounded-lg px-2.5 text-xs font-mono"
+                    className="min-h-[44px] md:min-h-0 md:h-9 w-full border rounded-lg px-2.5 text-xs font-mono"
+                    style={{
+                      backgroundColor: 'var(--vico-bg-canvas)',
+                      borderColor: 'var(--vico-border-strong)',
+                      color: 'var(--vico-text-primary)',
+                    }}
                   >
                     {preview.sheet_names.map((sn) => (
                       <option key={sn} value={sn}>
@@ -872,20 +934,40 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block font-semibold text-[#344054] mb-1">Ngày kế hoạch</label>
+                  <label
+                    className="block font-semibold mb-1"
+                    style={{ color: 'var(--vico-text-secondary)' }}
+                  >
+                    Ngày kế hoạch
+                  </label>
                   <input
                     type="date"
                     value={importPlanDate}
                     onChange={(e) => setImportPlanDate(e.target.value)}
-                    className="h-9 w-full bg-white border border-[#D0D5DD] rounded-lg px-2.5 text-xs"
+                    className="min-h-[44px] md:min-h-0 md:h-9 w-full border rounded-lg px-2.5 text-xs"
+                    style={{
+                      backgroundColor: 'var(--vico-bg-canvas)',
+                      borderColor: 'var(--vico-border-strong)',
+                      color: 'var(--vico-text-primary)',
+                    }}
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-[#344054] mb-1">Ca áp dụng</label>
+                  <label
+                    className="block font-semibold mb-1"
+                    style={{ color: 'var(--vico-text-secondary)' }}
+                  >
+                    Ca áp dụng
+                  </label>
                   <select
                     value={importShiftCode}
                     onChange={(e) => setImportShiftCode(e.target.value)}
-                    className="h-9 w-full bg-white border border-[#D0D5DD] rounded-lg px-2.5 text-xs"
+                    className="min-h-[44px] md:min-h-0 md:h-9 w-full border rounded-lg px-2.5 text-xs"
+                    style={{
+                      backgroundColor: 'var(--vico-bg-canvas)',
+                      borderColor: 'var(--vico-border-strong)',
+                      color: 'var(--vico-text-primary)',
+                    }}
                   >
                     {shifts.map((s) => (
                       <option key={s.id} value={s.code}>
@@ -894,35 +976,248 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
                     ))}
                   </select>
                 </div>
-                <div className="lg:col-span-2">
-                  <label className="block font-semibold text-[#344054] mb-1">Ghi chú</label>
+                <div className="sm:col-span-2 lg:col-span-2">
+                  <label
+                    className="block font-semibold mb-1"
+                    style={{ color: 'var(--vico-text-secondary)' }}
+                  >
+                    Ghi chú
+                  </label>
                   <input
                     value={importNotes}
                     onChange={(e) => setImportNotes(e.target.value)}
                     placeholder={preview.detected_workshop || 'PX Đúc 1...'}
-                    className="h-9 w-full bg-white border border-[#D0D5DD] rounded-lg px-3 text-xs"
+                    className="min-h-[44px] md:min-h-0 md:h-9 w-full border rounded-lg px-3 text-xs"
+                    style={{
+                      backgroundColor: 'var(--vico-bg-canvas)',
+                      borderColor: 'var(--vico-border-strong)',
+                      color: 'var(--vico-text-primary)',
+                    }}
                   />
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="px-2.5 py-1 rounded-full bg-[#EEF2FF] border border-[#C7D2FE] text-[#4338CA] font-semibold">
+                <span
+                  className="px-2.5 py-1 rounded-full border font-semibold"
+                  style={{
+                    backgroundColor: 'var(--vico-primary-soft)',
+                    borderColor: 'var(--vico-primary)',
+                    color: 'var(--vico-primary-text)',
+                  }}
+                >
                   LFC: {preview.lfc_rows} dòng
                 </span>
-                <span className="px-2.5 py-1 rounded-full bg-[#FFFAEB] border border-[#FEDF89] text-[#B54708] font-semibold">
+                <span
+                  className="px-2.5 py-1 rounded-full border font-semibold"
+                  style={{
+                    backgroundColor: 'var(--vico-warning-soft)',
+                    borderColor: 'var(--vico-warning)',
+                    color: 'var(--vico-warning-text)',
+                  }}
+                >
                   Alphaset: {preview.alfaset_rows} dòng
                 </span>
                 {preview.unmatched_product_names.length > 0 && (
-                  <span className="px-2.5 py-1 rounded-full bg-[#FEF3F2] border border-[#FECDCA] text-[#B42318] font-semibold">
+                  <span
+                    className="px-2.5 py-1 rounded-full border font-semibold"
+                    style={{
+                      backgroundColor: 'var(--vico-danger-soft)',
+                      borderColor: 'var(--vico-danger)',
+                      color: 'var(--vico-danger-text)',
+                    }}
+                  >
                     {preview.unmatched_product_names.length} tên chưa khớp Danh mục SP
                   </span>
                 )}
               </div>
 
-              <div className="overflow-x-auto border border-[#EAECF0] rounded-xl max-h-80">
-                <table className="w-full text-xs border-collapse bg-white">
-                  <thead className="sticky top-0 bg-[#F9FAFB]">
-                    <tr className="border-b border-[#EAECF0] text-[11.5px] font-semibold text-[#475467] text-left">
+              {/* Mobile Card View cho bảng Kế hoạch đúc */}
+              <div className="md:hidden space-y-2.5 max-h-[55dvh] overflow-y-auto pr-0.5">
+                {previewRows.map((row, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-xl border p-3 space-y-2 text-xs"
+                    style={{
+                      backgroundColor: 'var(--vico-bg-elevated)',
+                      borderColor: 'var(--vico-border)',
+                    }}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex items-start gap-2">
+                        <span
+                          className="inline-flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-md border font-mono text-[11px] font-bold shrink-0"
+                          style={{
+                            backgroundColor: 'var(--vico-bg-surface)',
+                            borderColor: 'var(--vico-border)',
+                            color: 'var(--vico-text-muted)',
+                          }}
+                        >
+                          {row.line_no}
+                        </span>
+                        <div className="min-w-0">
+                          <div
+                            className="font-semibold whitespace-normal break-words leading-snug"
+                            style={{ color: 'var(--vico-text-primary)' }}
+                          >
+                            {row.product_name_clean}
+                          </div>
+                          {row.serial_range_text && (
+                            <div
+                              className="text-[11px] font-mono whitespace-normal break-words mt-0.5"
+                              style={{ color: 'var(--vico-text-muted)' }}
+                            >
+                              {row.serial_range_text}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      <span
+                        className="px-2 py-0.5 rounded-full text-[10.5px] font-bold shrink-0"
+                        style={{
+                          backgroundColor: 'var(--vico-primary-soft)',
+                          color: 'var(--vico-primary-text)',
+                        }}
+                      >
+                        {row.process_type}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 text-[11px]">
+                      <div
+                        className="rounded-lg px-2 py-1.5 border"
+                        style={{
+                          backgroundColor: 'var(--vico-bg-surface)',
+                          borderColor: 'var(--vico-border)',
+                        }}
+                      >
+                        <div style={{ color: 'var(--vico-text-muted)' }}>Kg/chùm</div>
+                        <div className="font-mono font-semibold mt-0.5">
+                          {row.weight_per_cluster_kg ?? '—'}
+                        </div>
+                      </div>
+                      <div
+                        className="rounded-lg px-2 py-1.5 border"
+                        style={{
+                          backgroundColor: 'var(--vico-bg-surface)',
+                          borderColor: 'var(--vico-border)',
+                        }}
+                      >
+                        <div style={{ color: 'var(--vico-text-muted)' }}>Kế hoạch</div>
+                        <div className="font-mono font-semibold mt-0.5 whitespace-normal break-words">
+                          {row.plan_expr || row.planned_clusters}
+                        </div>
+                      </div>
+                      <div
+                        className="rounded-lg px-2 py-1.5 border"
+                        style={{
+                          backgroundColor: 'var(--vico-bg-surface)',
+                          borderColor: 'var(--vico-border)',
+                        }}
+                      >
+                        <div style={{ color: 'var(--vico-text-muted)' }}>Mẻ</div>
+                        <div className="font-mono font-semibold mt-0.5 whitespace-normal break-words">
+                          {row.heat_batch_no || '—'}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div
+                        className="text-[11px] font-semibold"
+                        style={{ color: 'var(--vico-text-secondary)' }}
+                      >
+                        Khớp Danh mục SP
+                      </div>
+                      {row.is_test_sample ? (
+                        <span
+                          className="inline-block px-2.5 py-1 rounded text-xs"
+                          style={{
+                            backgroundColor: 'var(--vico-bg-muted)',
+                            color: 'var(--vico-text-secondary)',
+                          }}
+                        >
+                          Mẫu thử
+                        </span>
+                      ) : (
+                        <>
+                          <select
+                            value={row.product_id || ''}
+                            onChange={(e) => {
+                              const pid = e.target.value ? Number(e.target.value) : null;
+                              const p = products.find((x) => x.id === pid) || null;
+                              const next = [...previewRows];
+                              next[idx] = {
+                                ...row,
+                                product_id: pid,
+                                matched_product_code: p?.code || null,
+                                matched_product_name: p?.name || null,
+                              };
+                              setPreviewRows(next);
+                            }}
+                            className="min-h-[44px] w-full border rounded-lg px-2.5 text-xs font-medium"
+                            style={{
+                              backgroundColor: 'var(--vico-bg-surface)',
+                              borderColor: row.product_id
+                                ? 'var(--vico-success)'
+                                : 'var(--vico-danger)',
+                              color: row.product_id
+                                ? 'var(--vico-success-text)'
+                                : 'var(--vico-danger-text)',
+                            }}
+                          >
+                            <option value="">-- Chưa khớp --</option>
+                            {products.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.code} — {p.name}
+                              </option>
+                            ))}
+                          </select>
+                          {!row.matched_product_code && row.product_id && (
+                            <label
+                              className="inline-flex items-center gap-2 text-[11px] min-h-[36px]"
+                              style={{ color: 'var(--vico-text-secondary)' }}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={saveAliasMap[row.product_name_clean] !== false}
+                                onChange={(e) =>
+                                  setSaveAliasMap({
+                                    ...saveAliasMap,
+                                    [row.product_name_clean]: e.target.checked,
+                                  })
+                                }
+                                className="accent-[var(--vico-primary)]"
+                              />
+                              Lưu Alias tự động
+                            </label>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div
+                className="hidden md:block overflow-x-auto border rounded-xl max-h-80"
+                style={{ borderColor: 'var(--vico-border)' }}
+              >
+                <table
+                  className="w-full text-xs border-collapse"
+                  style={{ backgroundColor: 'var(--vico-bg-surface)' }}
+                >
+                  <thead
+                    className="sticky top-0"
+                    style={{ backgroundColor: 'var(--vico-bg-elevated)' }}
+                  >
+                    <tr
+                      className="border-b text-[11.5px] font-semibold text-left"
+                      style={{
+                        borderColor: 'var(--vico-border)',
+                        color: 'var(--vico-text-secondary)',
+                      }}
+                    >
                       <th className="p-2 text-center w-10">TT</th>
                       <th className="p-2">Sản phẩm</th>
                       <th className="p-2">Khớp Danh mục SP</th>
@@ -932,21 +1227,38 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
                       <th className="p-2 text-center">Mẻ</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#F2F4F7]">
+                  <tbody className="divide-y" style={{ borderColor: 'var(--vico-border)' }}>
                     {previewRows.map((row, idx) => (
-                      <tr key={idx} className="hover:bg-[#F9FAFB]/70">
-                        <td className="p-2 text-center font-mono text-[#667085]">{row.line_no}</td>
-                        <td className="p-2 font-semibold text-[#101828]">
+                      <tr key={idx}>
+                        <td
+                          className="p-2 text-center font-mono"
+                          style={{ color: 'var(--vico-text-muted)' }}
+                        >
+                          {row.line_no}
+                        </td>
+                        <td
+                          className="p-2 font-semibold"
+                          style={{ color: 'var(--vico-text-primary)' }}
+                        >
                           {row.product_name_clean}
                           {row.serial_range_text && (
-                            <div className="text-[11px] font-mono font-normal text-[#667085]">
+                            <div
+                              className="text-[11px] font-mono font-normal"
+                              style={{ color: 'var(--vico-text-muted)' }}
+                            >
                               {row.serial_range_text}
                             </div>
                           )}
                         </td>
                         <td className="p-2 min-w-[200px] space-y-1">
                           {row.is_test_sample ? (
-                            <span className="px-2 py-0.5 rounded bg-[#F2F4F7] text-[#475467]">
+                            <span
+                              className="px-2 py-0.5 rounded"
+                              style={{
+                                backgroundColor: 'var(--vico-bg-muted)',
+                                color: 'var(--vico-text-secondary)',
+                              }}
+                            >
                               Mẫu thử
                             </span>
                           ) : (
@@ -965,11 +1277,16 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
                                   };
                                   setPreviewRows(next);
                                 }}
-                                className={`h-8 w-full border rounded-lg px-2 text-xs bg-white ${
-                                  row.product_id
-                                    ? 'border-[#ABEFC6] text-[#027A48] font-medium'
-                                    : 'border-[#FECDCA] text-[#B42318]'
-                                }`}
+                                className="h-8 w-full border rounded-lg px-2 text-xs font-medium"
+                                style={{
+                                  backgroundColor: 'var(--vico-bg-canvas)',
+                                  borderColor: row.product_id
+                                    ? 'var(--vico-success)'
+                                    : 'var(--vico-danger)',
+                                  color: row.product_id
+                                    ? 'var(--vico-success-text)'
+                                    : 'var(--vico-danger-text)',
+                                }}
                               >
                                 <option value="">-- Chưa khớp --</option>
                                 {products.map((p) => (
@@ -979,7 +1296,10 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
                                 ))}
                               </select>
                               {!row.matched_product_code && row.product_id && (
-                                <label className="inline-flex items-center gap-1.5 text-[11px] text-[#475467]">
+                                <label
+                                  className="inline-flex items-center gap-1.5 text-[11px]"
+                                  style={{ color: 'var(--vico-text-secondary)' }}
+                                >
                                   <input
                                     type="checkbox"
                                     checked={saveAliasMap[row.product_name_clean] !== false}
@@ -989,7 +1309,7 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
                                         [row.product_name_clean]: e.target.checked,
                                       })
                                     }
-                                    className="accent-[#4F46E5]"
+                                    className="accent-[var(--vico-primary)]"
                                   />
                                   Lưu Alias tự động
                                 </label>
@@ -1009,14 +1329,14 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
                 </table>
               </div>
 
-              <div className="flex justify-end gap-2">
+              <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => {
                     setPreview(null);
                     setPreviewRows([]);
                   }}
-                  className="h-9 px-4 rounded-lg bg-white border border-[#D0D5DD] text-[13px] font-medium text-[#344054]"
+                  className="min-h-[44px] md:min-h-0 md:h-9 w-full sm:w-auto px-4 rounded-lg vico-btn-secondary text-[13px] font-medium"
                 >
                   Hủy xem trước
                 </button>
@@ -1024,7 +1344,7 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
                   type="button"
                   disabled={committingPlan}
                   onClick={handleCommitPlan}
-                  className="h-9 px-4 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white text-[13px] font-semibold inline-flex items-center gap-1.5 shadow-2xs disabled:opacity-50"
+                  className="min-h-[44px] md:min-h-0 md:h-9 w-full sm:w-auto px-4 rounded-lg vico-btn-primary text-[13px] font-semibold inline-flex items-center justify-center gap-1.5"
                 >
                   <CheckCircle2 className="w-4 h-4" />
                   {committingPlan ? 'Đang nạp...' : 'Xác nhận nạp Kế hoạch'}
@@ -1038,11 +1358,20 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
       {/* Danh sách sản phẩm trong kế hoạch — 1 cột duy nhất, gõ thẳng số thùng vào Bơm 1 / Bơm 2 */}
       <div className="space-y-3">
         {lfcPlanItems.length === 0 ? (
-          <div className="bg-white border border-dashed border-[#D0D5DD] rounded-xl p-8 text-center space-y-3">
-            <div className="text-sm font-semibold text-[#344054]">
+          <div
+            className="border border-dashed rounded-xl p-8 text-center space-y-3"
+            style={{
+              backgroundColor: 'var(--vico-bg-surface)',
+              borderColor: 'var(--vico-border-strong)',
+            }}
+          >
+            <div
+              className="text-sm font-semibold"
+              style={{ color: 'var(--vico-text-secondary)' }}
+            >
               Chưa có danh sách sản phẩm LFC trong Kế hoạch đúc này.
             </div>
-            <p className="text-xs text-[#667085]">
+            <p className="text-xs" style={{ color: 'var(--vico-text-muted)' }}>
               Bấm nút <strong>Import KH Đúc (Excel)</strong> ở trên để nạp danh sách sản phẩm, hoặc thêm sản phẩm ngoài kế hoạch bên dưới.
             </p>
           </div>
@@ -1058,40 +1387,77 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
             return (
               <div
                 key={item.id}
-                className={`bg-white rounded-xl border p-3.5 sm:p-4 space-y-2.5 shadow-[0_1px_2px_rgba(16,24,40,0.03)] ${
-                  isComplete ? 'border-[#ABEFC6]' : 'border-[#EAECF0]'
-                }`}
+                className="rounded-xl border p-3.5 sm:p-4 space-y-2.5"
+                style={{
+                  backgroundColor: 'var(--vico-bg-surface)',
+                  borderColor: isComplete ? 'var(--vico-success)' : 'var(--vico-border)',
+                  boxShadow: 'var(--vico-shadow-sm)',
+                }}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2 min-w-0">
-                    <span className="inline-flex items-center justify-center min-w-[26px] h-6 px-1.5 rounded-md bg-[#F2F4F7] border border-[#EAECF0] text-xs font-mono font-bold text-[#344054] tabular-nums shrink-0">
+                    <span
+                      className="inline-flex items-center justify-center min-w-[26px] h-6 px-1.5 rounded-md border text-xs font-mono font-bold tabular-nums shrink-0"
+                      style={{
+                        backgroundColor: 'var(--vico-bg-muted)',
+                        borderColor: 'var(--vico-border)',
+                        color: 'var(--vico-text-secondary)',
+                      }}
+                    >
                       {idx + 1}
                     </span>
-                    <span className="text-[15px] font-bold text-[#101828]">
+                    <span
+                      className="text-[15px] font-bold whitespace-normal break-words leading-snug"
+                      style={{ color: 'var(--vico-text-primary)' }}
+                    >
                       {item.product_name_clean}
                     </span>
                     {item.product?.code && (
-                      <span className="px-2 py-0.5 rounded bg-[#ECFDF3] border border-[#ABEFC6] text-[#027A48] font-mono text-[11px] font-semibold">
+                      <span
+                        className="px-2 py-0.5 rounded border font-mono text-[11px] font-semibold whitespace-normal break-words"
+                        style={{
+                          backgroundColor: 'var(--vico-success-soft)',
+                          borderColor: 'var(--vico-success)',
+                          color: 'var(--vico-success-text)',
+                        }}
+                      >
                         {item.product.code}
                       </span>
                     )}
                     {item.weight_per_cluster_kg != null && (
-                      <span className="text-xs font-mono font-semibold text-[#475467]">
+                      <span
+                        className="text-xs font-mono font-semibold"
+                        style={{ color: 'var(--vico-text-secondary)' }}
+                      >
                         · {item.weight_per_cluster_kg} kg
                       </span>
                     )}
                     {item.heat_batch_no && (
-                      <span className="text-xs text-[#667085]">· Mẻ {item.heat_batch_no}</span>
+                      <span
+                        className="text-xs whitespace-normal break-words"
+                        style={{ color: 'var(--vico-text-muted)' }}
+                      >
+                        · Mẻ {item.heat_batch_no}
+                      </span>
                     )}
                   </div>
 
                   <div className="flex items-center gap-2">
                     <span
-                      className={`px-2.5 py-1 rounded-full text-xs font-bold ${
+                      className="px-2.5 py-1 rounded-full text-xs font-bold border"
+                      style={
                         isComplete
-                          ? 'bg-[#ECFDF3] text-[#027A48] border border-[#ABEFC6]'
-                          : 'bg-[#EEF2FF] text-[#4338CA] border border-[#C7D2FE]'
-                      }`}
+                          ? {
+                              backgroundColor: 'var(--vico-success-soft)',
+                              borderColor: 'var(--vico-success)',
+                              color: 'var(--vico-success-text)',
+                            }
+                          : {
+                              backgroundColor: 'var(--vico-primary-soft)',
+                              borderColor: 'var(--vico-primary)',
+                              color: 'var(--vico-primary-text)',
+                            }
+                      }
                     >
                       Đã xếp: {currentCount} / {targetCount} thùng {isComplete ? '✓' : ''}
                     </span>
@@ -1143,22 +1509,56 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
           return (
             <div
               key={grp.key}
-              className="bg-white rounded-xl border border-[#EAECF0] p-3.5 sm:p-4 space-y-2.5 shadow-[0_1px_2px_rgba(16,24,40,0.03)]"
+              className="rounded-xl border p-3.5 sm:p-4 space-y-2.5"
+              style={{
+                backgroundColor: 'var(--vico-bg-surface)',
+                borderColor: 'var(--vico-border)',
+                boxShadow: 'var(--vico-shadow-sm)',
+              }}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center justify-center min-w-[26px] h-6 px-1.5 rounded-md bg-[#F2F4F7] border border-[#EAECF0] text-xs font-mono font-bold text-[#344054] tabular-nums shrink-0">
+                  <span
+                    className="inline-flex items-center justify-center min-w-[26px] h-6 px-1.5 rounded-md border text-xs font-mono font-bold tabular-nums shrink-0"
+                    style={{
+                      backgroundColor: 'var(--vico-bg-muted)',
+                      borderColor: 'var(--vico-border)',
+                      color: 'var(--vico-text-secondary)',
+                    }}
+                  >
                     {lfcPlanItems.length + idx + 1}
                   </span>
-                  <span className="text-[15px] font-bold text-[#101828]">{grp.productName}</span>
-                  <span className="px-2 py-0.5 rounded bg-[#F2F4F7] text-[#475467] text-[11px] font-semibold">
+                  <span
+                    className="text-[15px] font-bold whitespace-normal break-words leading-snug"
+                    style={{ color: 'var(--vico-text-primary)' }}
+                  >
+                    {grp.productName}
+                  </span>
+                  <span
+                    className="px-2 py-0.5 rounded text-[11px] font-semibold"
+                    style={{
+                      backgroundColor: 'var(--vico-bg-muted)',
+                      color: 'var(--vico-text-secondary)',
+                    }}
+                  >
                     Ngoài kế hoạch
                   </span>
                   {grp.weightKg != null && (
-                    <span className="text-xs font-mono text-[#475467]">· {grp.weightKg} kg</span>
+                    <span
+                      className="text-xs font-mono"
+                      style={{ color: 'var(--vico-text-secondary)' }}
+                    >
+                      · {grp.weightKg} kg
+                    </span>
                   )}
                 </div>
-                <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-[#F2F4F7] text-[#344054]">
+                <span
+                  className="px-2.5 py-1 rounded-full text-xs font-bold"
+                  style={{
+                    backgroundColor: 'var(--vico-bg-muted)',
+                    color: 'var(--vico-text-secondary)',
+                  }}
+                >
                   Đã xếp: {grp.flasks.length} thùng
                 </span>
               </div>
@@ -1200,51 +1600,72 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
           );
         })}
 
-        {/* Nút thêm sản phẩm ngoài kế hoạch */}
+        {/* Nút thêm sản phẩm ngoài kế hoạch (tối ưu responsive 1366x768) */}
         {canOperate && (
-          <div className="bg-white rounded-xl border border-[#EAECF0] p-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
+          <div
+            className="rounded-xl border p-3.5"
+            style={{
+              backgroundColor: 'var(--vico-bg-surface)',
+              borderColor: 'var(--vico-border)',
+              boxShadow: 'var(--vico-shadow-sm)',
+            }}
+          >
             {!showCustomForm ? (
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <button
                   type="button"
                   onClick={() => setShowCustomForm(true)}
-                  className="h-9 px-3.5 rounded-lg bg-[#F9FAFB] hover:bg-[#F2F4F7] border border-[#D0D5DD] text-xs font-semibold text-[#344054] inline-flex items-center gap-1.5"
+                  className="min-h-[44px] md:min-h-0 md:h-9 w-full sm:w-auto px-3.5 rounded-lg vico-btn-secondary text-xs font-semibold inline-flex items-center justify-center gap-1.5"
                 >
-                  <Plus className="w-3.5 h-3.5 text-[#4F46E5]" />
+                  <Plus className="w-3.5 h-3.5" style={{ color: 'var(--vico-primary)' }} />
                   Thêm sản phẩm ngoài kế hoạch
                 </button>
                 {onOpenMobilePouring && (
                   <button
                     type="button"
                     onClick={() => onOpenMobilePouring(effectiveDate, effectiveShift)}
-                    className="h-9 px-3.5 rounded-lg bg-[#EFF4FF] hover:bg-[#E0EAFF] border border-[#B2DDFF] text-xs font-semibold text-[#1D4ED8] inline-flex items-center gap-1.5"
+                    className="min-h-[44px] md:min-h-0 md:h-9 w-full sm:w-auto px-3.5 rounded-lg vico-btn-tonal text-xs font-semibold inline-flex items-center justify-center gap-1.5"
                   >
                     <Smartphone className="w-3.5 h-3.5" />
-                    Mở Bãi rót Mobile ({flasks.length} thùng)
+                    Mở Bãi rót 1 chạm ({flasks.length} thùng)
                   </button>
                 )}
               </div>
             ) : (
               <form onSubmit={handleAddCustomProductFlasks} className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-[#101828]">
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className="text-xs font-bold whitespace-normal break-words"
+                    style={{ color: 'var(--vico-text-primary)' }}
+                  >
                     Xếp thùng cho sản phẩm ngoài kế hoạch
                   </span>
                   <button
                     type="button"
                     onClick={() => setShowCustomForm(false)}
-                    className="p-1 rounded hover:bg-[#F2F4F7] text-[#667085]"
+                    aria-label="Đóng biểu mẫu thêm sản phẩm ngoài kế hoạch"
+                    className="min-w-[44px] min-h-[44px] md:min-w-[36px] md:min-h-[36px] rounded-lg inline-flex items-center justify-center shrink-0 vico-btn-secondary"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-end text-xs">
-                  <div className="lg:col-span-4">
-                    <label className="block font-semibold text-[#344054] mb-1">Sản phẩm</label>
+                <div className="grid grid-cols-2 lg:grid-cols-12 gap-2.5 sm:gap-3 items-end text-xs">
+                  <div className="col-span-2 lg:col-span-4">
+                    <label
+                      className="block font-semibold mb-1"
+                      style={{ color: 'var(--vico-text-secondary)' }}
+                    >
+                      Sản phẩm
+                    </label>
                     <select
                       value={customProdId}
                       onChange={(e) => setCustomProdId(Number(e.target.value))}
-                      className="h-9 w-full bg-white border border-[#D0D5DD] rounded-lg px-2.5 text-xs"
+                      className="min-h-[44px] md:min-h-0 md:h-9 w-full border rounded-lg px-2.5 text-xs"
+                      style={{
+                        backgroundColor: 'var(--vico-bg-canvas)',
+                        borderColor: 'var(--vico-border-strong)',
+                        color: 'var(--vico-text-primary)',
+                      }}
                     >
                       {products.map((p) => (
                         <option key={p.id} value={p.id}>
@@ -1253,42 +1674,71 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
                       ))}
                     </select>
                   </div>
-                  <div className="lg:col-span-3">
-                    <label className="block font-semibold text-[#1D4ED8] mb-1">
+                  <div className="col-span-1 lg:col-span-2">
+                    <label
+                      className="block font-semibold mb-1"
+                      style={{ color: 'var(--vico-info-text)' }}
+                    >
                       Số thùng Bơm 1
                     </label>
                     <input
                       value={customPump1Text}
                       onChange={(e) => setCustomPump1Text(e.target.value)}
-                      placeholder="VD: 21, 22 hoặc 21-24"
-                      className="h-9 w-full bg-white border border-[#D0D5DD] rounded-lg px-2.5 text-xs"
+                      placeholder="VD: 21-24"
+                      className="min-h-[44px] md:min-h-0 md:h-9 w-full border rounded-lg px-2.5 text-xs"
+                      style={{
+                        backgroundColor: 'var(--vico-bg-canvas)',
+                        borderColor: 'var(--vico-border-strong)',
+                        color: 'var(--vico-text-primary)',
+                      }}
                     />
                   </div>
-                  <div className="lg:col-span-3">
-                    <label className="block font-semibold text-[#C2410C] mb-1">
+                  <div className="col-span-1 lg:col-span-2">
+                    <label
+                      className="block font-semibold mb-1"
+                      style={{ color: 'var(--vico-warning-text)' }}
+                    >
                       Số thùng Bơm 2
                     </label>
                     <input
                       value={customPump2Text}
                       onChange={(e) => setCustomPump2Text(e.target.value)}
                       placeholder="VD: 25, 26"
-                      className="h-9 w-full bg-white border border-[#D0D5DD] rounded-lg px-2.5 text-xs"
+                      className="min-h-[44px] md:min-h-0 md:h-9 w-full border rounded-lg px-2.5 text-xs"
+                      style={{
+                        backgroundColor: 'var(--vico-bg-canvas)',
+                        borderColor: 'var(--vico-border-strong)',
+                        color: 'var(--vico-text-primary)',
+                      }}
                     />
                   </div>
-                  <div className="lg:col-span-2 flex items-center gap-1.5">
+                  <div className="col-span-2 sm:col-span-1 lg:col-span-2">
+                    <label
+                      className="block font-semibold mb-1"
+                      style={{ color: 'var(--vico-text-secondary)' }}
+                    >
+                      Mẻ (tùy chọn)
+                    </label>
                     <input
                       value={customHeatCode}
                       onChange={(e) => setCustomHeatCode(e.target.value)}
-                      placeholder="Mẻ (tùy chọn)"
-                      className="h-9 w-24 bg-white border border-[#D0D5DD] rounded-lg px-2 text-xs"
+                      placeholder="VD: ME-01"
+                      className="min-h-[44px] md:min-h-0 md:h-9 w-full border rounded-lg px-2.5 text-xs font-mono"
+                      style={{
+                        backgroundColor: 'var(--vico-bg-canvas)',
+                        borderColor: 'var(--vico-border-strong)',
+                        color: 'var(--vico-text-primary)',
+                      }}
                     />
+                  </div>
+                  <div className="col-span-2 sm:col-span-1 lg:col-span-2">
                     <button
                       type="submit"
                       disabled={busyKey === 'custom-add'}
-                      className="h-9 flex-1 px-3 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white text-xs font-semibold inline-flex items-center justify-center gap-1 disabled:opacity-50"
+                      className="min-h-[44px] md:min-h-0 md:h-9 w-full px-3 rounded-lg vico-btn-primary text-xs font-semibold inline-flex items-center justify-center gap-1.5"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      Lưu
+                      {busyKey === 'custom-add' ? 'Đang lưu...' : 'Lưu thùng'}
                     </button>
                   </div>
                 </div>
@@ -1297,6 +1747,115 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
           </div>
         )}
       </div>
+
+      {/* Modal thao tác an toàn trên chip thùng (Đổi bơm / Yêu cầu xóa) */}
+      {chipActionFlask && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-2xs flex items-center justify-center p-3 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setChipActionFlask(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm max-h-[92dvh] flex flex-col rounded-2xl border shadow-2xl overflow-hidden"
+            style={{
+              backgroundColor: 'var(--vico-bg-surface)',
+              borderColor: 'var(--vico-border)',
+              color: 'var(--vico-text-primary)',
+            }}
+          >
+            <div
+              className="shrink-0 flex items-start justify-between gap-2 border-b px-4 sm:px-5 py-3"
+              style={{ borderColor: 'var(--vico-border)' }}
+            >
+              <h3 className="text-sm font-bold whitespace-normal break-words leading-snug min-w-0 flex-1 pt-0.5">
+                Thao tác Thùng #{chipActionFlask.flask_no} (Bơm {chipActionFlask.pump_code || 1})
+              </h3>
+              <button
+                type="button"
+                onClick={() => setChipActionFlask(null)}
+                title="Đóng"
+                aria-label="Đóng hộp thoại"
+                className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:w-8 sm:h-8 rounded-lg vico-btn-secondary inline-flex items-center justify-center shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-5 py-4">
+              <p
+                className="text-xs whitespace-normal break-words leading-snug"
+                style={{ color: 'var(--vico-text-muted)' }}
+              >
+                Sản phẩm:{' '}
+                <strong style={{ color: 'var(--vico-text-primary)' }}>
+                  {chipActionFlask.clusters[0]?.product_name_snapshot || 'Chưa gán SP'}
+                </strong>
+              </p>
+            </div>
+
+            <div
+              className="shrink-0 px-4 sm:px-5 py-3 border-t flex flex-col gap-2"
+              style={{ borderColor: 'var(--vico-border)' }}
+            >
+              <button
+                type="button"
+                disabled={busyKey === `flask-${chipActionFlask.id}`}
+                onClick={() => handleToggleFlaskPump(chipActionFlask)}
+                className="min-h-[44px] w-full px-4 rounded-xl vico-btn-primary text-xs font-semibold inline-flex items-center justify-center gap-2"
+              >
+                <ArrowLeftRight className="w-4 h-4" />
+                <span>
+                  Chuyển sang Bơm {(chipActionFlask.pump_code || 1) === 1 ? 2 : 1}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={busyKey === `flask-${chipActionFlask.id}`}
+                onClick={() => handleDeleteFlask(chipActionFlask)}
+                className="min-h-[44px] w-full px-4 rounded-xl vico-btn-destructive text-xs font-semibold inline-flex items-center justify-center gap-2"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>Xóa Thùng #{chipActionFlask.flask_no}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setChipActionFlask(null)}
+                className="min-h-[44px] md:min-h-[40px] w-full px-4 rounded-xl vico-btn-secondary text-xs font-medium"
+              >
+                Đóng
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal xác nhận xóa thùng (cấm xóa 1 chạm không xác nhận) */}
+      <ConfirmReasonModal
+        open={Boolean(deleteTargetFlask)}
+        variant="destructive"
+        reasonRequired={false}
+        title={
+          deleteTargetFlask
+            ? `Xác nhận xóa Thùng #${deleteTargetFlask.flask_no}?`
+            : 'Xác nhận xóa thùng?'
+        }
+        description={
+          deleteTargetFlask
+            ? `Thùng #${deleteTargetFlask.flask_no} (Bơm ${deleteTargetFlask.pump_code || 1} — ${deleteTargetFlask.clusters[0]?.product_name_snapshot || 'Chưa gán SP'}) sẽ bị xóa khỏi danh sách xếp thùng ca này.`
+            : undefined
+        }
+        confirmLabel="Xóa thùng"
+        cancelLabel="Hủy"
+        loading={deletingFlask}
+        onConfirm={confirmDeleteFlask}
+        onCancel={() => {
+          if (!deletingFlask) setDeleteTargetFlask(null);
+        }}
+      />
     </div>
   );
 };

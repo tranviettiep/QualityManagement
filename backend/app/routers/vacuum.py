@@ -35,7 +35,7 @@ from app.schemas import (
     VacuumIngestResponseOut,
     VacuumSampleOut,
 )
-from app.security import require_any_permission, require_permission
+from app.security import require_permission
 from app.services.audit import record_audit_log
 from app.services.lfc_ops_service import resolve_duc1_workshop
 from app.services.thingsboard_service import (
@@ -92,9 +92,9 @@ def ingest_vacuum_batch_endpoint(
 
 @router.get("/batches", response_model=list[VacuumBatchOut])
 def list_vacuum_batches(
-    _: Annotated[
+    actor: Annotated[
         User,
-        Depends(require_any_permission("lfc_ops.view", "reports.view_all", "reports.view_own")),
+        Depends(require_permission("lfc_ops.view")),
     ],
     db: Annotated[Session, Depends(get_db)],
     date_from: date | None = None,
@@ -103,6 +103,7 @@ def list_vacuum_batches(
     pump_code: int | None = None,
     limit: int = Query(default=100, ge=1, le=500),
 ) -> list[VacuumBatchOut]:
+    resolve_duc1_workshop(db, actor)
     stmt = select(VacuumBatch).order_by(VacuumBatch.started_at.desc(), VacuumBatch.id.desc())
     if date_from is not None:
         start_dt = datetime.combine(date_from, time.min, tzinfo=VN_TZ)
@@ -122,12 +123,13 @@ def list_vacuum_batches(
 @router.get("/batches/{batch_id}", response_model=VacuumBatchDetailOut)
 def get_vacuum_batch_detail(
     batch_id: int,
-    _: Annotated[
+    actor: Annotated[
         User,
-        Depends(require_any_permission("lfc_ops.view", "reports.view_all", "reports.view_own")),
+        Depends(require_permission("lfc_ops.view")),
     ],
     db: Annotated[Session, Depends(get_db)],
 ) -> VacuumBatchDetailOut:
+    resolve_duc1_workshop(db, actor)
     batch = db.get(VacuumBatch, batch_id)
     if batch is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy mẻ chân không.")
@@ -180,12 +182,13 @@ def get_vacuum_batch_detail(
 
 @router.get("/edge-status", response_model=EdgePublicStatusOut)
 def get_edge_public_status(
-    _: Annotated[
+    actor: Annotated[
         User,
-        Depends(require_any_permission("lfc_ops.view", "reports.view_all", "reports.view_own")),
+        Depends(require_permission("lfc_ops.view")),
     ],
     db: Annotated[Session, Depends(get_db)],
 ) -> EdgePublicStatusOut:
+    resolve_duc1_workshop(db, actor)
     cfg = get_or_create_edge_config(db)
     db.commit()
     out = serialize_edge_config(cfg)
@@ -303,7 +306,7 @@ def sync_shift_from_thingsboard_endpoint(
     payload: ThingsBoardShiftSyncIn,
     actor: Annotated[
         User,
-        Depends(require_any_permission("lfc_ops.operate", "reports.create_edit_own_24h")),
+        Depends(require_permission("lfc_ops.operate")),
     ],
     db: Annotated[Session, Depends(get_db)],
 ) -> ThingsBoardShiftSyncOut:

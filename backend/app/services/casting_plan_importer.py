@@ -197,7 +197,12 @@ def preview_casting_plan_excel(
     file_bytes: bytes,
     sheet_name: str | None = None,
 ) -> dict[str, Any]:
-    wb = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True)
+    if not file_bytes:
+        raise ValueError("Tệp Excel trống.")
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True)
+    except Exception as exc:
+        raise ValueError("Không đọc được tệp Excel (.xlsx) — tệp bị hỏng hoặc sai định dạng.") from exc
     sheet_names = list(wb.sheetnames)
     if not sheet_names:
         raise ValueError("File Excel không có sheet nào.")

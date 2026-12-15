@@ -1,54 +1,171 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 /* ==========================================================================
-   VICO QMS — ENTERPRISE OS DESIGN SYSTEM (XBuddy Visual Alignment)
+   VICO QMS — ENTERPRISE OS DESIGN SYSTEM v2.0 (Light + Dark Tokens)
    Font: Inter (UI & KPI Numerals) + JetBrains Mono (Keycaps & Tech Codes)
-   Palette: Indigo-Violet (#4F46E5) · Charcoal-Navy Sidebar (#1B2335) · Crisp White (#FFFFFF) on #F8F9FB
    ========================================================================== */
+@theme inline {
+  --color-vico-canvas: var(--vico-bg-canvas);
+  --color-vico-surface: var(--vico-bg-surface);
+  --color-vico-elevated: var(--vico-bg-elevated);
+  --color-vico-muted: var(--vico-bg-muted);
+  --color-vico-sidebar: var(--vico-sidebar-bg);
+  --color-vico-text: var(--vico-text-primary);
+  --color-vico-text-secondary: var(--vico-text-secondary);
+  --color-vico-text-muted: var(--vico-text-muted);
+  --color-vico-border: var(--vico-border);
+  --color-vico-primary: var(--vico-primary);
+  --color-vico-danger: var(--vico-danger);
+  --color-vico-warning: var(--vico-warning);
+  --color-vico-success: var(--vico-success);
+  --color-vico-info: var(--vico-info);
+}
+
 :root {
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* Light Mode — Clean Enterprise SaaS (XBuddy Palette) */
-  --color-primary: #4f46e5;
-  --color-primary-hover: #4338ca;
-  --color-secondary: #6366f1;
-  --color-sidebar: #1b2335;
-  --color-sidebar-darker: #151c2b;
-  --color-background: #f8f9fb;
-  --color-surface: #ffffff;
-  --color-surface-elevated: #f9fafb;
-  --color-muted: #f2f4f7;
-  --color-foreground: #101828;
-  --color-muted-foreground: #667085;
-  --color-border: #eaecf0;
-  --color-destructive: #d92d20;
-  --color-success: #16a34a;
-  --color-ring: #4f46e5;
+  /* VICO QMS v2.0 Light Tokens (WCAG AA/AAA Contrast) */
+  --vico-bg-canvas: #F4F6F9;
+  --vico-bg-surface: #FFFFFF;
+  --vico-bg-elevated: #F8FAFC;
+  --vico-bg-muted: #F1F5F9;
+  --vico-sidebar-bg: #1B2335;
+  --vico-sidebar-darker: #151C2B;
+  --vico-sidebar-border: #263044;
+
+  --vico-text-primary: #0F172A;
+  --vico-text-secondary: #334155;
+  --vico-text-muted: #475569;
+
+  --vico-border: #E2E8F0;
+  --vico-border-strong: #CBD5E1;
+
+  --vico-primary: #4338CA;
+  --vico-primary-hover: #3730A3;
+  --vico-primary-soft: #EEF2FF;
+  --vico-primary-text: #3730A3;
+
+  --vico-danger: #DC2626;
+  --vico-danger-hover: #B91C1C;
+  --vico-danger-soft: #FEF2F2;
+  --vico-danger-text: #991B1B;
+
+  --vico-warning: #D97706;
+  --vico-warning-soft: #FFFBEB;
+  --vico-warning-text: #92400E;
+
+  --vico-success: #15803D;
+  --vico-success-soft: #F0FDF4;
+  --vico-success-text: #166534;
+
+  --vico-info: #0369A1;
+  --vico-info-soft: #F0F9FF;
+  --vico-info-text: #075985;
+
+  /* Status & KPI Strip Tokens */
+  --vico-strip-primary: #4338CA;
+  --vico-strip-success: #16A34A;
+  --vico-strip-warning: #D97706;
+  --vico-strip-danger: #DC2626;
+  --vico-strip-info: #0284C7;
+  --vico-strip-neutral: #64748B;
+
+  --vico-ring: #4338CA;
+  --vico-shadow-sm: 0 1px 2px 0 rgba(15, 23, 42, 0.05);
+  --vico-shadow-md: 0 8px 20px -4px rgba(15, 23, 42, 0.1), 0 2px 6px -2px rgba(15, 23, 42, 0.05);
+
+  /* Backward-compatible semantic aliases */
+  --color-primary: var(--vico-primary);
+  --color-primary-hover: var(--vico-primary-hover);
+  --color-secondary: #6366F1;
+  --color-sidebar: var(--vico-sidebar-bg);
+  --color-sidebar-darker: var(--vico-sidebar-darker);
+  --color-background: var(--vico-bg-canvas);
+  --color-surface: var(--vico-bg-surface);
+  --color-surface-elevated: var(--vico-bg-elevated);
+  --color-muted: var(--vico-bg-muted);
+  --color-foreground: var(--vico-text-primary);
+  --color-muted-foreground: var(--vico-text-muted);
+  --color-border: var(--vico-border);
+  --color-destructive: var(--vico-danger);
+  --color-success: var(--vico-success);
+  --color-ring: var(--vico-ring);
 }
 
 html.dark {
-  --color-primary: #818cf8;
-  --color-primary-hover: #a5b4fc;
-  --color-secondary: #818cf8;
-  --color-sidebar: #141416;
-  --color-sidebar-darker: #111113;
-  --color-background: #0a0a0a;
-  --color-surface: #18181b;
-  --color-surface-elevated: #202024;
-  --color-muted: #202024;
-  --color-foreground: #f4f4f5;
-  --color-muted-foreground: #a1a1aa;
-  --color-border: #2e2e33;
-  --color-destructive: #f87171;
-  --color-success: #34d399;
-  --color-ring: #818cf8;
+  --vico-bg-canvas: #0D1117;
+  --vico-bg-surface: #161B22;
+  --vico-bg-elevated: #1C2128;
+  --vico-bg-muted: #21262D;
+  --vico-sidebar-bg: #11161D;
+  --vico-sidebar-darker: #0B0F14;
+  --vico-sidebar-border: #30363D;
+
+  --vico-text-primary: #F1F5F9;
+  --vico-text-secondary: #CBD5E1;
+  --vico-text-muted: #94A3B8;
+
+  --vico-border: #30363D;
+  --vico-border-strong: #484F58;
+
+  --vico-primary: #6366F1;
+  --vico-primary-hover: #818CF8;
+  --vico-primary-soft: rgba(99, 102, 241, 0.16);
+  --vico-primary-text: #A5B4FC;
+
+  --vico-danger: #F87171;
+  --vico-danger-hover: #EF4444;
+  --vico-danger-soft: rgba(248, 113, 113, 0.16);
+  --vico-danger-text: #FCA5A5;
+
+  --vico-warning: #FBBF24;
+  --vico-warning-soft: rgba(251, 191, 36, 0.16);
+  --vico-warning-text: #FDE68A;
+
+  --vico-success: #34D399;
+  --vico-success-soft: rgba(52, 211, 153, 0.16);
+  --vico-success-text: #6EE7B7;
+
+  --vico-info: #38BDF8;
+  --vico-info-soft: rgba(56, 189, 248, 0.16);
+  --vico-info-text: #7DD3FC;
+
+  /* Status & KPI Strip Tokens (Dark) */
+  --vico-strip-primary: #818CF8;
+  --vico-strip-success: #34D399;
+  --vico-strip-warning: #FBBF24;
+  --vico-strip-danger: #F87171;
+  --vico-strip-info: #38BDF8;
+  --vico-strip-neutral: #94A3B8;
+
+  --vico-ring: #818CF8;
+  --vico-shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.35);
+  --vico-shadow-md: 0 10px 28px -4px rgba(0, 0, 0, 0.55);
+
+  --color-primary: var(--vico-primary);
+  --color-primary-hover: var(--vico-primary-hover);
+  --color-secondary: #818CF8;
+  --color-sidebar: var(--vico-sidebar-bg);
+  --color-sidebar-darker: var(--vico-sidebar-darker);
+  --color-background: var(--vico-bg-canvas);
+  --color-surface: var(--vico-bg-surface);
+  --color-surface-elevated: var(--vico-bg-elevated);
+  --color-muted: var(--vico-bg-muted);
+  --color-foreground: var(--vico-text-primary);
+  --color-muted-foreground: var(--vico-text-muted);
+  --color-border: var(--vico-border);
+  --color-destructive: var(--vico-danger);
+  --color-success: var(--vico-success);
+  --color-ring: var(--vico-ring);
+
   color-scheme: dark;
 }
 
 html.dark body {
-  background-color: #0a0a0a;
-  color: #f4f4f5;
+  background-color: var(--vico-bg-canvas);
+  color: var(--vico-text-primary);
 }
 
 html,
@@ -59,12 +176,76 @@ body {
 
 body {
   font-family: var(--font-sans);
-  background-color: var(--color-background);
-  color: var(--color-foreground);
+  background-color: var(--vico-bg-canvas);
+  color: var(--vico-text-primary);
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+/* ==========================================================================
+   4-Tier Button Hierarchy (VICO QMS v2.0)
+   ========================================================================== */
+.vico-btn-primary {
+  background-color: var(--vico-primary);
+  color: #ffffff;
+  border: 1px solid transparent;
+  box-shadow: var(--vico-shadow-sm);
+  transition: background-color 150ms ease, opacity 150ms ease, box-shadow 150ms ease;
+}
+.vico-btn-primary:hover:not(:disabled) {
+  background-color: var(--vico-primary-hover);
+}
+.vico-btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.vico-btn-secondary {
+  background-color: var(--vico-bg-surface);
+  color: var(--vico-text-primary);
+  border: 1px solid var(--vico-border-strong);
+  transition: background-color 150ms ease, border-color 150ms ease, opacity 150ms ease;
+}
+.vico-btn-secondary:hover:not(:disabled) {
+  background-color: var(--vico-bg-muted);
+}
+.vico-btn-secondary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.vico-btn-tonal {
+  background-color: var(--vico-primary-soft);
+  color: var(--vico-primary-text);
+  border: 1px solid transparent;
+  transition: background-color 150ms ease, opacity 150ms ease;
+}
+.vico-btn-tonal:hover:not(:disabled) {
+  filter: brightness(0.95);
+}
+html.dark .vico-btn-tonal:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+.vico-btn-tonal:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.vico-btn-destructive {
+  background-color: #DC2626;
+  color: #ffffff;
+  border: 1px solid transparent;
+  box-shadow: var(--vico-shadow-sm);
+  transition: background-color 150ms ease, opacity 150ms ease;
+}
+.vico-btn-destructive:hover:not(:disabled) {
+  background-color: #B91C1C;
+}
+.vico-btn-destructive:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .no-scrollbar {
@@ -83,9 +264,44 @@ body {
     font-size: 16px !important;
   }
 
-  .vico-theme-scope table th.sticky.right-0,
-  .vico-theme-scope table td.sticky.right-0 {
+  .vico-legacy-dark table th.sticky.right-0,
+  .vico-legacy-dark table td.sticky.right-0 {
     position: static !important;
+  }
+}
+
+/* Điện thoại (< 768px): vùng chạm tối thiểu 44px & ô chọn không tràn khung.
+   Đặt trong layer base để utility (min-h-*, w-*, max-w-*) của từng màn hình vẫn ghi đè được. */
+@layer base {
+  @media (max-width: 767px) {
+    button:not(.vico-hit):not([role="switch"]),
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+    select {
+      min-height: 44px;
+    }
+
+    /* <select> tự giãn theo option dài nhất -> ép co theo khung chứa */
+    select {
+      min-width: 0;
+      max-width: 100%;
+    }
+    div:has(> select),
+    div:has(> div > select) {
+      min-width: 0;
+      max-width: 100%;
+    }
+  }
+}
+
+/* Nút dạng chữ / nhãn nhỏ nằm trong dòng: giữ kích thước hiển thị, nới vùng chạm theo chiều dọc */
+@media (max-width: 767px) {
+  .vico-hit {
+    position: relative;
+  }
+  .vico-hit::after {
+    content: "";
+    position: absolute;
+    inset: -12px -4px;
   }
 }
 
@@ -113,7 +329,7 @@ input:focus-visible,
 select:focus-visible,
 textarea:focus-visible,
 [tabindex]:focus-visible {
-  outline: 2px solid var(--color-ring);
+  outline: 2px solid var(--vico-ring);
   outline-offset: 2px;
 }
 
@@ -146,520 +362,589 @@ textarea:focus-visible,
 }
 
 /* ==========================================================================
-   Chuẩn hóa sắc thái Thẻ, Bảng & Nút hành động chính theo XBuddy trên toàn App
+   Print Isolation (.vico-print-paper & @media print)
    ========================================================================== */
-html:not(.dark) .vico-theme-scope .border-slate-200 {
+.vico-print-paper {
+  background-color: #ffffff !important;
+  color: #000000 !important;
+  color-scheme: light;
+}
+.vico-print-paper [class~="bg-white"] {
+  background-color: #ffffff !important;
+  color: #000000 !important;
+}
+
+@media print {
+  header,
+  aside,
+  nav[aria-label="Điều hướng nhanh di động"],
+  .vico-no-print {
+    display: none !important;
+  }
+
+  html,
+  body,
+  html.dark,
+  html.dark body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    color-scheme: light !important;
+  }
+
+  .vico-print-paper,
+  .vico-print-paper * {
+    background-color: #ffffff !important;
+    color: #000000 !important;
+    border-color: #000000 !important;
+    box-shadow: none !important;
+  }
+
+  .vico-print-paper {
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+}
+
+/* ==========================================================================
+   Lớp tương thích chuyển tiếp cho các page legacy chưa migrate sang v2.0
+   (.vico-legacy-dark & .vico-keep-surface)
+   ========================================================================== */
+html:not(.dark) .vico-legacy-dark .border-slate-200 {
   border-color: #eaecf0;
 }
 
-html:not(.dark) .vico-theme-scope .border-slate-300 {
+html:not(.dark) .vico-legacy-dark .border-slate-300 {
   border-color: #d0d5dd;
 }
 
 /* Chuyển các nút hành động chính cũ (bg-orange-600) sang Indigo #4F46E5 chuẩn XBuddy */
-.vico-theme-scope .bg-orange-600 {
+.vico-legacy-dark .bg-orange-600 {
   background-color: #4f46e5 !important;
 }
-.vico-theme-scope .bg-orange-600:hover,
-.vico-theme-scope .hover\:bg-orange-700:hover {
+.vico-legacy-dark .bg-orange-600:hover,
+.vico-legacy-dark .hover\:bg-orange-700:hover {
   background-color: #4338ca !important;
 }
-.vico-theme-scope .text-orange-600 {
+.vico-legacy-dark .text-orange-600 {
   color: #4f46e5 !important;
 }
-.vico-theme-scope .bg-orange-50 {
+.vico-legacy-dark .bg-orange-50 {
   background-color: #eef2ff !important;
 }
-.vico-theme-scope .border-orange-200,
-.vico-theme-scope .border-orange-300 {
+.vico-legacy-dark .border-orange-200,
+.vico-legacy-dark .border-orange-300 {
   border-color: #c7d2fe !important;
 }
-.vico-theme-scope .text-orange-950,
-.vico-theme-scope .text-orange-900,
-.vico-theme-scope .text-orange-800 {
+.vico-legacy-dark .text-orange-950,
+.vico-legacy-dark .text-orange-900,
+.vico-legacy-dark .text-orange-800 {
   color: #312e81 !important;
 }
 
-/* ==========================================================================
-   Đồng bộ Dark Mode toàn cục — Nền đen #0A0A0A, Thẻ xám #18181B tách viền rõ
-   ========================================================================== */
-html.dark .vico-theme-scope {
-  color: #f4f4f5;
+/* Đồng bộ Dark Mode chuyển tiếp cho trang legacy */
+html.dark .vico-legacy-dark {
+  color: var(--vico-text-primary);
 }
 
-/* 1. Nền trắng & nền trung tính sáng -> thẻ xám đậm tách bạch trên nền đen */
-html.dark .vico-theme-scope [class~="bg-white"]:not(.vico-keep-surface),
-html.dark .vico-theme-scope [class*="bg-white/"]:not(.vico-keep-surface) {
-  background-color: #18181b !important;
-  color: #f4f4f5;
+/* 1. Nền trắng & nền trung tính sáng -> thẻ tối tách bạch */
+html.dark .vico-legacy-dark [class~="bg-white"]:not(.vico-keep-surface),
+html.dark .vico-legacy-dark [class*="bg-white/"]:not(.vico-keep-surface) {
+  background-color: #161b22 !important;
+  color: #f1f5f9;
 }
 
-html.dark .vico-theme-scope [class~="bg-[#F8F9FB]"] {
-  background-color: #111113 !important;
+html.dark .vico-legacy-dark [class~="bg-[#F8F9FB]"] {
+  background-color: #0d1117 !important;
 }
 
-html.dark .vico-theme-scope [class~="bg-[#F9FAFB]"],
-html.dark .vico-theme-scope [class*="bg-[#F9FAFB]/"],
-html.dark .vico-theme-scope [class~="bg-[#F2F4F7]"],
-html.dark .vico-theme-scope [class~="bg-slate-50"]:not(.vico-keep-surface),
-html.dark .vico-theme-scope [class*="bg-slate-50/"]:not(.vico-keep-surface),
-html.dark .vico-theme-scope [class~="bg-slate-100"]:not(.vico-keep-surface),
-html.dark .vico-theme-scope [class*="bg-slate-100/"]:not(.vico-keep-surface) {
-  background-color: #202024 !important;
+html.dark .vico-legacy-dark [class~="bg-[#F9FAFB]"],
+html.dark .vico-legacy-dark [class*="bg-[#F9FAFB]/"],
+html.dark .vico-legacy-dark [class~="bg-[#F2F4F7]"],
+html.dark .vico-legacy-dark [class~="bg-slate-50"]:not(.vico-keep-surface),
+html.dark .vico-legacy-dark [class*="bg-slate-50/"]:not(.vico-keep-surface),
+html.dark .vico-legacy-dark [class~="bg-slate-100"]:not(.vico-keep-surface),
+html.dark .vico-legacy-dark [class*="bg-slate-100/"]:not(.vico-keep-surface) {
+  background-color: #1c2128 !important;
 }
 
-/* 2. Thẻ màu nhạt (-50 & hex pastel) -> nền thẻ xám trung tính #18181B + viền màu nổi bật */
-html.dark .vico-theme-scope [class~="bg-[#FFFDF5]"],
-html.dark .vico-theme-scope [class~="bg-[#FFFAEB]"],
-html.dark .vico-theme-scope [class~="bg-amber-50"],
-html.dark .vico-theme-scope [class*="bg-amber-50/"],
-html.dark .vico-theme-scope [class~="bg-yellow-50"],
-html.dark .vico-theme-scope [class*="bg-yellow-50/"] {
-  background-color: #18181b !important;
+/* 2. Thẻ màu nhạt (-50 & hex pastel) -> nền thẻ tối + viền màu nổi bật */
+html.dark .vico-legacy-dark [class~="bg-[#FFFDF5]"],
+html.dark .vico-legacy-dark [class~="bg-[#FFFAEB]"],
+html.dark .vico-legacy-dark [class~="bg-amber-50"],
+html.dark .vico-legacy-dark [class*="bg-amber-50/"],
+html.dark .vico-legacy-dark [class~="bg-yellow-50"],
+html.dark .vico-legacy-dark [class*="bg-yellow-50/"] {
+  background-color: #161b22 !important;
   border-color: rgba(251, 191, 36, 0.45) !important;
 }
 
-html.dark .vico-theme-scope [class~="bg-[#FFF6ED]"] {
-  background-color: #18181b !important;
+html.dark .vico-legacy-dark [class~="bg-[#FFF6ED]"] {
+  background-color: #161b22 !important;
   border-color: rgba(251, 146, 60, 0.45) !important;
 }
 
-html.dark .vico-theme-scope [class~="bg-[#FFF8F8]"],
-html.dark .vico-theme-scope [class~="bg-[#FEF3F2]"],
-html.dark .vico-theme-scope [class~="bg-rose-50"],
-html.dark .vico-theme-scope [class*="bg-rose-50/"],
-html.dark .vico-theme-scope [class~="bg-red-50"],
-html.dark .vico-theme-scope [class*="bg-red-50/"] {
-  background-color: #18181b !important;
+html.dark .vico-legacy-dark [class~="bg-[#FFF8F8]"],
+html.dark .vico-legacy-dark [class~="bg-[#FEF3F2]"],
+html.dark .vico-legacy-dark [class~="bg-rose-50"],
+html.dark .vico-legacy-dark [class*="bg-rose-50/"],
+html.dark .vico-legacy-dark [class~="bg-red-50"],
+html.dark .vico-legacy-dark [class*="bg-red-50/"] {
+  background-color: #161b22 !important;
   border-color: rgba(248, 113, 113, 0.45) !important;
 }
 
-html.dark .vico-theme-scope [class~="bg-[#F8FAFF]"] {
+html.dark .vico-legacy-dark [class~="bg-[#F8FAFF]"] {
   background-color: #111827 !important;
 }
 
-html.dark .vico-theme-scope [class~="bg-[#FFF9F5]"] {
+html.dark .vico-legacy-dark [class~="bg-[#FFF9F5]"] {
   background-color: #1c1410 !important;
 }
 
-html.dark .vico-theme-scope [class~="bg-[#EFF4FF]"] {
+html.dark .vico-legacy-dark [class~="bg-[#EFF4FF]"] {
   background-color: rgba(59, 130, 246, 0.16) !important;
   border-color: rgba(96, 165, 250, 0.38) !important;
 }
 
-html.dark .vico-theme-scope [class~="bg-[#FFF7ED]"] {
+html.dark .vico-legacy-dark [class~="bg-[#FFF7ED]"] {
   background-color: rgba(251, 146, 60, 0.16) !important;
   border-color: rgba(251, 146, 60, 0.38) !important;
 }
 
-html.dark .vico-theme-scope [class~="bg-[#EEF2FF]"],
-html.dark .vico-theme-scope [class*="bg-[#EEF2FF]/"],
-html.dark .vico-theme-scope [class~="bg-indigo-50"],
-html.dark .vico-theme-scope [class*="bg-indigo-50/"],
-html.dark .vico-theme-scope [class~="bg-blue-50"],
-html.dark .vico-theme-scope [class*="bg-blue-50/"],
-html.dark .vico-theme-scope [class~="bg-sky-50"],
-html.dark .vico-theme-scope [class*="bg-sky-50/"],
-html.dark .vico-theme-scope [class~="bg-orange-50"],
-html.dark .vico-theme-scope [class*="bg-orange-50/"] {
-  background-color: #18181b !important;
+html.dark .vico-legacy-dark [class~="bg-[#EEF2FF]"],
+html.dark .vico-legacy-dark [class*="bg-[#EEF2FF]/"],
+html.dark .vico-legacy-dark [class~="bg-indigo-50"],
+html.dark .vico-legacy-dark [class*="bg-indigo-50/"],
+html.dark .vico-legacy-dark [class~="bg-blue-50"],
+html.dark .vico-legacy-dark [class*="bg-blue-50/"],
+html.dark .vico-legacy-dark [class~="bg-sky-50"],
+html.dark .vico-legacy-dark [class*="bg-sky-50/"],
+html.dark .vico-legacy-dark [class~="bg-orange-50"],
+html.dark .vico-legacy-dark [class*="bg-orange-50/"] {
+  background-color: #161b22 !important;
   border-color: rgba(129, 140, 248, 0.45) !important;
 }
 
-html.dark .vico-theme-scope [class~="bg-[#ECFDF3]"],
-html.dark .vico-theme-scope [class~="bg-emerald-50"],
-html.dark .vico-theme-scope [class*="bg-emerald-50/"],
-html.dark .vico-theme-scope [class~="bg-green-50"],
-html.dark .vico-theme-scope [class*="bg-green-50/"] {
-  background-color: #18181b !important;
+html.dark .vico-legacy-dark [class~="bg-[#ECFDF3]"],
+html.dark .vico-legacy-dark [class~="bg-emerald-50"],
+html.dark .vico-legacy-dark [class*="bg-emerald-50/"],
+html.dark .vico-legacy-dark [class~="bg-green-50"],
+html.dark .vico-legacy-dark [class*="bg-green-50/"] {
+  background-color: #161b22 !important;
   border-color: rgba(52, 211, 153, 0.45) !important;
 }
 
-html.dark .vico-theme-scope [class~="bg-[#F9F5FF]"],
-html.dark .vico-theme-scope [class~="bg-purple-50"],
-html.dark .vico-theme-scope [class*="bg-purple-50/"],
-html.dark .vico-theme-scope [class~="bg-violet-50"],
-html.dark .vico-theme-scope [class*="bg-violet-50/"] {
-  background-color: #18181b !important;
+html.dark .vico-legacy-dark [class~="bg-[#F9F5FF]"],
+html.dark .vico-legacy-dark [class~="bg-purple-50"],
+html.dark .vico-legacy-dark [class*="bg-purple-50/"],
+html.dark .vico-legacy-dark [class~="bg-violet-50"],
+html.dark .vico-legacy-dark [class*="bg-violet-50/"] {
+  background-color: #161b22 !important;
   border-color: rgba(192, 132, 252, 0.45) !important;
 }
 
-/* 3. Badge / Pill (-100, -200) -> nền màu đậm nhẹ vừa đọc, viền rõ */
-html.dark .vico-theme-scope [class~="bg-amber-100"],
-html.dark .vico-theme-scope [class*="bg-amber-100/"],
-html.dark .vico-theme-scope [class~="bg-amber-200"],
-html.dark .vico-theme-scope [class~="bg-orange-100"],
-html.dark .vico-theme-scope [class~="bg-orange-200"],
-html.dark .vico-theme-scope [class~="bg-yellow-100"],
-html.dark .vico-theme-scope [class~="bg-yellow-200"] {
+/* 3. Badge / Pill (-100, -200) */
+html.dark .vico-legacy-dark [class~="bg-amber-100"],
+html.dark .vico-legacy-dark [class*="bg-amber-100/"],
+html.dark .vico-legacy-dark [class~="bg-amber-200"],
+html.dark .vico-legacy-dark [class~="bg-orange-100"],
+html.dark .vico-legacy-dark [class~="bg-orange-200"],
+html.dark .vico-legacy-dark [class~="bg-yellow-100"],
+html.dark .vico-legacy-dark [class~="bg-yellow-200"] {
   background-color: rgba(251, 191, 36, 0.16) !important;
   border-color: rgba(251, 191, 36, 0.35) !important;
 }
 
-html.dark .vico-theme-scope [class~="bg-rose-100"],
-html.dark .vico-theme-scope [class*="bg-rose-100/"],
-html.dark .vico-theme-scope [class~="bg-rose-200"],
-html.dark .vico-theme-scope [class~="bg-red-100"],
-html.dark .vico-theme-scope [class~="bg-red-200"] {
+html.dark .vico-legacy-dark [class~="bg-rose-100"],
+html.dark .vico-legacy-dark [class*="bg-rose-100/"],
+html.dark .vico-legacy-dark [class~="bg-rose-200"],
+html.dark .vico-legacy-dark [class~="bg-red-100"],
+html.dark .vico-legacy-dark [class~="bg-red-200"] {
   background-color: rgba(248, 113, 113, 0.16) !important;
   border-color: rgba(248, 113, 113, 0.35) !important;
 }
 
-html.dark .vico-theme-scope [class~="bg-indigo-100"],
-html.dark .vico-theme-scope [class*="bg-indigo-100/"],
-html.dark .vico-theme-scope [class~="bg-indigo-200"],
-html.dark .vico-theme-scope [class~="bg-blue-100"],
-html.dark .vico-theme-scope [class*="bg-blue-100/"],
-html.dark .vico-theme-scope [class~="bg-blue-200"],
-html.dark .vico-theme-scope [class~="bg-sky-100"],
-html.dark .vico-theme-scope [class~="bg-sky-200"] {
+html.dark .vico-legacy-dark [class~="bg-indigo-100"],
+html.dark .vico-legacy-dark [class*="bg-indigo-100/"],
+html.dark .vico-legacy-dark [class~="bg-indigo-200"],
+html.dark .vico-legacy-dark [class~="bg-blue-100"],
+html.dark .vico-legacy-dark [class*="bg-blue-100/"],
+html.dark .vico-legacy-dark [class~="bg-blue-200"],
+html.dark .vico-legacy-dark [class~="bg-sky-100"],
+html.dark .vico-legacy-dark [class~="bg-sky-200"] {
   background-color: rgba(129, 140, 248, 0.16) !important;
   border-color: rgba(129, 140, 248, 0.35) !important;
 }
 
-html.dark .vico-theme-scope [class~="bg-emerald-100"],
-html.dark .vico-theme-scope [class*="bg-emerald-100/"],
-html.dark .vico-theme-scope [class~="bg-emerald-200"],
-html.dark .vico-theme-scope [class~="bg-green-100"],
-html.dark .vico-theme-scope [class~="bg-green-200"] {
+html.dark .vico-legacy-dark [class~="bg-emerald-100"],
+html.dark .vico-legacy-dark [class*="bg-emerald-100/"],
+html.dark .vico-legacy-dark [class~="bg-emerald-200"],
+html.dark .vico-legacy-dark [class~="bg-green-100"],
+html.dark .vico-legacy-dark [class~="bg-green-200"] {
   background-color: rgba(52, 211, 153, 0.16) !important;
   border-color: rgba(52, 211, 153, 0.35) !important;
 }
 
-html.dark .vico-theme-scope [class~="bg-purple-100"],
-html.dark .vico-theme-scope [class*="bg-purple-100/"],
-html.dark .vico-theme-scope [class~="bg-purple-200"],
-html.dark .vico-theme-scope [class~="bg-violet-100"],
-html.dark .vico-theme-scope [class~="bg-violet-200"] {
+html.dark .vico-legacy-dark [class~="bg-purple-100"],
+html.dark .vico-legacy-dark [class*="bg-purple-100/"],
+html.dark .vico-legacy-dark [class~="bg-purple-200"],
+html.dark .vico-legacy-dark [class~="bg-violet-100"],
+html.dark .vico-legacy-dark [class~="bg-violet-200"] {
   background-color: rgba(192, 132, 252, 0.16) !important;
   border-color: rgba(192, 132, 252, 0.35) !important;
 }
 
 /* 4. Trạng thái Hover trung tính & màu */
-html.dark .vico-theme-scope [class~="hover:bg-white"]:hover,
-html.dark .vico-theme-scope [class~="hover:bg-[#F9FAFB]"]:hover,
-html.dark .vico-theme-scope [class*="hover:bg-[#F9FAFB]/"]:hover,
-html.dark .vico-theme-scope [class~="hover:bg-[#F2F4F7]"]:hover,
-html.dark .vico-theme-scope [class~="hover:bg-slate-50"]:hover,
-html.dark .vico-theme-scope [class*="hover:bg-slate-50/"]:hover,
-html.dark .vico-theme-scope [class~="hover:bg-slate-100"]:hover,
-html.dark .vico-theme-scope [class~="hover:bg-slate-200"]:hover {
-  background-color: #27272c !important;
+html.dark .vico-legacy-dark [class~="hover:bg-white"]:hover,
+html.dark .vico-legacy-dark [class~="hover:bg-[#F9FAFB]"]:hover,
+html.dark .vico-legacy-dark [class*="hover:bg-[#F9FAFB]/"]:hover,
+html.dark .vico-legacy-dark [class~="hover:bg-[#F2F4F7]"]:hover,
+html.dark .vico-legacy-dark [class~="hover:bg-slate-50"]:hover,
+html.dark .vico-legacy-dark [class*="hover:bg-slate-50/"]:hover,
+html.dark .vico-legacy-dark [class~="hover:bg-slate-100"]:hover,
+html.dark .vico-legacy-dark [class~="hover:bg-slate-200"]:hover {
+  background-color: #21262d !important;
 }
 
-html.dark .vico-theme-scope [class~="hover:bg-[#EEF2FF]"]:hover,
-html.dark .vico-theme-scope [class~="hover:bg-[#E0E7FF]"]:hover,
-html.dark .vico-theme-scope [class~="hover:bg-indigo-50"]:hover,
-html.dark .vico-theme-scope [class~="hover:bg-indigo-100"]:hover,
-html.dark .vico-theme-scope [class*="hover:bg-indigo-100/"]:hover,
-html.dark .vico-theme-scope [class~="hover:bg-blue-100"]:hover,
-html.dark .vico-theme-scope [class*="hover:bg-blue-100/"]:hover,
-html.dark .vico-theme-scope [class~="hover:bg-orange-100"]:hover,
-html.dark .vico-theme-scope [class~="hover:bg-orange-200"]:hover {
+html.dark .vico-legacy-dark [class~="hover:bg-[#EEF2FF]"]:hover,
+html.dark .vico-legacy-dark [class~="hover:bg-[#E0E7FF]"]:hover,
+html.dark .vico-legacy-dark [class~="hover:bg-indigo-50"]:hover,
+html.dark .vico-legacy-dark [class~="hover:bg-indigo-100"]:hover,
+html.dark .vico-legacy-dark [class*="hover:bg-indigo-100/"]:hover,
+html.dark .vico-legacy-dark [class~="hover:bg-blue-100"]:hover,
+html.dark .vico-legacy-dark [class*="hover:bg-blue-100/"]:hover,
+html.dark .vico-legacy-dark [class~="hover:bg-orange-100"]:hover,
+html.dark .vico-legacy-dark [class~="hover:bg-orange-200"]:hover {
   background-color: rgba(129, 140, 248, 0.22) !important;
 }
 
-html.dark .vico-theme-scope [class~="hover:bg-[#E0EAFF]"]:hover {
+html.dark .vico-legacy-dark [class~="hover:bg-[#E0EAFF]"]:hover {
   background-color: rgba(96, 165, 250, 0.26) !important;
 }
 
-html.dark .vico-theme-scope [class~="hover:bg-[#FEE4E2]"]:hover,
-html.dark .vico-theme-scope [class~="hover:bg-rose-50"]:hover,
-html.dark .vico-theme-scope [class~="hover:bg-rose-100"]:hover,
-html.dark .vico-theme-scope [class~="hover:bg-rose-200"]:hover {
+html.dark .vico-legacy-dark [class~="hover:bg-[#FEE4E2]"]:hover,
+html.dark .vico-legacy-dark [class~="hover:bg-rose-50"]:hover,
+html.dark .vico-legacy-dark [class~="hover:bg-rose-100"]:hover,
+html.dark .vico-legacy-dark [class~="hover:bg-rose-200"]:hover {
   background-color: rgba(248, 113, 113, 0.22) !important;
 }
 
-html.dark .vico-theme-scope [class~="hover:bg-[#FEF0C7]"]:hover,
-html.dark .vico-theme-scope [class~="hover:bg-amber-50"]:hover,
-html.dark .vico-theme-scope [class~="hover:bg-amber-100"]:hover,
-html.dark .vico-theme-scope [class*="hover:bg-amber-100/"]:hover,
-html.dark .vico-theme-scope [class~="hover:bg-amber-200"]:hover {
+html.dark .vico-legacy-dark [class~="hover:bg-[#FEF0C7]"]:hover,
+html.dark .vico-legacy-dark [class~="hover:bg-amber-50"]:hover,
+html.dark .vico-legacy-dark [class~="hover:bg-amber-100"]:hover,
+html.dark .vico-legacy-dark [class*="hover:bg-amber-100/"]:hover,
+html.dark .vico-legacy-dark [class~="hover:bg-amber-200"]:hover {
   background-color: rgba(251, 191, 36, 0.22) !important;
 }
 
-html.dark .vico-theme-scope [class~="hover:bg-black/5"]:hover {
+html.dark .vico-legacy-dark [class~="hover:bg-black/5"]:hover {
   background-color: rgba(255, 255, 255, 0.08) !important;
 }
 
-html.dark .vico-theme-scope [class~="hover:text-[#B42318]"]:hover {
+html.dark .vico-legacy-dark [class~="hover:text-[#B42318]"]:hover {
   color: #f87171 !important;
 }
 
-html.dark .vico-theme-scope [class~="hover:bg-emerald-50"]:hover,
-html.dark .vico-theme-scope [class~="hover:bg-emerald-100"]:hover,
-html.dark .vico-theme-scope [class*="hover:bg-emerald-100/"]:hover,
-html.dark .vico-theme-scope [class~="hover:bg-emerald-200"]:hover {
+html.dark .vico-legacy-dark [class~="hover:bg-[#D1FADF]"]:hover,
+html.dark .vico-legacy-dark [class~="hover:bg-emerald-50"]:hover,
+html.dark .vico-legacy-dark [class~="hover:bg-emerald-100"]:hover,
+html.dark .vico-legacy-dark [class*="hover:bg-emerald-100/"]:hover,
+html.dark .vico-legacy-dark [class~="hover:bg-emerald-200"]:hover {
   background-color: rgba(52, 211, 153, 0.22) !important;
 }
 
-/* 5. Viền trung tính & viền màu rõ nét tách thẻ khỏi nền đen */
-html.dark .vico-theme-scope [class~="border-[#EAECF0]"],
-html.dark .vico-theme-scope [class~="border-[#D0D5DD]"],
-html.dark .vico-theme-scope [class~="border-[#E4E7EC]"],
-html.dark .vico-theme-scope [class~="border-[#F2F4F7]"],
-html.dark .vico-theme-scope [class~="border-slate-100"],
-html.dark .vico-theme-scope [class~="border-slate-200"],
-html.dark .vico-theme-scope [class*="border-slate-200/"],
-html.dark .vico-theme-scope [class~="border-slate-300"] {
-  border-color: #2e2e33 !important;
+/* 5. Viền trung tính & viền màu rõ nét */
+html.dark .vico-legacy-dark [class~="border-[#EAECF0]"],
+html.dark .vico-legacy-dark [class~="border-[#D0D5DD]"],
+html.dark .vico-legacy-dark [class~="border-[#E4E7EC]"],
+html.dark .vico-legacy-dark [class~="border-[#F2F4F7]"],
+html.dark .vico-legacy-dark [class~="border-slate-100"],
+html.dark .vico-legacy-dark [class~="border-slate-200"],
+html.dark .vico-legacy-dark [class*="border-slate-200/"],
+html.dark .vico-legacy-dark [class~="border-slate-300"] {
+  border-color: #30363d !important;
 }
 
-html.dark .vico-theme-scope [class~="border-amber-100"],
-html.dark .vico-theme-scope [class~="border-amber-200"],
-html.dark .vico-theme-scope [class*="border-amber-200/"],
-html.dark .vico-theme-scope [class~="border-amber-300"],
-html.dark .vico-theme-scope [class~="border-[#FDE68A]"],
-html.dark .vico-theme-scope [class~="border-[#FEDF89]"] {
+html.dark .vico-legacy-dark [class~="border-amber-100"],
+html.dark .vico-legacy-dark [class~="border-amber-200"],
+html.dark .vico-legacy-dark [class*="border-amber-200/"],
+html.dark .vico-legacy-dark [class~="border-amber-300"],
+html.dark .vico-legacy-dark [class~="border-[#FDE68A]"],
+html.dark .vico-legacy-dark [class~="border-[#FEDF89]"] {
   border-color: rgba(251, 191, 36, 0.45) !important;
 }
 
-html.dark .vico-theme-scope [class~="border-rose-100"],
-html.dark .vico-theme-scope [class~="border-rose-200"],
-html.dark .vico-theme-scope [class*="border-rose-200/"],
-html.dark .vico-theme-scope [class~="border-rose-300"],
-html.dark .vico-theme-scope [class~="border-red-200"],
-html.dark .vico-theme-scope [class~="border-red-300"],
-html.dark .vico-theme-scope [class~="border-[#FECACA]"],
-html.dark .vico-theme-scope [class~="border-[#FECDCA]"] {
+html.dark .vico-legacy-dark [class~="border-rose-100"],
+html.dark .vico-legacy-dark [class~="border-rose-200"],
+html.dark .vico-legacy-dark [class*="border-rose-200/"],
+html.dark .vico-legacy-dark [class~="border-rose-300"],
+html.dark .vico-legacy-dark [class~="border-red-200"],
+html.dark .vico-legacy-dark [class~="border-red-300"],
+html.dark .vico-legacy-dark [class~="border-[#FECACA]"],
+html.dark .vico-legacy-dark [class~="border-[#FECDCA]"] {
   border-color: rgba(248, 113, 113, 0.45) !important;
 }
 
-html.dark .vico-theme-scope [class~="border-emerald-100"],
-html.dark .vico-theme-scope [class~="border-emerald-200"],
-html.dark .vico-theme-scope [class*="border-emerald-200/"],
-html.dark .vico-theme-scope [class~="border-emerald-300"],
-html.dark .vico-theme-scope [class~="border-green-200"],
-html.dark .vico-theme-scope [class~="border-green-300"],
-html.dark .vico-theme-scope [class~="border-[#ABEFC6]"],
-html.dark .vico-theme-scope [class~="border-[#D1FAE5]"] {
+html.dark .vico-legacy-dark [class~="border-emerald-100"],
+html.dark .vico-legacy-dark [class~="border-emerald-200"],
+html.dark .vico-legacy-dark [class*="border-emerald-200/"],
+html.dark .vico-legacy-dark [class~="border-emerald-300"],
+html.dark .vico-legacy-dark [class~="border-green-200"],
+html.dark .vico-legacy-dark [class~="border-green-300"],
+html.dark .vico-legacy-dark [class~="border-[#ABEFC6]"],
+html.dark .vico-legacy-dark [class~="border-[#D1FAE5]"] {
   border-color: rgba(52, 211, 153, 0.45) !important;
 }
 
-html.dark .vico-theme-scope [class~="border-indigo-100"],
-html.dark .vico-theme-scope [class~="border-indigo-200"],
-html.dark .vico-theme-scope [class*="border-indigo-200/"],
-html.dark .vico-theme-scope [class~="border-indigo-300"],
-html.dark .vico-theme-scope [class~="border-blue-100"],
-html.dark .vico-theme-scope [class~="border-blue-200"],
-html.dark .vico-theme-scope [class*="border-blue-200/"],
-html.dark .vico-theme-scope [class~="border-blue-300"],
-html.dark .vico-theme-scope [class~="border-orange-200"],
-html.dark .vico-theme-scope [class~="border-orange-300"],
-html.dark .vico-theme-scope [class~="border-[#C7D2FE]"],
-html.dark .vico-theme-scope [class~="border-[#DBEAFE]"] {
+html.dark .vico-legacy-dark [class~="border-indigo-100"],
+html.dark .vico-legacy-dark [class~="border-indigo-200"],
+html.dark .vico-legacy-dark [class*="border-indigo-200/"],
+html.dark .vico-legacy-dark [class~="border-indigo-300"],
+html.dark .vico-legacy-dark [class~="border-blue-100"],
+html.dark .vico-legacy-dark [class~="border-blue-200"],
+html.dark .vico-legacy-dark [class*="border-blue-200/"],
+html.dark .vico-legacy-dark [class~="border-blue-300"],
+html.dark .vico-legacy-dark [class~="border-orange-200"],
+html.dark .vico-legacy-dark [class~="border-orange-300"],
+html.dark .vico-legacy-dark [class~="border-[#C7D2FE]"],
+html.dark .vico-legacy-dark [class~="border-[#DBEAFE]"] {
   border-color: rgba(129, 140, 248, 0.45) !important;
 }
 
-html.dark .vico-theme-scope [class~="border-purple-100"],
-html.dark .vico-theme-scope [class~="border-purple-200"],
-html.dark .vico-theme-scope [class*="border-purple-200/"],
-html.dark .vico-theme-scope [class~="border-purple-300"],
-html.dark .vico-theme-scope [class~="border-violet-200"],
-html.dark .vico-theme-scope [class~="border-[#EDE9FE]"] {
+html.dark .vico-legacy-dark [class~="border-purple-100"],
+html.dark .vico-legacy-dark [class~="border-purple-200"],
+html.dark .vico-legacy-dark [class*="border-purple-200/"],
+html.dark .vico-legacy-dark [class~="border-purple-300"],
+html.dark .vico-legacy-dark [class~="border-violet-200"],
+html.dark .vico-legacy-dark [class~="border-[#EDE9FE]"] {
   border-color: rgba(192, 132, 252, 0.45) !important;
 }
 
-html.dark .vico-theme-scope [class~="border-[#FFEDD5]"],
-html.dark .vico-theme-scope [class~="border-[#FDE2CE]"] {
+html.dark .vico-legacy-dark [class~="border-[#FFEDD5]"],
+html.dark .vico-legacy-dark [class~="border-[#FDE2CE]"] {
   border-color: rgba(251, 146, 60, 0.45) !important;
 }
 
-html.dark .vico-theme-scope [class~="border-[#DCE7FE]"],
-html.dark .vico-theme-scope [class~="border-[#C7D7FE]"],
-html.dark .vico-theme-scope [class~="border-[#B2DDFF]"] {
+html.dark .vico-legacy-dark [class~="border-[#DCE7FE]"],
+html.dark .vico-legacy-dark [class~="border-[#C7D7FE]"],
+html.dark .vico-legacy-dark [class~="border-[#B2DDFF]"] {
   border-color: rgba(96, 165, 250, 0.4) !important;
 }
 
-html.dark .vico-theme-scope [class~="border-[#4F46E5]"] {
+html.dark .vico-legacy-dark [class~="border-[#4F46E5]"] {
   border-color: #6366f1 !important;
 }
 
-html.dark .vico-theme-scope [class*="ring-offset-"] {
-  --tw-ring-offset-color: #18181b !important;
+html.dark .vico-legacy-dark [class*="ring-offset-"] {
+  --tw-ring-offset-color: #161b22 !important;
 }
 
-html.dark .vico-theme-scope [class~="divide-[#F2F4F7]"] > :not([hidden]) ~ :not([hidden]),
-html.dark .vico-theme-scope [class~="divide-slate-100"] > :not([hidden]) ~ :not([hidden]),
-html.dark .vico-theme-scope [class~="divide-slate-200"] > :not([hidden]) ~ :not([hidden]) {
-  border-color: #26262b !important;
+html.dark .vico-legacy-dark [class~="divide-[#F2F4F7]"] > :not([hidden]) ~ :not([hidden]),
+html.dark .vico-legacy-dark [class~="divide-slate-100"] > :not([hidden]) ~ :not([hidden]),
+html.dark .vico-legacy-dark [class~="divide-slate-200"] > :not([hidden]) ~ :not([hidden]) {
+  border-color: #30363d !important;
 }
 
-/* 6. Hệ thống màu chữ có độ tương phản cao (mờ nhất >= #A1A1AA, kể cả biến thể /N) */
-html.dark .vico-theme-scope [class~="text-[#101828]"],
-html.dark .vico-theme-scope [class~="text-slate-800"],
-html.dark .vico-theme-scope [class~="text-slate-900"],
-html.dark .vico-theme-scope [class~="text-slate-950"],
-html.dark .vico-theme-scope [class~="text-black"]:not(.vico-keep-surface) {
-  color: #f4f4f5 !important;
+/* 6. Hệ thống màu chữ có độ tương phản cao (mờ nhất >= #94A3B8) */
+html.dark .vico-legacy-dark [class~="text-[#101828]"],
+html.dark .vico-legacy-dark [class~="text-slate-800"],
+html.dark .vico-legacy-dark [class~="text-slate-900"],
+html.dark .vico-legacy-dark [class~="text-slate-950"],
+html.dark .vico-legacy-dark [class~="text-black"]:not(.vico-keep-surface) {
+  color: #f1f5f9 !important;
 }
 
-html.dark .vico-theme-scope [class~="text-[#344054]"],
-html.dark .vico-theme-scope [class~="text-[#475467]"],
-html.dark .vico-theme-scope [class~="text-slate-600"],
-html.dark .vico-theme-scope [class~="text-slate-700"] {
-  color: #d4d4d8 !important;
+html.dark .vico-legacy-dark [class~="text-[#344054]"],
+html.dark .vico-legacy-dark [class~="text-[#475467]"],
+html.dark .vico-legacy-dark [class~="text-slate-600"],
+html.dark .vico-legacy-dark [class~="text-slate-700"] {
+  color: #cbd5e1 !important;
 }
 
-html.dark .vico-theme-scope [class~="text-[#667085]"],
-html.dark .vico-theme-scope [class~="text-[#98A2B3]"],
-html.dark .vico-theme-scope [class~="text-slate-400"],
-html.dark .vico-theme-scope [class*="text-slate-400/"],
-html.dark .vico-theme-scope [class~="text-slate-500"],
-html.dark .vico-theme-scope [class*="text-slate-500/"] {
-  color: #a1a1aa !important;
+html.dark .vico-legacy-dark [class~="text-[#667085]"],
+html.dark .vico-legacy-dark [class~="text-[#98A2B3]"],
+html.dark .vico-legacy-dark [class~="text-slate-400"],
+html.dark .vico-legacy-dark [class*="text-slate-400/"],
+html.dark .vico-legacy-dark [class~="text-slate-500"],
+html.dark .vico-legacy-dark [class*="text-slate-500/"] {
+  color: #94a3b8 !important;
 }
 
-html.dark .vico-theme-scope [class~="text-[#B42318]"],
-html.dark .vico-theme-scope [class~="text-[#D92D20]"],
-html.dark .vico-theme-scope [class~="text-rose-600"],
-html.dark .vico-theme-scope [class~="text-rose-700"],
-html.dark .vico-theme-scope [class*="text-rose-700/"],
-html.dark .vico-theme-scope [class~="text-rose-800"],
-html.dark .vico-theme-scope [class*="text-rose-800/"],
-html.dark .vico-theme-scope [class~="text-rose-900"],
-html.dark .vico-theme-scope [class~="text-rose-950"],
-html.dark .vico-theme-scope [class~="text-red-600"],
-html.dark .vico-theme-scope [class~="text-red-700"],
-html.dark .vico-theme-scope [class~="text-red-800"],
-html.dark .vico-theme-scope [class~="text-red-900"] {
+html.dark .vico-legacy-dark [class~="text-[#B42318]"],
+html.dark .vico-legacy-dark [class~="text-[#D92D20]"],
+html.dark .vico-legacy-dark [class~="text-rose-600"],
+html.dark .vico-legacy-dark [class~="text-rose-700"],
+html.dark .vico-legacy-dark [class*="text-rose-700/"],
+html.dark .vico-legacy-dark [class~="text-rose-800"],
+html.dark .vico-legacy-dark [class*="text-rose-800/"],
+html.dark .vico-legacy-dark [class~="text-rose-900"],
+html.dark .vico-legacy-dark [class~="text-rose-950"],
+html.dark .vico-legacy-dark [class~="text-red-600"],
+html.dark .vico-legacy-dark [class~="text-red-700"],
+html.dark .vico-legacy-dark [class~="text-red-800"],
+html.dark .vico-legacy-dark [class~="text-red-900"] {
   color: #f87171 !important;
 }
 
-html.dark .vico-theme-scope [class~="text-[#B54708]"],
-html.dark .vico-theme-scope [class~="text-[#D97706]"],
-html.dark .vico-theme-scope [class~="text-[#F79009]"],
-html.dark .vico-theme-scope [class~="text-amber-600"],
-html.dark .vico-theme-scope [class~="text-amber-700"],
-html.dark .vico-theme-scope [class*="text-amber-700/"],
-html.dark .vico-theme-scope [class~="text-amber-800"],
-html.dark .vico-theme-scope [class*="text-amber-800/"],
-html.dark .vico-theme-scope [class~="text-amber-900"],
-html.dark .vico-theme-scope [class*="text-amber-900/"],
-html.dark .vico-theme-scope [class~="text-amber-950"],
-html.dark .vico-theme-scope [class~="text-orange-700"],
-html.dark .vico-theme-scope [class~="text-orange-800"],
-html.dark .vico-theme-scope [class~="text-orange-900"],
-html.dark .vico-theme-scope [class~="text-orange-950"],
-html.dark .vico-theme-scope [class~="text-yellow-700"],
-html.dark .vico-theme-scope [class~="text-yellow-800"],
-html.dark .vico-theme-scope [class~="text-yellow-900"] {
+html.dark .vico-legacy-dark [class~="text-[#92400E]"],
+html.dark .vico-legacy-dark [class~="text-[#B45309]"],
+html.dark .vico-legacy-dark [class~="text-[#B54708]"],
+html.dark .vico-legacy-dark [class~="text-[#D97706]"],
+html.dark .vico-legacy-dark [class~="text-[#F79009]"],
+html.dark .vico-legacy-dark [class~="text-amber-600"],
+html.dark .vico-legacy-dark [class~="text-amber-700"],
+html.dark .vico-legacy-dark [class*="text-amber-700/"],
+html.dark .vico-legacy-dark [class~="text-amber-800"],
+html.dark .vico-legacy-dark [class*="text-amber-800/"],
+html.dark .vico-legacy-dark [class~="text-amber-900"],
+html.dark .vico-legacy-dark [class*="text-amber-900/"],
+html.dark .vico-legacy-dark [class~="text-amber-950"],
+html.dark .vico-legacy-dark [class~="text-orange-700"],
+html.dark .vico-legacy-dark [class~="text-orange-800"],
+html.dark .vico-legacy-dark [class~="text-orange-900"],
+html.dark .vico-legacy-dark [class~="text-orange-950"],
+html.dark .vico-legacy-dark [class~="text-yellow-700"],
+html.dark .vico-legacy-dark [class~="text-yellow-800"],
+html.dark .vico-legacy-dark [class~="text-yellow-900"] {
   color: #fbbf24 !important;
 }
 
-html.dark .vico-theme-scope [class~="text-[#027A48]"],
-html.dark .vico-theme-scope [class~="text-emerald-600"],
-html.dark .vico-theme-scope [class~="text-emerald-700"],
-html.dark .vico-theme-scope [class*="text-emerald-700/"],
-html.dark .vico-theme-scope [class~="text-emerald-800"],
-html.dark .vico-theme-scope [class*="text-emerald-800/"],
-html.dark .vico-theme-scope [class~="text-emerald-900"],
-html.dark .vico-theme-scope [class~="text-emerald-950"],
-html.dark .vico-theme-scope [class~="text-green-600"],
-html.dark .vico-theme-scope [class~="text-green-700"],
-html.dark .vico-theme-scope [class~="text-green-800"],
-html.dark .vico-theme-scope [class~="text-green-900"] {
+html.dark .vico-legacy-dark [class~="text-[#0F766E]"] {
+  color: #2dd4bf !important;
+}
+
+html.dark .vico-legacy-dark [class~="text-[#027A48]"],
+html.dark .vico-legacy-dark [class~="text-emerald-600"],
+html.dark .vico-legacy-dark [class~="text-emerald-700"],
+html.dark .vico-legacy-dark [class*="text-emerald-700/"],
+html.dark .vico-legacy-dark [class~="text-emerald-800"],
+html.dark .vico-legacy-dark [class*="text-emerald-800/"],
+html.dark .vico-legacy-dark [class~="text-emerald-900"],
+html.dark .vico-legacy-dark [class~="text-emerald-950"],
+html.dark .vico-legacy-dark [class~="text-green-600"],
+html.dark .vico-legacy-dark [class~="text-green-700"],
+html.dark .vico-legacy-dark [class~="text-green-800"],
+html.dark .vico-legacy-dark [class~="text-green-900"] {
   color: #34d399 !important;
 }
 
-html.dark .vico-theme-scope [class~="text-[#1D4ED8]"] {
+html.dark .vico-legacy-dark [class~="text-[#1D4ED8]"] {
   color: #60a5fa !important;
 }
 
-html.dark .vico-theme-scope [class~="text-[#C2410C]"] {
+html.dark .vico-legacy-dark [class~="text-[#C2410C]"] {
   color: #fb923c !important;
 }
 
-html.dark .vico-theme-scope [class~="text-[#1E1B4B]"] {
+html.dark .vico-legacy-dark [class~="text-[#1E1B4B]"] {
   color: #c7d2fe !important;
 }
 
-html.dark .vico-theme-scope [class~="text-[#4F46E5]"],
-html.dark .vico-theme-scope [class~="text-[#4338CA]"],
-html.dark .vico-theme-scope [class~="text-[#312E81]"],
-html.dark .vico-theme-scope [class~="text-orange-600"],
-html.dark .vico-theme-scope [class~="text-indigo-600"],
-html.dark .vico-theme-scope [class~="text-indigo-700"],
-html.dark .vico-theme-scope [class*="text-indigo-700/"],
-html.dark .vico-theme-scope [class~="text-indigo-800"],
-html.dark .vico-theme-scope [class*="text-indigo-800/"],
-html.dark .vico-theme-scope [class~="text-indigo-900"],
-html.dark .vico-theme-scope [class~="text-indigo-950"],
-html.dark .vico-theme-scope [class~="text-blue-600"],
-html.dark .vico-theme-scope [class~="text-blue-700"],
-html.dark .vico-theme-scope [class~="text-blue-800"],
-html.dark .vico-theme-scope [class*="text-blue-800/"],
-html.dark .vico-theme-scope [class~="text-blue-900"],
-html.dark .vico-theme-scope [class~="text-blue-950"] {
+html.dark .vico-legacy-dark [class~="text-[#3730A3]"] {
+  color: #a5b4fc !important;
+}
+
+html.dark .vico-legacy-dark [class~="text-[#4F46E5]"],
+html.dark .vico-legacy-dark [class~="text-[#4338CA]"],
+html.dark .vico-legacy-dark [class~="text-[#312E81]"],
+html.dark .vico-legacy-dark [class~="text-orange-600"],
+html.dark .vico-legacy-dark [class~="text-indigo-600"],
+html.dark .vico-legacy-dark [class~="text-indigo-700"],
+html.dark .vico-legacy-dark [class*="text-indigo-700/"],
+html.dark .vico-legacy-dark [class~="text-indigo-800"],
+html.dark .vico-legacy-dark [class*="text-indigo-800/"],
+html.dark .vico-legacy-dark [class~="text-indigo-900"],
+html.dark .vico-legacy-dark [class~="text-indigo-950"],
+html.dark .vico-legacy-dark [class~="text-blue-600"],
+html.dark .vico-legacy-dark [class~="text-blue-700"],
+html.dark .vico-legacy-dark [class~="text-blue-800"],
+html.dark .vico-legacy-dark [class*="text-blue-800/"],
+html.dark .vico-legacy-dark [class~="text-blue-900"],
+html.dark .vico-legacy-dark [class~="text-blue-950"] {
   color: #818cf8 !important;
 }
 
-html.dark .vico-theme-scope [class~="text-purple-600"],
-html.dark .vico-theme-scope [class~="text-purple-700"],
-html.dark .vico-theme-scope [class~="text-purple-800"],
-html.dark .vico-theme-scope [class~="text-purple-900"],
-html.dark .vico-theme-scope [class~="text-violet-600"],
-html.dark .vico-theme-scope [class~="text-violet-700"],
-html.dark .vico-theme-scope [class~="text-violet-800"] {
+html.dark .vico-legacy-dark [class~="text-purple-600"],
+html.dark .vico-legacy-dark [class~="text-purple-700"],
+html.dark .vico-legacy-dark [class~="text-purple-800"],
+html.dark .vico-legacy-dark [class~="text-purple-900"],
+html.dark .vico-legacy-dark [class~="text-violet-600"],
+html.dark .vico-legacy-dark [class~="text-violet-700"],
+html.dark .vico-legacy-dark [class~="text-violet-800"] {
   color: #c084fc !important;
 }
 
-/* 7. Bảng dữ liệu kiểu Enterprise Dark (header #202024, sọc nhẹ #141416, hover #27272C) */
-html.dark .vico-theme-scope table:not(.vico-keep-surface) thead tr {
-  background-color: #202024 !important;
-  color: #d4d4d8 !important;
+/* 7. Bảng dữ liệu kiểu Enterprise Dark */
+html.dark .vico-legacy-dark table:not(.vico-keep-surface) thead tr {
+  background-color: #1c2128 !important;
+  color: #cbd5e1 !important;
 }
 
-html.dark .vico-theme-scope table:not(.vico-keep-surface) tbody tr:nth-child(even) {
-  background-color: #141416 !important;
+html.dark .vico-legacy-dark table:not(.vico-keep-surface) tbody tr:nth-child(even) {
+  background-color: #12171e !important;
 }
 
-html.dark .vico-theme-scope table:not(.vico-keep-surface) tbody tr:hover {
-  background-color: #27272c !important;
+html.dark .vico-legacy-dark table:not(.vico-keep-surface) tbody tr:hover {
+  background-color: #21262d !important;
 }
 
-/* 8. Ô nhập liệu tối #0F0F11 + viền #3F3F46 */
-html.dark .vico-theme-scope input:not([type="checkbox"]):not([type="radio"]),
-html.dark .vico-theme-scope select,
-html.dark .vico-theme-scope textarea {
-  background-color: #0f0f11 !important;
-  color: #f4f4f5 !important;
-  border-color: #3f3f46 !important;
+/* 8. Ô nhập liệu tối #0D1117 + viền #30363D */
+html.dark .vico-legacy-dark input:not([type="checkbox"]):not([type="radio"]),
+html.dark .vico-legacy-dark select,
+html.dark .vico-legacy-dark textarea {
+  background-color: #0d1117 !important;
+  color: #f1f5f9 !important;
+  border-color: #30363d !important;
 }
 
-html.dark .vico-theme-scope input::placeholder,
-html.dark .vico-theme-scope textarea::placeholder {
-  color: #71717a !important;
+html.dark .vico-legacy-dark input::placeholder,
+html.dark .vico-legacy-dark textarea::placeholder {
+  color: #6e7681 !important;
 }
 
 /* 9. Bảo vệ mặt giấy trắng cho bản xem trước In A4 trong Dark Mode */
-html.dark .vico-theme-scope .vico-keep-surface,
-html.dark .vico-theme-scope .vico-keep-surface [class~="bg-white"] {
+html.dark .vico-legacy-dark .vico-keep-surface,
+html.dark .vico-legacy-dark .vico-keep-surface [class~="bg-white"] {
   background-color: #ffffff !important;
   color: #000000 !important;
 }
-html.dark .vico-theme-scope .vico-keep-surface .text-black,
-html.dark .vico-theme-scope .vico-keep-surface [class~="text-black"] {
+html.dark .vico-legacy-dark .vico-keep-surface .text-black,
+html.dark .vico-legacy-dark .vico-keep-surface [class~="text-black"] {
   color: #000000 !important;
 }
-html.dark .vico-theme-scope .vico-keep-surface table thead tr,
-html.dark .vico-theme-scope .vico-keep-surface .bg-slate-100 {
+html.dark .vico-legacy-dark .vico-keep-surface table thead tr,
+html.dark .vico-legacy-dark .vico-keep-surface .bg-slate-100 {
   background-color: #f1f5f9 !important;
   color: #000000 !important;
 }
-html.dark .vico-theme-scope .vico-keep-surface table tbody tr:nth-child(even),
-html.dark .vico-theme-scope .vico-keep-surface table tbody tr:hover {
+html.dark .vico-legacy-dark .vico-keep-surface table tbody tr:nth-child(even),
+html.dark .vico-legacy-dark .vico-keep-surface table tbody tr:hover {
   background-color: #ffffff !important;
 }
-html.dark .vico-theme-scope .vico-keep-surface .border-black {
+html.dark .vico-legacy-dark .vico-keep-surface .border-black {
   border-color: #000000 !important;
 }
-html.dark .vico-theme-scope .vico-keep-surface .text-\[\#475467\] {
+html.dark .vico-legacy-dark .vico-keep-surface .text-\[\#475467\] {
   color: #475467 !important;
 }
-html.dark .vico-theme-scope .vico-keep-surface .text-slate-500 {
+html.dark .vico-legacy-dark .vico-keep-surface .text-slate-500 {
   color: #64748b !important;
 }
-html.dark .vico-theme-scope .vico-keep-surface .border-\[\#D0D5DD\] {
+html.dark .vico-legacy-dark .vico-keep-surface .border-\[\#D0D5DD\] {
   border-color: #d0d5dd !important;
+}
+
+/* Bảng vừa khít màn laptop 1366px: thu hẹp lề ô để cột "Thao tác" ghim phải không che cột bên cạnh */
+@media (max-width: 1439px) {
+  .vico-table-fit th,
+  .vico-table-fit td {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+
+  .vico-table-fit thead th {
+    white-space: normal;
+  }
 }

@@ -42,6 +42,9 @@ from app.schemas import (
     UnlockReportRequest,
 )
 from app.security import get_current_user, has_permission, require_permission
+from app.errors import REPORT_SHIFT_EXISTS, GuidedHTTPException
+from app.services.required_text import MIN_REASON_LENGTH, require_text
+from app.services.image_upload import read_images
 from app.services.audit import record_audit_log
 from app.services.bm0402_image_exporter import render_bm0402_report_png
 from app.services.bm0402_service import (
@@ -51,14 +54,17 @@ from app.services.bm0402_service import (
     evaluate_bm0402_spec_violations,
     parse_cast_qty_expr,
 )
+from app.services.album_link import album_photo_key
 from app.services.bm0403_service import (
     enforce_report_edit_permission,
     enforce_report_view_permission,
+    enforce_report_workshop_write_scope,
     resolve_report_view_workshop_scope,
 )
 from app.services.drive_adapter import (
     DriveAdapter,
     build_defect_photo_filename,
+    extract_google_drive_id,
     format_report_batch_folder,
     get_drive_adapter,
     next_photo_sequence_for_prefix,
@@ -120,6 +126,7 @@ def _serialize_bm0402(
         except HTTPException:
             editable = False
     out = BM0402ReportOut.model_validate(report)
+    out.album_photo_key = album_photo_key(report)
     out.is_editable_now = editable
     out.summary_stats = stats
     return out
@@ -402,14 +409,9 @@ def create_bm0402_report(
     actor: Annotated[User, Depends(require_permission("reports.create_edit_own_24h"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> BM0402ReportOut:
-    if (
-        actor.workshop_unit_id is not None
-        and actor.workshop_unit_id != payload.workshop_unit_id
-    ):
-        raise HTTPException(
-            status_code=403,
-            detail="Tài khoản phân xưởng chỉ được lập báo cáo cho chính phân xưởng của mình.",
-        )
+    enforce_report_workshop_write_scope(
+        db, user=actor, workshop_unit_id=payload.workshop_unit_id
+    )
 
     ws = db.get(WorkshopUnit, payload.workshop_unit_id)
     if ws is None or not ws.has_daily_report or ws.default_form_code != "BM.KTCN.04.02":
@@ -426,9 +428,10 @@ def create_bm0402_report(
         )
     )
     if existing is not None:
-        raise HTTPException(
+        raise GuidedHTTPException(
             status_code=409,
             detail=f"Báo cáo ca '{payload.shift_code}' ngày {payload.report_date} đã tồn tại (ID={existing.id}).",
+            code=REPORT_SHIFT_EXISTS,
         )
 
     report = DailyReport(
@@ -437,7 +440,7 @@ def create_bm0402_report(
         report_date=payload.report_date,
         shift_code=payload.shift_code.strip(),
         shift_label=payload.shift_label.strip(),
-        reporter_name=payload.reporter_name.strip(),
+        reporter_name=require_text(payload.reporter_name, "Vui lòng nhập tên người lập báo cáo."),
         status="SUBMITTED",
         submitted_at=datetime.now(UTC),
         album_share_token=secrets.token_urlsafe(18),
@@ -499,7 +502,7 @@ def update_bm0402_report(
             for cl in old_line.lfc_clusters:
                 cl.report_line_id = None
 
-    report.reporter_name = payload.reporter_name.strip()
+    report.reporter_name = require_text(payload.reporter_name, "Vui lòng nhập tên người lập báo cáo.")
     report.notes = payload.notes
 
     for old_line in list(report.lines):
@@ -544,6 +547,13 @@ def change_daily_report_shift(
         .where(DailyReport.id == report_id)
     )
     if report is None:
+        if not has_permission(db, actor, "reports.view_all") and not has_permission(
+            db, actor, "reports.unlock_override_24h"
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Bạn không có quyền truy cập hoặc sửa phiếu báo cáo không thuộc phân xưởng mình.",
+            )
         raise HTTPException(status_code=404, detail="Không tìm thấy phiếu báo cáo.")
     enforce_report_edit_permission(db, user=actor, report=report)
 
@@ -607,6 +617,11 @@ def unlock_bm0402_report(
     db: Annotated[Session, Depends(get_db)],
 ) -> BM0402ReportOut:
     report = _load_bm0402_full(db, report_id)
+    reason = require_text(
+        payload.reason,
+        "Vui lòng nhập lý do mở khóa (tối thiểu 5 ký tự).",
+        MIN_REASON_LENGTH,
+    )
     hours = max(1, min(payload.hours, 72))
     report.unlocked_until = datetime.now(UTC) + timedelta(hours=hours)
     record_audit_log(
@@ -615,7 +630,7 @@ def unlock_bm0402_report(
         entity_id=report.id,
         action="UNLOCK_24H",
         actor=actor,
-        after_json={"unlocked_until": report.unlocked_until.isoformat()},
+        after_json={"unlocked_until": report.unlocked_until.isoformat(), "reason": reason},
     )
     db.commit()
     return _serialize_bm0402(db, _load_bm0402_full(db, report.id), actor)
@@ -647,7 +662,11 @@ async def upload_photos_to_bm0402_line(
     enforce_report_edit_permission(db, user=actor, report=report)
 
     prod = line.product
-    if not prod.drive_folder_ref:
+    needs_tree = not prod.drive_folder_ref or (
+        drive_adapter.backend_name == "google_drive"
+        and not extract_google_drive_id(prod.drive_folder_ref)
+    )
+    if needs_tree:
         cust_folder = (
             prod.customer.drive_folder_name
             if prod.customer and prod.customer.drive_folder_name
@@ -656,6 +675,7 @@ async def upload_photos_to_bm0402_line(
         tree = drive_adapter.ensure_product_folder_tree(
             customer_folder_name=cust_folder,
             product_folder_name=f"{prod.code} - {prod.name}",
+            existing_folder_ref=prod.drive_folder_ref,
         )
         prod.drive_folder_ref = tree.folder_ref
         prod.drive_subfolders_json = tree.subfolders
@@ -684,12 +704,8 @@ async def upload_photos_to_bm0402_line(
     seq_no = next_photo_sequence_for_prefix(existing_stored_names, name_prefix)
 
     saved: list[Attachment] = []
-    for f in files:
-        raw = await f.read()
-        if not raw:
-            continue
-        mime = f.content_type or "image/jpeg"
-        orig = f.filename or "duc1_photo.jpg"
+    for image in await read_images(files, "duc1_photo.jpg"):
+        raw, mime, orig = image.content, image.mime_type, image.filename
         clean_filename = build_defect_photo_filename(
             report_date=report.report_date,
             product_code=prod.code,
@@ -773,7 +789,10 @@ async def preview_excel_import_endpoint(
     if ws is None or not ws.has_daily_report:
         raise HTTPException(status_code=400, detail="Phân xưởng không hợp lệ.")
     raw = await file.read()
-    return preview_monthly_excel_import(db, workshop=ws, file_bytes=raw)
+    try:
+        return preview_monthly_excel_import(db, workshop=ws, file_bytes=raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/excel-import/commit")

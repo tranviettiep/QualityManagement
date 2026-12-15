@@ -64,7 +64,6 @@ from app.schemas import (
 from app.security import (
     get_current_user,
     has_permission,
-    require_any_permission,
     require_permission,
 )
 from app.services.ai_gateway_service import (
@@ -77,6 +76,7 @@ from app.services.ai_gateway_service import (
     resolve_openai_key,
 )
 from app.services.audit import record_audit_log
+from app.services.db_locks import LOCK_KAIZEN_PROJECT_CODE, lock_code_sequence
 from app.services.drive_adapter import (
     DriveAdapter,
     LocalSandboxDriveAdapter,
@@ -136,7 +136,7 @@ def list_kb_entries(
 
 @router.post("/kb/sync-drive")
 def sync_drive_kb_endpoint(
-    actor: Annotated[User, Depends(require_any_permission("catalog.manage", "kb.curate"))],
+    actor: Annotated[User, Depends(require_permission("kb.curate"))],
     db: Annotated[Session, Depends(get_db)],
     drive_adapter: Annotated[DriveAdapter, Depends(get_drive_adapter)],
     product_id: int | None = None,
@@ -164,7 +164,7 @@ def sync_drive_kb_endpoint(
 )
 def create_kb_entry_endpoint(
     payload: KnowledgeEntryCreate,
-    actor: Annotated[User, Depends(require_any_permission("catalog.manage", "kb.curate"))],
+    actor: Annotated[User, Depends(require_permission("kb.curate"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> KnowledgeEntry:
     prod = db.get(Product, payload.product_id) if payload.product_id else None
@@ -240,7 +240,7 @@ async def upload_kb_document_endpoint(
     product_id: Annotated[int | None, Form()] = None,
     is_restricted: Annotated[bool, Form()] = False,
     actor: Annotated[
-        User, Depends(require_any_permission("catalog.manage", "kb.curate"))
+        User, Depends(require_permission("kb.curate"))
     ] = None,  # type: ignore[assignment]
     db: Annotated[Session, Depends(get_db)] = None,  # type: ignore[assignment]
 ) -> dict[str, Any]:
@@ -287,11 +287,20 @@ async def upload_kb_document_endpoint(
     }
 
 
+def _is_kph_lesson(db: Session, entry: KnowledgeEntry) -> bool:
+    return (
+        db.scalar(
+            select(DefectTicket.id).where(DefectTicket.lesson_kb_entry_id == entry.id).limit(1)
+        )
+        is not None
+    )
+
+
 @router.put("/kb/entries/{entry_id}", response_model=KnowledgeEntryOut)
 def update_kb_entry_endpoint(
     entry_id: int,
     payload: KnowledgeEntryUpdate,
-    actor: Annotated[User, Depends(require_any_permission("catalog.manage", "kb.curate"))],
+    actor: Annotated[User, Depends(require_permission("kb.curate"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> KnowledgeEntry:
     """
@@ -300,6 +309,21 @@ def update_kb_entry_endpoint(
     entry = db.get(KnowledgeEntry, entry_id)
     if entry is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy mục tri thức.")
+    if entry.is_restricted and not has_permission(db, actor, "kb.view_restricted"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Đây là tài liệu hạn chế. Tài khoản không có quyền xem nên không thể chỉnh sửa.",
+        )
+    needs_leader_approval = _is_kph_lesson(db, entry) and not has_permission(
+        db, actor, "tech_meeting.approve_lesson"
+    )
+    if needs_leader_approval and (
+        payload.sync_status == "READY" or entry.sync_status == "READY"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Thẻ bài học của Hồ sơ KPH phải do lãnh đạo duyệt ở Bước 6 của hồ sơ; tài khoản này không có quyền duyệt, sửa hoặc ngừng hiệu lực bản đã duyệt.",
+        )
 
     merged_struct = dict(entry.structured_json or {})
     if payload.structured_json is not None:
@@ -315,6 +339,7 @@ def update_kb_entry_endpoint(
         and payload.raw_text is not None
         and entry.sync_status == "NEEDS_REVIEW"
         and entry.source_type != "RD_EXPERIMENT"
+        and not needs_leader_approval
     ):
         target_status = "READY"
 
@@ -469,7 +494,7 @@ def ask_kb_advisor_endpoint(
 
 @router.post("/kb/reindex")
 def reindex_kb_endpoint(
-    actor: Annotated[User, Depends(require_any_permission("catalog.manage", "kb.curate"))],
+    actor: Annotated[User, Depends(require_permission("kb.curate"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> dict[str, Any]:
     res = reindex_all_knowledge_embeddings(db, actor_email=actor.email)
@@ -511,7 +536,7 @@ def get_plant_profile_endpoint(
 @router.put("/kb/plant-profile", response_model=PlantProfileOut)
 def update_plant_profile_endpoint(
     payload: PlantProfileUpdate,
-    actor: Annotated[User, Depends(require_any_permission("catalog.manage", "kb.curate"))],
+    actor: Annotated[User, Depends(require_permission("kb.curate"))],
     db: Annotated[Session, Depends(get_db)],
 ):
     prof = get_or_create_plant_profile(db)
@@ -554,7 +579,7 @@ def list_ontology_rules_endpoint(
 )
 def create_ontology_rule_endpoint(
     payload: FoundryOntologyRuleCreate,
-    actor: Annotated[User, Depends(require_any_permission("catalog.manage", "kb.curate"))],
+    actor: Annotated[User, Depends(require_permission("kb.curate"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> FoundryOntologyRule:
     code = payload.concept_code.strip().upper()
@@ -750,7 +775,7 @@ def list_eval_cases_endpoint(
 )
 def create_eval_case_endpoint(
     payload: KbEvalCaseCreate,
-    actor: Annotated[User, Depends(require_any_permission("catalog.manage", "kb.curate"))],
+    actor: Annotated[User, Depends(require_permission("kb.curate"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> KbEvalCase:
     c = KbEvalCase(
@@ -771,7 +796,7 @@ def create_eval_case_endpoint(
 
 @router.post("/kb/eval-run")
 def run_eval_cases_endpoint(
-    _: Annotated[User, Depends(require_any_permission("catalog.manage", "kb.curate"))],
+    _: Annotated[User, Depends(require_permission("kb.curate"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> dict[str, Any]:
     return run_kb_golden_evaluation(db, top_k=5)
@@ -891,6 +916,36 @@ def _resolve_kaizen_drive_folder(
     return folder_ref, web_url
 
 
+def _ensure_kaizen_not_locked(db: Session, actor: User, *, approved: bool, label: str) -> None:
+    """Dự án/báo cáo đã nghiệm thu thì chỉ người có quyền duyệt mới sửa, xóa được."""
+    if approved and not has_permission(db, actor, "kaizen.approve"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"{label} đã được duyệt Hoàn thành. Chỉ người có quyền nghiệm thu mới sửa hoặc xóa được.",
+        )
+
+
+def _ensure_project_not_locked(db: Session, actor: User, project: KaizenProject | None) -> None:
+    if project is not None:
+        _ensure_kaizen_not_locked(
+            db, actor, approved=project.status == "COMPLETED", label=f"Dự án {project.code}"
+        )
+
+
+def _ensure_report_not_locked(db: Session, actor: User, report: KaizenReportDocument) -> None:
+    _ensure_kaizen_not_locked(
+        db, actor, approved=report.status == "COMPLETED", label="Báo cáo dự án"
+    )
+
+
+def _require_kb_curate_for_vectorize(db: Session, actor: User, requested: bool) -> None:
+    if requested and not has_permission(db, actor, "kb.curate"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Tài khoản không có quyền nạp nội dung vào Kho Tri Thức.",
+        )
+
+
 @router.get("/kaizen/projects", response_model=list[KaizenProjectOut])
 def list_kaizen_projects(
     _: Annotated[User, Depends(require_permission("kaizen.view"))],
@@ -934,6 +989,7 @@ def create_kaizen_project(
     db: Annotated[Session, Depends(get_db)],
     drive_adapter: Annotated[DriveAdapter, Depends(get_drive_adapter)],
 ) -> KaizenProject:
+    _require_kb_curate_for_vectorize(db, actor, payload.auto_vectorize_to_kb)
     if not payload.name or not payload.name.strip():
         raise HTTPException(status_code=400, detail="Tên dự án là trường bắt buộc.")
 
@@ -972,6 +1028,7 @@ def create_kaizen_project(
         drive_adapter, payload.drive_folder_url
     )
 
+    lock_code_sequence(db, LOCK_KAIZEN_PROJECT_CODE)
     seq = (
         db.scalar(select(KaizenProject.id).order_by(KaizenProject.id.desc()).limit(1))
         or 0
@@ -1101,8 +1158,10 @@ def update_kaizen_project(
     drive_adapter: Annotated[DriveAdapter, Depends(get_drive_adapter)],
 ) -> KaizenProject:
     proj = db.get(KaizenProject, project_id)
+    _require_kb_curate_for_vectorize(db, actor, bool(payload.auto_vectorize_to_kb))
     if proj is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy Dự án cải tiến.")
+    _ensure_project_not_locked(db, actor, proj)
 
     data = payload.model_dump(exclude_unset=True)
     if "code" in data and data["code"] and data["code"].strip() != proj.code:
@@ -1131,6 +1190,10 @@ def update_kaizen_project(
             proj.approved_at = datetime.now(UTC)
             if not proj.end_date and "end_date" not in data:
                 proj.end_date = date.today()
+        if next_status != "COMPLETED" and proj.status == "COMPLETED":
+            # Mở lại dự án: chữ ký nghiệm thu cũ không còn giá trị
+            proj.approved_by = None
+            proj.approved_at = None
         data["status"] = next_status
 
     if "product_ids" in data or "product_id" in data:
@@ -1250,6 +1313,7 @@ def delete_kaizen_project(
     )
     if proj is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy Dự án cải tiến.")
+    _ensure_project_not_locked(db, actor, proj)
     code = proj.code
     linked_kb = db.scalar(
         select(KnowledgeEntry).where(KnowledgeEntry.doc_code == f"KAIZEN-{code}")
@@ -1294,6 +1358,7 @@ def create_kaizen_task(
     )
     if proj is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy Dự án cải tiến.")
+    _ensure_project_not_locked(db, actor, proj)
     if not payload.title or not payload.title.strip():
         raise HTTPException(status_code=400, detail="Tên công việc (task) không được để trống.")
 
@@ -1333,6 +1398,7 @@ def update_kaizen_task(
     actor: Annotated[User, Depends(require_permission("kaizen.manage"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> KaizenTask:
+    _ensure_project_not_locked(db, actor, db.get(KaizenProject, project_id))
     task = db.scalar(
         select(KaizenTask).where(
             KaizenTask.id == task_id,
@@ -1382,6 +1448,7 @@ def delete_kaizen_task(
     actor: Annotated[User, Depends(require_permission("kaizen.manage"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> dict[str, bool]:
+    _ensure_project_not_locked(db, actor, db.get(KaizenProject, project_id))
     task = db.scalar(
         select(KaizenTask).where(
             KaizenTask.id == task_id,
@@ -1421,6 +1488,7 @@ def add_kaizen_trial_log(
     )
     if proj is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy Dự án cải tiến.")
+    _ensure_project_not_locked(db, actor, proj)
 
     next_order = (max((s.sample_order for s in proj.samples), default=0)) + 1
     outcome, is_best, is_col = _normalize_outcome_and_best(payload)
@@ -1442,9 +1510,23 @@ def add_kaizen_trial_log(
         created_by=actor.email,
     )
     db.add(ts)
+    db.flush()
+    for pt in payload.pressure_points:
+        db.add(
+            PressurePoint(
+                trial_sample_id=ts.id,
+                second_mark=pt.second_mark,
+                vacuum_load_kgcm2=abs(pt.vacuum_load_kgcm2),
+                event_label=pt.event_label,
+            )
+        )
     db.commit()
-    db.refresh(ts)
-    return ts
+    loaded = db.scalar(
+        select(TrialSample)
+        .options(selectinload(TrialSample.pressure_points))
+        .where(TrialSample.id == ts.id)
+    )
+    return loaded or ts
 
 
 @router.put(
@@ -1458,6 +1540,7 @@ def update_kaizen_trial_log(
     actor: Annotated[User, Depends(require_permission("kaizen.manage"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> TrialSample:
+    _ensure_project_not_locked(db, actor, db.get(KaizenProject, project_id))
     ts = db.scalar(
         select(TrialSample)
         .options(selectinload(TrialSample.pressure_points))
@@ -1476,10 +1559,30 @@ def update_kaizen_trial_log(
     ts.custom_params_json = payload.custom_params_json
     ts.is_best_sample = is_best
     ts.is_collapsed = is_col
+    ts.pour_temp_c = payload.pour_temp_c
+    ts.vacuum_summary_text = payload.vacuum_summary_text
+    ts.pour_speed_kgs = payload.pour_speed_kgs
+    ts.collapse_second = payload.collapse_second
     ts.result_summary = payload.result_summary
+    if payload.pressure_points is not None:
+        ts.pressure_points.clear()
+        db.flush()
+        for pt in payload.pressure_points:
+            ts.pressure_points.append(
+                PressurePoint(
+                    trial_sample_id=ts.id,
+                    second_mark=pt.second_mark,
+                    vacuum_load_kgcm2=abs(pt.vacuum_load_kgcm2),
+                    event_label=pt.event_label,
+                )
+            )
     db.commit()
-    db.refresh(ts)
-    return ts
+    loaded = db.scalar(
+        select(TrialSample)
+        .options(selectinload(TrialSample.pressure_points))
+        .where(TrialSample.id == ts.id)
+    )
+    return loaded or ts
 
 
 @router.delete(
@@ -1489,9 +1592,10 @@ def update_kaizen_trial_log(
 def delete_kaizen_trial_log(
     project_id: int,
     trial_id: int,
-    _: Annotated[User, Depends(require_permission("kaizen.manage"))],
+    actor: Annotated[User, Depends(require_permission("kaizen.manage"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> dict[str, bool]:
+    _ensure_project_not_locked(db, actor, db.get(KaizenProject, project_id))
     ts = db.scalar(
         select(TrialSample).where(
             TrialSample.id == trial_id, TrialSample.kaizen_project_id == project_id
@@ -1683,8 +1787,10 @@ async def update_kaizen_report_form(
     file: UploadFile | None = File(None),
 ) -> KaizenReportDocument:
     rep = db.get(KaizenReportDocument, report_id)
+    _require_kb_curate_for_vectorize(db, actor, update_kb)
     if rep is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy báo cáo dự án.")
+    _ensure_report_not_locked(db, actor, rep)
 
     cleaned_title = (title or "").strip()
     if not cleaned_title:
@@ -1797,10 +1903,7 @@ def approve_kaizen_report(
 )
 def vectorize_kaizen_report_endpoint(
     report_id: int,
-    actor: Annotated[
-        User,
-        Depends(require_any_permission("kaizen.manage", "kb.curate", "catalog.manage")),
-    ],
+    actor: Annotated[User, Depends(require_permission("kb.curate"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> KaizenReportDocument:
     rep = db.get(KaizenReportDocument, report_id)
@@ -1950,6 +2053,8 @@ def sync_kaizen_project_drive_reports(
             )
         )
         if existing is not None:
+            if existing.status == "COMPLETED":
+                continue  # báo cáo đã duyệt: không ghi đè bằng tệp mới trên Drive
             existing.title = disp_title
             existing.original_filename = eff_name
             existing.mime_type = final_mime
@@ -2046,6 +2151,7 @@ def delete_kaizen_report(
     rep = db.get(KaizenReportDocument, report_id)
     if rep is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy báo cáo dự án.")
+    _ensure_report_not_locked(db, actor, rep)
     if rep.kb_entry_id:
         linked_kb = db.get(KnowledgeEntry, rep.kb_entry_id)
         if linked_kb is not None:
@@ -2069,10 +2175,7 @@ def delete_kaizen_report(
 )
 def vectorize_kaizen_project_endpoint(
     project_id: int,
-    actor: Annotated[
-        User,
-        Depends(require_any_permission("kaizen.manage", "kb.curate", "catalog.manage")),
-    ],
+    actor: Annotated[User, Depends(require_permission("kb.curate"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> KnowledgeEntry:
     proj = db.scalar(

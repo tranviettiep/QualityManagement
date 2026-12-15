@@ -17,6 +17,7 @@ from app.models import (
     WorkshopUnit,
 )
 from app.schemas import (
+    AlbumLinkOut,
     AttachmentOut,
     BM0403ReportCreate,
     BM0403ReportOut,
@@ -25,9 +26,25 @@ from app.schemas import (
     ReportLineIn,
     UnlockReportRequest,
 )
-from app.security import get_current_user, has_permission, require_permission
+from app.security import get_current_user, get_optional_user, has_permission, require_permission
+from app.services.required_text import MIN_REASON_LENGTH, require_text
+from app.services.image_upload import read_images
 from app.services.audit import record_audit_log
 from app.services.bm0403_image_exporter import render_bm0403_report_png
+from app.errors import (
+    DEFECT_QTY_EXCEEDS,
+    REPORT_SHIFT_EXISTS,
+    DefectQtyExceedsError,
+    GuidedHTTPException,
+)
+from app.services.album_link import (
+    album_photo_key,
+    album_photo_url,
+    is_album_link_active,
+    is_valid_photo_key,
+    renew_album_link,
+    revoke_album_link,
+)
 from app.services.bm0403_service import (
     DefectRowInput,
     calc_pct,
@@ -35,13 +52,16 @@ from app.services.bm0403_service import (
     compute_report_summary_stats,
     enforce_report_edit_permission,
     enforce_report_view_permission,
+    enforce_report_workshop_write_scope,
     is_report_within_edit_window,
     lookup_previous_defect_trend,
     resolve_report_view_workshop_scope,
 )
 from app.services.drive_adapter import (
+    adapter_for_stored_file,
     DriveAdapter,
     build_defect_photo_filename,
+    extract_google_drive_id,
     format_report_batch_folder,
     get_drive_adapter,
     next_photo_sequence_for_prefix,
@@ -103,6 +123,7 @@ def _serialize_report(db: Session, report: DailyReport, viewer: User | None) -> 
             editable = False
 
     out = BM0403ReportOut.model_validate(report)
+    out.album_photo_key = album_photo_key(report)
     out.is_editable_now = editable
     out.summary_stats = stats
     return out
@@ -177,9 +198,10 @@ def _populate_report_lines(
                 ],
             )
         except ValueError as exc:
-            raise HTTPException(
-                status_code=400, detail=f"SP '{prod.name}' (Dòng #{idx}): {exc}"
-            ) from exc
+            message = f"SP '{prod.name}' (Dòng #{idx}): {exc}"
+            if isinstance(exc, DefectQtyExceedsError):
+                raise GuidedHTTPException(400, message, DEFECT_QTY_EXCEEDS) from exc
+            raise HTTPException(status_code=400, detail=message) from exc
 
         rep_line = ReportLine(
             daily_report_id=report.id,
@@ -367,14 +389,9 @@ def create_bm0403_report(
     actor: Annotated[User, Depends(require_permission("reports.create_edit_own_24h"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> BM0403ReportOut:
-    if (
-        actor.workshop_unit_id is not None
-        and actor.workshop_unit_id != payload.workshop_unit_id
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Tài khoản phân xưởng chỉ được lập báo cáo cho chính phân xưởng của mình.",
-        )
+    enforce_report_workshop_write_scope(
+        db, user=actor, workshop_unit_id=payload.workshop_unit_id
+    )
 
     ws = db.get(WorkshopUnit, payload.workshop_unit_id)
     if ws is None or not ws.has_daily_report or ws.default_form_code != "BM.KTCN.04.03":
@@ -391,9 +408,10 @@ def create_bm0403_report(
         )
     )
     if existing is not None:
-        raise HTTPException(
+        raise GuidedHTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Báo cáo ca '{payload.shift_code}' ngày {payload.report_date} của {ws.name} đã tồn tại (ID={existing.id}). Hãy mở báo cáo đó để cập nhật.",
+            code=REPORT_SHIFT_EXISTS,
         )
 
     report = DailyReport(
@@ -402,7 +420,7 @@ def create_bm0403_report(
         report_date=payload.report_date,
         shift_code=payload.shift_code.strip(),
         shift_label=payload.shift_label.strip(),
-        reporter_name=payload.reporter_name.strip(),
+        reporter_name=require_text(payload.reporter_name, "Vui lòng nhập tên người lập báo cáo."),
         status="SUBMITTED",
         submitted_at=datetime.now(UTC),
         album_share_token=secrets.token_urlsafe(18),
@@ -451,7 +469,7 @@ def update_bm0403_report(
             if old_row.attachments:
                 preserved_atts[old_row.id] = list(old_row.attachments)
 
-    report.reporter_name = payload.reporter_name.strip()
+    report.reporter_name = require_text(payload.reporter_name, "Vui lòng nhập tên người lập báo cáo.")
     report.notes = payload.notes
 
     for old_line in list(report.lines):
@@ -489,6 +507,11 @@ def unlock_bm0403_report_for_workshop(
     db: Annotated[Session, Depends(get_db)],
 ) -> BM0403ReportOut:
     report = _load_report_full(db, report_id)
+    reason = require_text(
+        payload.reason,
+        "Vui lòng nhập lý do mở khóa (tối thiểu 5 ký tự).",
+        MIN_REASON_LENGTH,
+    )
     hours = max(1, min(payload.hours, 72))
     report.unlocked_until = datetime.now(UTC) + timedelta(hours=hours)
     record_audit_log(
@@ -499,7 +522,7 @@ def unlock_bm0403_report_for_workshop(
         actor=actor,
         after_json={
             "unlocked_until": report.unlocked_until.isoformat(),
-            "reason": payload.reason,
+            "reason": reason,
         },
     )
     db.commit()
@@ -540,7 +563,11 @@ async def upload_photos_to_defect_row(
     enforce_report_edit_permission(db, user=actor, report=report)
 
     prod = defect_row.report_line.product
-    if not prod.drive_folder_ref:
+    needs_tree = not prod.drive_folder_ref or (
+        drive_adapter.backend_name == "google_drive"
+        and not extract_google_drive_id(prod.drive_folder_ref)
+    )
+    if needs_tree:
         cust_folder = (
             prod.customer.drive_folder_name
             if prod.customer and prod.customer.drive_folder_name
@@ -549,6 +576,7 @@ async def upload_photos_to_defect_row(
         tree = drive_adapter.ensure_product_folder_tree(
             customer_folder_name=cust_folder,
             product_folder_name=f"{prod.code} - {prod.name}",
+            existing_folder_ref=prod.drive_folder_ref,
         )
         prod.drive_folder_ref = tree.folder_ref
         prod.drive_subfolders_json = tree.subfolders
@@ -582,12 +610,8 @@ async def upload_photos_to_defect_row(
     seq_no = next_photo_sequence_for_prefix(existing_stored_names, name_prefix)
 
     saved_attachments: list[Attachment] = []
-    for f in files:
-        raw_bytes = await f.read()
-        if not raw_bytes:
-            continue
-        mime = f.content_type or "image/jpeg"
-        orig_name = f.filename or "zalo_photo.jpg"
+    for image in await read_images(files, "zalo_photo.jpg"):
+        raw_bytes, mime, orig_name = image.content, image.mime_type, image.filename
         clean_filename = build_defect_photo_filename(
             report_date=report.report_date,
             product_code=prod.code,
@@ -657,6 +681,13 @@ def delete_defect_photo_attachment(
         .where(Attachment.id == attachment_id)
     )
     if att is None:
+        if not has_permission(db, actor, "reports.view_all") and not has_permission(
+            db, actor, "reports.unlock_override_24h"
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Bạn không có quyền truy cập hoặc xóa ảnh không thuộc phân xưởng mình.",
+            )
         raise HTTPException(status_code=404, detail="Không tìm thấy ảnh đính kèm.")
 
     parent_line = att.defect_row.report_line if att.defect_row else att.report_line
@@ -665,7 +696,8 @@ def delete_defect_photo_attachment(
     report = parent_line.daily_report
     enforce_report_edit_permission(db, user=actor, report=report)
 
-    drive_adapter.delete_defect_photo(att.drive_file_ref)
+    adapter_for_stored_file(att.drive_backend, drive_adapter).delete_defect_photo(att.drive_file_ref)
+
     record_audit_log(
         db,
         entity_type="REPORT_DEFECT_PHOTOS",
@@ -697,14 +729,85 @@ def export_bm0403_report_png(
     )
 
 
+def _can_view_report(db: Session, viewer: User, report: DailyReport) -> bool:
+    try:
+        enforce_report_view_permission(db, viewer=viewer, report=report)
+    except HTTPException:
+        return False
+    return True
+
+
+def _load_report_for_album_link(db: Session, report_id: int) -> DailyReport:
+    report = db.get(DailyReport, report_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy phiếu báo cáo.")
+    return report
+
+
+def _save_album_link(db: Session, report: DailyReport, actor: User, action: str) -> AlbumLinkOut:
+    record_audit_log(
+        db,
+        entity_type=(
+            "DAILY_REPORT_0402" if report.form_code == "BM.KTCN.04.02" else "DAILY_REPORT_0403"
+        ),
+        entity_id=report.id,
+        action=action,
+        actor=actor,
+        after_json={"album_expires_at": report.album_expires_at.isoformat()},
+    )
+    db.commit()
+    return AlbumLinkOut(
+        album_share_token=report.album_share_token,
+        album_expires_at=report.album_expires_at,
+        album_photo_key=album_photo_key(report),
+    )
+
+
+@router.post("/daily/{report_id}/album-link/renew", response_model=AlbumLinkOut)
+def renew_report_album_link(
+    report_id: int,
+    actor: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> AlbumLinkOut:
+    """Gia hạn link album khi cần gửi (lại) lên Zalo."""
+    report = _load_report_for_album_link(db, report_id)
+    enforce_report_view_permission(db, viewer=actor, report=report)
+    renew_album_link(report)
+    return _save_album_link(db, report, actor, "RENEW_ALBUM_LINK")
+
+
+@router.post("/daily/{report_id}/album-link/revoke", response_model=AlbumLinkOut)
+def revoke_report_album_link(
+    report_id: int,
+    actor: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> AlbumLinkOut:
+    """Thu hồi link đã gửi: phân xưởng lập phiếu, hoặc người có quyền mở khóa báo cáo."""
+    report = _load_report_for_album_link(db, report_id)
+    enforce_report_view_permission(db, viewer=actor, report=report)
+    if not has_permission(db, actor, "reports.unlock_override_24h"):
+        if not has_permission(db, actor, "reports.create_edit_own_24h"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Tài khoản không có quyền thu hồi link album của phiếu này.",
+            )
+        enforce_report_workshop_write_scope(
+            db, user=actor, workshop_unit_id=report.workshop_unit_id
+        )
+    revoke_album_link(report)
+    return _save_album_link(db, report, actor, "REVOKE_ALBUM_LINK")
+
+
 @router.get("/public-album/{share_token}")
 def get_public_report_album(
     share_token: str,
+    viewer: Annotated[User | None, Depends(get_optional_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> dict[str, Any]:
     """
     Album ảnh lỗi theo báo cáo ngày (dùng để Chủ tịch & BGĐ bấm mở nhanh từ Link Zalo trên điện thoại).
     Chỉ trả về dữ liệu của đúng báo cáo ứng với share_token, tuyệt đối không lộ Hợp đồng.
+    Khách (chưa đăng nhập) chỉ xem được khi link còn hạn và không thấy tên khách hàng, liên kết Drive.
     """
     report = db.scalar(
         select(DailyReport)
@@ -713,6 +816,12 @@ def get_public_report_album(
     )
     if report is None:
         raise HTTPException(status_code=404, detail="Link Album không tồn tại hoặc đã thu hồi.")
+    is_insider = viewer is not None and _can_view_report(db, viewer, report)
+    if not is_insider and not is_album_link_active(report):
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="Link Album đã hết hạn. Hãy đăng nhập để xem hoặc nhờ phân xưởng gửi lại link.",
+        )
 
     stats = compute_report_summary_stats(report)
     items = []
@@ -737,9 +846,9 @@ def get_public_report_album(
                         {
                             "id": a.id,
                             "original_filename": a.original_filename,
-                            "url": f"/api/reports/public-album/{share_token}/photos/{a.id}",
-                            "drive_web_link": a.drive_web_link,
-                            "drive_file_ref": a.drive_file_ref,
+                            "url": album_photo_url(report, a.id, signed=is_insider),
+                            "drive_web_link": a.drive_web_link if is_insider else None,
+                            "drive_file_ref": a.drive_file_ref if is_insider else None,
                         }
                         for a in r.attachments
                     ],
@@ -761,9 +870,9 @@ def get_public_report_album(
                         {
                             "id": a.id,
                             "original_filename": a.original_filename,
-                            "url": f"/api/reports/public-album/{share_token}/photos/{a.id}",
-                            "drive_web_link": a.drive_web_link,
-                            "drive_file_ref": a.drive_file_ref,
+                            "url": album_photo_url(report, a.id, signed=is_insider),
+                            "drive_web_link": a.drive_web_link if is_insider else None,
+                            "drive_file_ref": a.drive_file_ref if is_insider else None,
                         }
                         for a in line.line_attachments
                     ],
@@ -780,7 +889,7 @@ def get_public_report_album(
                 "product_name": line.product.name if line.product else "",
                 "customer_name": (
                     line.product.customer.name
-                    if line.product and line.product.customer
+                    if is_insider and line.product and line.product.customer
                     else ""
                 ),
                 "steel_grade": line.product.steel_grade if line.product else "",
@@ -813,6 +922,7 @@ def stream_public_album_photo(
     attachment_id: int,
     db: Annotated[Session, Depends(get_db)],
     drive_adapter: Annotated[DriveAdapter, Depends(get_drive_adapter)],
+    k: str | None = None,
 ) -> Response:
     att = db.scalar(
         select(Attachment)
@@ -831,9 +941,13 @@ def stream_public_album_photo(
     )
     if parent_line is None or parent_line.daily_report.album_share_token != share_token:
         raise HTTPException(status_code=404, detail="Không tìm thấy ảnh trong Album này.")
+    report = parent_line.daily_report
+    if not is_album_link_active(report) and not is_valid_photo_key(report, k):
+        raise HTTPException(status_code=status.HTTP_410_GONE, detail="Link Album đã hết hạn.")
 
     try:
-        raw = drive_adapter.read_photo_bytes(att.drive_file_ref)
+        read_adapter = adapter_for_stored_file(att.drive_backend, drive_adapter)
+        raw = read_adapter.read_photo_bytes(att.drive_file_ref)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return Response(content=raw, media_type=att.mime_type or "image/jpeg")

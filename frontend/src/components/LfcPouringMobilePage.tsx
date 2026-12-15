@@ -1,13 +1,12 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
   ArrowLeftRight,
   Check,
-  CheckCircle2,
   Cpu,
   Edit3,
-  Lock,
+  Eye,
   Pencil,
   RefreshCw,
   Settings,
@@ -15,16 +14,19 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import { ErrorHelpLink } from './guide/ErrorHelpLink';
 import { apiFetch } from '../api';
 import {
   AuthSession,
   EdgePublicStatus,
   LfcFlaskClusterData,
   LfcFlaskData,
+  LfcOfflineBatchSyncOut,
   ResolvedShift,
   ShiftItem,
   ThingsBoardShiftSyncResult,
 } from '../types';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 import { VacuumCurveModal } from './VacuumCurveModal';
 
 interface Props {
@@ -32,6 +34,7 @@ interface Props {
   initialFlaskId?: number | null;
   initialDate?: string | null;
   initialShiftCode?: string | null;
+  onDateShiftChange?: (reportDate: string, shiftCode: string) => void;
   onClearInitialFlask?: () => void;
 }
 
@@ -65,6 +68,7 @@ interface OfflineEventItem {
 
 const ACTIVE_TIMERS_KEY = 'vico_lfc_active_timers_v2';
 const OFFLINE_QUEUE_KEY = 'vico_lfc_offline_queue_v1';
+const OVERRUN_THRESHOLD_SEC = 180;
 
 function readStorageJson<T>(key: string, fallback: T): T {
   try {
@@ -112,16 +116,54 @@ function isFlaskLockedForPumpSwitch(
   );
 }
 
+interface FlaskTimerDisplayProps {
+  startedAtMs: number;
+  overrunThresholdSec?: number;
+  onOverrun?: () => void;
+  className?: string;
+}
+
+const FlaskTimerDisplay: React.FC<FlaskTimerDisplayProps> = ({
+  startedAtMs,
+  overrunThresholdSec = OVERRUN_THRESHOLD_SEC,
+  onOverrun,
+  className,
+}) => {
+  const safeStartMs = Number.isFinite(startedAtMs) ? startedAtMs : Date.now();
+  const [elapsedSec, setElapsedSec] = useState<number>(() =>
+    Math.max(0, (Date.now() - safeStartMs) / 1000),
+  );
+  const overrunFiredRef = useRef(false);
+  const onOverrunRef = useRef(onOverrun);
+  onOverrunRef.current = onOverrun;
+
+  useEffect(() => {
+    overrunFiredRef.current = false;
+    const tick = () => {
+      const sec = Math.max(0, (Date.now() - safeStartMs) / 1000);
+      setElapsedSec(sec);
+      if (sec > overrunThresholdSec && !overrunFiredRef.current) {
+        overrunFiredRef.current = true;
+        onOverrunRef.current?.();
+      }
+    };
+    tick();
+    const timerId = window.setInterval(tick, 500);
+    return () => window.clearInterval(timerId);
+  }, [safeStartMs, overrunThresholdSec]);
+
+  return <span className={className}>{fmtElapsedCompact(elapsedSec)}</span>;
+};
+
 export const LfcPouringMobilePage: React.FC<Props> = ({
   session,
   initialFlaskId,
   initialDate,
   initialShiftCode,
+  onDateShiftChange,
   onClearInitialFlask,
 }) => {
-  const canOperate = Boolean(
-    session.permissions['lfc_ops.operate'] || session.permissions['reports.create_edit_own_24h'],
-  );
+  const canOperate = Boolean(session.permissions['lfc_ops.operate']);
 
   const [reportDate, setReportDate] = useState<string>(
     () => initialDate || new Date().toISOString().slice(0, 10),
@@ -129,6 +171,11 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
   const [shiftCode, setShiftCode] = useState<string>(
     () => initialShiftCode || 'DUC1_CA_DEM',
   );
+  const reportDateRef = useRef(reportDate);
+  const shiftCodeRef = useRef(shiftCode);
+  reportDateRef.current = reportDate;
+  shiftCodeRef.current = shiftCode;
+
   const [shifts, setShifts] = useState<ShiftItem[]>([]);
   const [edgeStatus, setEdgeStatus] = useState<EdgePublicStatus | null>(null);
 
@@ -140,10 +187,11 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
   const [loading, setLoading] = useState(false);
   const [syncingTbReport, setSyncingTbReport] = useState(false);
   const [switchingPumpFlaskId, setSwitchingPumpFlaskId] = useState<number | null>(null);
+  const [pumpSwitchTarget, setPumpSwitchTarget] = useState<LfcFlaskData | null>(null);
+  useEscapeKey(pumpSwitchTarget !== null, () => setPumpSwitchTarget(null));
   const [banner, setBanner] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  // Modes & secondary settings drawer
-  const [switchPumpMode, setSwitchPumpMode] = useState(false);
+  // Secondary settings drawer
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pourTempText, setPourTempText] = useState<string>('');
   const [heatCodeText, setHeatCodeText] = useState<string>('');
@@ -152,17 +200,23 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
   const [activeTimers, setActiveTimers] = useState<Record<number, ActiveTimerState>>(() =>
     readStorageJson<Record<number, ActiveTimerState>>(ACTIVE_TIMERS_KEY, {}),
   );
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [overrunMap, setOverrunMap] = useState<Record<number, string>>({});
+
   const [offlineQueue, setOfflineQueue] = useState<OfflineEventItem[]>(() =>
     readStorageJson<OfflineEventItem[]>(OFFLINE_QUEUE_KEY, []),
   );
+  const offlineQueueRef = useRef<OfflineEventItem[]>(offlineQueue);
+  const syncingQueueRef = useRef(false);
+  const startingClusterIdsRef = useRef<Set<number>>(new Set());
+  const stoppingClusterIdsRef = useRef<Set<number>>(new Set());
+
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
   const [syncingQueue, setSyncingQueue] = useState(false);
   const vibratedOverrunRef = useRef<Record<string, boolean>>({});
 
-  // Quick edit modal for poured flask
+  // Quick edit / Read-only inspection modal for poured flask
   const [editingCluster, setEditingCluster] = useState<{
     flaskNo: number;
     cluster: LfcFlaskClusterData;
@@ -181,8 +235,11 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
     specMax?: number | null;
     title?: string;
   } | null>(null);
+  // Biểu đồ 1 Hz mở chồng lên hộp sửa nhanh: Esc chỉ đóng biểu đồ trước
+  useEscapeKey(editingCluster !== null && chartTarget === null, () => setEditingCluster(null));
 
-  const syncServerPouringTimers = (list: LfcFlaskData[]) => {
+  const syncServerPouringTimers = useCallback((list: LfcFlaskData[]) => {
+    const currentQueue = offlineQueueRef.current;
     setActiveTimers((prev) => {
       const next: Record<number, ActiveTimerState> = { ...prev };
       const listIds = new Set(list.map((f) => f.id));
@@ -209,13 +266,13 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
           }
         } else if (
           next[f.id] &&
-          offlineQueue.every((q) => q.cluster_id !== next[f.id].clusterId)
+          currentQueue.every((q) => q.cluster_id !== next[f.id].clusterId)
         ) {
           delete next[f.id];
         }
       }
 
-      if (offlineQueue.length === 0) {
+      if (currentQueue.length === 0) {
         for (const k of Object.keys(next)) {
           const fid = Number(k);
           if (!listIds.has(fid) && Date.now() - next[fid].startedAtMs > 30_000) {
@@ -227,22 +284,93 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
       writeStorageJson(ACTIVE_TIMERS_KEY, next);
       return next;
     });
-  };
+  }, []);
 
-  const loadFlasks = async (d: string, s: string) => {
-    setLoading(true);
-    try {
-      const list = await apiFetch<LfcFlaskData[]>(
-        `/api/lfc/flasks?report_date=${encodeURIComponent(d)}&shift_code=${encodeURIComponent(s)}&limit=150`,
-      );
-      setFlasks(list);
-      syncServerPouringTimers(list);
-    } catch (err) {
-      setBanner({ type: 'err', text: (err as Error).message });
-    } finally {
-      setLoading(false);
+  const loadFlasks = useCallback(
+    async (d: string, s: string) => {
+      setLoading(true);
+      try {
+        const list = await apiFetch<LfcFlaskData[]>(
+          `/api/lfc/flasks?report_date=${encodeURIComponent(d)}&shift_code=${encodeURIComponent(s)}&limit=150`,
+        );
+        setFlasks(list);
+        syncServerPouringTimers(list);
+      } catch (err) {
+        setBanner({ type: 'err', text: (err as Error).message });
+      } finally {
+        setLoading(false);
+      }
+    },
+    [syncServerPouringTimers],
+  );
+
+  const enqueueOffline = useCallback((ev: OfflineEventItem) => {
+    if (!offlineQueueRef.current.some((x) => x.client_event_id === ev.client_event_id)) {
+      const nextSync = [...offlineQueueRef.current, ev];
+      offlineQueueRef.current = nextSync;
+      writeStorageJson(OFFLINE_QUEUE_KEY, nextSync);
     }
-  };
+    setOfflineQueue((prev) => {
+      if (prev.some((x) => x.client_event_id === ev.client_event_id)) {
+        return prev;
+      }
+      const next = [...prev, ev];
+      offlineQueueRef.current = next;
+      writeStorageJson(OFFLINE_QUEUE_KEY, next);
+      return next;
+    });
+  }, []);
+
+  const flushOfflineQueue = useCallback(
+    async (queueToFlush?: OfflineEventItem[]) => {
+      const snapshot = queueToFlush ?? offlineQueueRef.current;
+      if (snapshot.length === 0 || syncingQueueRef.current) return;
+      syncingQueueRef.current = true;
+      setSyncingQueue(true);
+      try {
+        const res = await apiFetch<LfcOfflineBatchSyncOut>('/api/lfc/events/batch-sync', {
+          method: 'POST',
+          body: JSON.stringify({ events: snapshot }),
+        });
+        const failedSet = new Set(res.failed_event_ids ?? []);
+        const sentIds = new Set(snapshot.map((ev) => ev.client_event_id));
+        const keepRemaining = (items: OfflineEventItem[]) =>
+          items.filter(
+            (ev) => !sentIds.has(ev.client_event_id) || failedSet.has(ev.client_event_id),
+          );
+
+        const nextRef = keepRemaining(offlineQueueRef.current);
+        offlineQueueRef.current = nextRef;
+        writeStorageJson(OFFLINE_QUEUE_KEY, nextRef);
+
+        setOfflineQueue((prev) => {
+          const nextState = keepRemaining(prev);
+          offlineQueueRef.current = nextState;
+          writeStorageJson(OFFLINE_QUEUE_KEY, nextState);
+          return nextState;
+        });
+
+        await loadFlasks(reportDateRef.current, shiftCodeRef.current);
+        if (res.errors.length > 0 || failedSet.size > 0) {
+          setBanner({
+            type: 'err',
+            text: `Đồng bộ xong (${res.processed}), còn ${failedSet.size} lỗi: ${res.errors.join('; ')}`,
+          });
+        } else {
+          setBanner({
+            type: 'ok',
+            text: `Đã đồng bộ ${res.processed} thao tác từ hàng đợi Offline lên máy chủ!`,
+          });
+        }
+      } catch {
+        // keep queue in localStorage
+      } finally {
+        syncingQueueRef.current = false;
+        setSyncingQueue(false);
+      }
+    },
+    [loadFlasks],
+  );
 
   useEffect(() => {
     const boot = async () => {
@@ -259,11 +387,21 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
       setShifts(duc1Shifts.length ? duc1Shifts : shiftList.filter((s) => s.is_active));
       if (edge) setEdgeStatus(edge);
 
-      const d = initialDate || resolved?.report_date || reportDate;
-      const s = initialShiftCode || resolved?.shift_code || shiftCode;
+      const d = initialDate || resolved?.report_date || reportDateRef.current;
+      const s = initialShiftCode || resolved?.shift_code || shiftCodeRef.current;
+      reportDateRef.current = d;
+      shiftCodeRef.current = s;
       setReportDate(d);
       setShiftCode(s);
-      await loadFlasks(d, s);
+      onDateShiftChange?.(d, s);
+
+      const onlineNow = typeof navigator === 'undefined' || navigator.onLine;
+      if (onlineNow && offlineQueueRef.current.length > 0) {
+        await flushOfflineQueue();
+      } else {
+        await loadFlasks(d, s);
+      }
+
       if (initialFlaskId != null) {
         if (initialFlaskId > 0) setHighlightFlaskId(initialFlaskId);
         onClearInitialFlask?.();
@@ -272,75 +410,28 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
     boot().catch((err) => setBanner({ type: 'err', text: (err as Error).message }));
   }, []);
 
+  const didMountInitialSyncRef = useRef(false);
   useEffect(() => {
+    if (!didMountInitialSyncRef.current) {
+      didMountInitialSyncRef.current = true;
+      return;
+    }
     if (initialDate || initialShiftCode || initialFlaskId != null) {
-      const d = initialDate || reportDate;
-      const s = initialShiftCode || shiftCode;
-      if (initialDate) setReportDate(initialDate);
-      if (initialShiftCode) setShiftCode(initialShiftCode);
+      const d = initialDate || reportDateRef.current;
+      const s = initialShiftCode || shiftCodeRef.current;
+      if (initialDate) {
+        reportDateRef.current = initialDate;
+        setReportDate(initialDate);
+      }
+      if (initialShiftCode) {
+        shiftCodeRef.current = initialShiftCode;
+        setShiftCode(initialShiftCode);
+      }
       if (initialFlaskId && initialFlaskId > 0) setHighlightFlaskId(initialFlaskId);
       loadFlasks(d, s).catch(console.error);
       onClearInitialFlask?.();
     }
   }, [initialFlaskId, initialDate, initialShiftCode]);
-
-  const activeTimersList = useMemo(() => Object.values(activeTimers), [activeTimers]);
-
-  // 200ms ticker when any flask is actively pouring
-  useEffect(() => {
-    if (activeTimersList.length === 0) return;
-    const timer = window.setInterval(() => {
-      const now = Date.now();
-      setNowMs(now);
-      for (const t of activeTimersList) {
-        const elapsed = (now - t.startedAtMs) / 1000;
-        const key = `${t.clusterId}:${t.startedAtIso}`;
-        if (elapsed > 180 && !vibratedOverrunRef.current[key]) {
-          vibratedOverrunRef.current[key] = true;
-          try {
-            navigator.vibrate?.([300, 150, 300]);
-          } catch {
-            // ignore
-          }
-        }
-      }
-    }, 200);
-    return () => window.clearInterval(timer);
-  }, [activeTimersList.length]);
-
-  const flushOfflineQueue = async (queueToFlush?: OfflineEventItem[]) => {
-    const q = queueToFlush ?? offlineQueue;
-    if (q.length === 0 || syncingQueue) return;
-    setSyncingQueue(true);
-    try {
-      const res = await apiFetch<{
-        processed: number;
-        skipped_duplicates: number;
-        errors: string[];
-      }>('/api/lfc/events/batch-sync', {
-        method: 'POST',
-        body: JSON.stringify({ events: q }),
-      });
-      setOfflineQueue([]);
-      writeStorageJson(OFFLINE_QUEUE_KEY, []);
-      await loadFlasks(reportDate, shiftCode);
-      if (res.errors.length > 0) {
-        setBanner({
-          type: 'err',
-          text: `Đồng bộ xong (${res.processed}), lỗi: ${res.errors.join('; ')}`,
-        });
-      } else {
-        setBanner({
-          type: 'ok',
-          text: `Đã đồng bộ ${res.processed} thao tác từ hàng đợi Offline lên máy chủ!`,
-        });
-      }
-    } catch {
-      // keep queue in localStorage
-    } finally {
-      setSyncingQueue(false);
-    }
-  };
 
   useEffect(() => {
     const onOnline = () => {
@@ -354,13 +445,45 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
-  }, [offlineQueue]);
+  }, []);
 
-  const enqueueOffline = (ev: OfflineEventItem) => {
-    const next = [...offlineQueue, ev];
-    setOfflineQueue(next);
-    writeStorageJson(OFFLINE_QUEUE_KEY, next);
-  };
+  const activeTimersList = useMemo(() => Object.values(activeTimers), [activeTimers]);
+
+  // Clean overrunMap entries for timers that are no longer active
+  useEffect(() => {
+    setOverrunMap((prev) => {
+      const next: Record<number, string> = {};
+      let changed = false;
+      for (const [k, iso] of Object.entries(prev)) {
+        const fid = Number(k);
+        const active = activeTimers[fid];
+        if (active && active.startedAtIso === iso) {
+          next[fid] = iso;
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [activeTimers]);
+
+  const handleTimerOverrun = useCallback(
+    (flaskId: number, clusterId: number, startedAtIso: string) => {
+      const key = `${clusterId}:${startedAtIso}`;
+      if (!vibratedOverrunRef.current[key]) {
+        vibratedOverrunRef.current[key] = true;
+        try {
+          navigator.vibrate?.([300, 150, 300]);
+        } catch {
+          // ignore
+        }
+      }
+      setOverrunMap((prev) =>
+        prev[flaskId] === startedAtIso ? prev : { ...prev, [flaskId]: startedAtIso },
+      );
+    },
+    [],
+  );
 
   const replaceFlaskInState = (updated: LfcFlaskData) => {
     setFlasks((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
@@ -387,13 +510,13 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
   };
 
   const handleStartFlask = async (flask: LfcFlaskData, cluster: LfcFlaskClusterData) => {
-    if (!canOperate) return;
+    if (!canOperate || startingClusterIdsRef.current.has(cluster.id)) return;
+    startingClusterIdsRef.current.add(cluster.id);
     const assignedPump = flask.pump_code || 1;
-    // Automatically count active pouring flasks on the same pump
     const samePumpActiveCount = activeTimersList.filter(
       (t) => t.pumpCode === assignedPump && t.flaskId !== flask.id,
     ).length;
-    const computedParallel = Math.max(1, samePumpActiveCount + 1);
+    const computedParallel = Math.min(200, Math.max(1, samePumpActiveCount + 1));
 
     const startIso = new Date().toISOString();
     const startMs = Date.now();
@@ -411,7 +534,6 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
       startedAtMs: startMs,
     };
     setTimerForFlask(flask.id, newTimer);
-    setNowMs(startMs);
     setBanner(null);
 
     try {
@@ -430,26 +552,43 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
         },
       );
       replaceFlaskInState(updated);
-    } catch {
-      enqueueOffline({
-        event_type: 'POUR_START',
-        cluster_id: cluster.id,
-        client_event_id: evtId,
-        pump_code: assignedPump,
-        parallel_flasks: computedParallel,
-        heat_code: heatCodeText.trim() || null,
-        pour_temp_c: parsedTemp(),
-        timestamp: startIso,
-      });
-      setBanner({
-        type: 'err',
-        text: `Mất kết nối — Đồng hồ vẫn chạy Offline cho Thùng #${flask.flask_no}.`,
-      });
+    } catch (err) {
+      const offlineLike =
+        (typeof navigator !== 'undefined' && !navigator.onLine) ||
+        err instanceof TypeError ||
+        /Failed to fetch|NetworkError|Load failed|HTTP 5\d\d/i.test(
+          (err as Error)?.message || '',
+        );
+      if (offlineLike) {
+        enqueueOffline({
+          event_type: 'POUR_START',
+          cluster_id: cluster.id,
+          client_event_id: evtId,
+          pump_code: assignedPump,
+          parallel_flasks: computedParallel,
+          heat_code: heatCodeText.trim() || null,
+          pour_temp_c: parsedTemp(),
+          timestamp: startIso,
+        });
+        setBanner({
+          type: 'err',
+          text: `Mất kết nối — Đồng hồ vẫn chạy Offline cho Thùng #${flask.flask_no}.`,
+        });
+      } else {
+        setTimerForFlask(flask.id, null);
+        setBanner({
+          type: 'err',
+          text: `Không thể bắt đầu rót Thùng #${flask.flask_no}: ${(err as Error).message}`,
+        });
+      }
+    } finally {
+      startingClusterIdsRef.current.delete(cluster.id);
     }
   };
 
   const handleStopFlaskTimer = async (timerToStop: ActiveTimerState) => {
-    if (!canOperate) return;
+    if (!canOperate || stoppingClusterIdsRef.current.has(timerToStop.clusterId)) return;
+    stoppingClusterIdsRef.current.add(timerToStop.clusterId);
     const stopIso = new Date().toISOString();
     const evtId = newEventId();
     setTimerForFlask(timerToStop.flaskId, null);
@@ -485,8 +624,10 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
       });
       setBanner({
         type: 'err',
-        text: `Mất kết nối — Đã lưu giờ TẮT Thùng #${timerToStop.flaskNo} vào hàng đợi Offline.`,
+        text: `Mất kết nối — Đã lưu giờ Tắt Thùng #${timerToStop.flaskNo} vào hàng đợi Offline.`,
       });
+    } finally {
+      stoppingClusterIdsRef.current.delete(timerToStop.clusterId);
     }
   };
 
@@ -501,6 +642,7 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
         body: JSON.stringify({ pump_code: nextPump }),
       });
       replaceFlaskInState(updated);
+      setPumpSwitchTarget(null);
       setBanner({
         type: 'ok',
         text: `Đã chuyển Thùng #${flask.flask_no} sang Bơm ${nextPump}.`,
@@ -512,21 +654,24 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
     }
   };
 
+  const openClusterModal = (flaskNo: number, pouredCl: LfcFlaskClusterData) => {
+    setEditingCluster({ flaskNo, cluster: pouredCl });
+    setEditTimeText(pouredCl.pour_time_s != null ? String(pouredCl.pour_time_s) : '');
+    setEditTempText(pouredCl.pour_temp_c != null ? String(pouredCl.pour_temp_c) : '');
+    setEditHeatText(pouredCl.heat_code || '');
+    setEditNoteText(pouredCl.anomaly_note || '');
+  };
+
   const handleFlaskTileTap = (flask: LfcFlaskData) => {
-    if (!canOperate) return;
-
-    if (switchPumpMode) {
-      handleSwitchFlaskPump(flask).catch(console.error);
-      return;
-    }
-
     const activeTimer = activeTimers[flask.id];
     const pouringCl = flask.clusters.find((c) => c.status === 'POURING');
     if (activeTimer) {
+      if (!canOperate) return;
       handleStopFlaskTimer(activeTimer).catch(console.error);
       return;
     }
     if (pouringCl) {
+      if (!canOperate) return;
       const startMs = pouringCl.pour_start_at
         ? new Date(pouringCl.pour_start_at).getTime()
         : Date.now();
@@ -546,23 +691,21 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
 
     const waitingCl = flask.clusters.find((c) => c.status === 'WAITING');
     if (waitingCl) {
+      if (!canOperate) return;
       handleStartFlask(flask, waitingCl).catch(console.error);
       return;
     }
 
+    // Bug 4 fix: Read-only users can still open poured flask modal to inspect & view 1Hz chart
     const pouredCl = flask.clusters.find((c) => c.status === 'POURED');
     if (pouredCl) {
-      setEditingCluster({ flaskNo: flask.flask_no, cluster: pouredCl });
-      setEditTimeText(pouredCl.pour_time_s != null ? String(pouredCl.pour_time_s) : '');
-      setEditTempText(pouredCl.pour_temp_c != null ? String(pouredCl.pour_temp_c) : '');
-      setEditHeatText(pouredCl.heat_code || '');
-      setEditNoteText(pouredCl.anomaly_note || '');
+      openClusterModal(flask.flask_no, pouredCl);
     }
   };
 
   const handleSaveClusterEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingCluster) return;
+    if (!canOperate || !editingCluster) return;
     const tm = editTimeText.trim() ? Number(editTimeText.replace(',', '.')) : null;
     const tp = editTempText.trim() ? Number(editTempText.replace(',', '.')) : null;
     try {
@@ -590,6 +733,7 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
   };
 
   const handleOneClickShiftSync = async () => {
+    if (!canOperate) return;
     setSyncingTbReport(true);
     setBanner(null);
     try {
@@ -612,23 +756,30 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
     }
   };
 
-  const sortFlasksForMobile = (list: LfcFlaskData[]): LfcFlaskData[] => {
-    const rank = (f: LfcFlaskData): number => {
-      if (activeTimers[f.id] || f.status === 'POURING' || f.clusters.some((c) => c.status === 'POURING')) {
-        return 0;
-      }
-      if (f.clusters.some((c) => c.status === 'WAITING')) {
-        return 1;
-      }
-      return 2;
-    };
-    return [...list].sort((a, b) => {
-      const ra = rank(a);
-      const rb = rank(b);
-      if (ra !== rb) return ra - rb;
-      return a.flask_no - b.flask_no;
-    });
-  };
+  const sortFlasksForMobile = useCallback(
+    (list: LfcFlaskData[]): LfcFlaskData[] => {
+      const rank = (f: LfcFlaskData): number => {
+        if (
+          activeTimers[f.id] ||
+          f.status === 'POURING' ||
+          f.clusters.some((c) => c.status === 'POURING')
+        ) {
+          return 0;
+        }
+        if (f.clusters.some((c) => c.status === 'WAITING')) {
+          return 1;
+        }
+        return 2;
+      };
+      return [...list].sort((a, b) => {
+        const ra = rank(a);
+        const rb = rank(b);
+        if (ra !== rb) return ra - rb;
+        return a.flask_no - b.flask_no;
+      });
+    },
+    [activeTimers],
+  );
 
   const visibleFlasks = useMemo(() => {
     if (filterMode === 'ALL') return flasks;
@@ -642,16 +793,18 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
 
   const pump1Flasks = useMemo(
     () => sortFlasksForMobile(visibleFlasks.filter((f) => (f.pump_code || 1) === 1)),
-    [visibleFlasks, activeTimers],
+    [visibleFlasks, sortFlasksForMobile],
   );
   const pump2Flasks = useMemo(
     () => sortFlasksForMobile(visibleFlasks.filter((f) => f.pump_code === 2)),
-    [visibleFlasks, activeTimers],
+    [visibleFlasks, sortFlasksForMobile],
   );
 
-  const overrunTimers = activeTimersList.filter(
-    (t) => (nowMs - t.startedAtMs) / 1000 > 180,
+  const overrunTimers = useMemo(
+    () => activeTimersList.filter((t) => overrunMap[t.flaskId] === t.startedAtIso),
+    [activeTimersList, overrunMap],
   );
+
   const currentShiftLabel =
     shifts.find((s) => s.code === shiftCode)?.name || shiftCode;
 
@@ -666,39 +819,51 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
 
     return (
       <section
-        className={`rounded-2xl border-2 p-3 sm:p-4 space-y-3 ${
-          isP1
-            ? 'bg-[#F8FAFF] border-[#C7D7FE]'
-            : 'bg-[#FFF9F5] border-[#FDE2CE]'
-        }`}
+        className="rounded-2xl border-2 p-3 sm:p-4 space-y-3"
+        style={{
+          backgroundColor: isP1 ? 'var(--vico-info-soft)' : 'var(--vico-warning-soft)',
+          borderColor: isP1 ? 'var(--vico-info)' : 'var(--vico-warning)',
+        }}
       >
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span
-              className={`px-3 py-1 rounded-lg text-xs font-extrabold tracking-wide text-white ${
-                isP1 ? 'bg-[#1D4ED8]' : 'bg-[#C2410C]'
-              }`}
+              className="px-3 py-1 rounded-lg text-xs font-extrabold tracking-wide text-white"
+              style={{
+                backgroundColor: isP1 ? '#1D4ED8' : '#C2410C',
+              }}
             >
               BƠM {zonePump}
             </span>
-            <span className="text-xs font-semibold text-[#475467]">
+            <span
+              className="text-xs font-semibold"
+              style={{ color: 'var(--vico-text-secondary)' }}
+            >
               {runningCount > 0 ? `${runningCount} đang rót · ` : ''}
               {waitingCount} chờ rót
             </span>
           </div>
-          {!switchPumpMode && (
-            <span className="text-[11px] font-medium text-[#667085]">
-              Chạm vào thùng để Bật / Tắt
-            </span>
-          )}
+          <span
+            className="text-[11px] font-medium"
+            style={{ color: 'var(--vico-text-muted)' }}
+          >
+            {canOperate ? 'Chạm vào thùng để Bật / Tắt' : 'Chạm thùng đã rót để xem biểu đồ 1 Hz'}
+          </span>
         </div>
 
         {list.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-[#D0D5DD] bg-white/70 p-4 text-center text-xs text-[#667085]">
+          <div
+            className="rounded-xl border border-dashed p-4 text-center text-xs"
+            style={{
+              backgroundColor: 'var(--vico-bg-surface)',
+              borderColor: 'var(--vico-border-strong)',
+              color: 'var(--vico-text-muted)',
+            }}
+          >
             Chưa có thùng nào ở khu Bơm {zonePump}.
           </div>
         ) : (
-          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2.5 sm:gap-3">
             {list.map((f) => {
               const tmr = activeTimers[f.id];
               const pouringCl = f.clusters.find((c) => c.status === 'POURING');
@@ -713,78 +878,150 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
               const isHighlighted = highlightFlaskId === f.id;
 
               const prodName = f.clusters[0]?.product_name_snapshot || 'Chưa gán SP';
-              const elapsedSec = tmr
-                ? Math.max(0, (nowMs - tmr.startedAtMs) / 1000)
+              const runningStartMs = tmr
+                ? tmr.startedAtMs
                 : pouringCl?.pour_start_at
-                  ? Math.max(0, (nowMs - new Date(pouringCl.pour_start_at).getTime()) / 1000)
-                  : 0;
+                  ? new Date(pouringCl.pour_start_at).getTime()
+                  : Date.now();
+              const runningClusterId = tmr?.clusterId ?? pouringCl?.id ?? f.id;
+              const runningStartedIso =
+                tmr?.startedAtIso ?? pouringCl?.pour_start_at ?? new Date(runningStartMs).toISOString();
               const otherPump = isP1 ? 2 : 1;
+
+              // Waiting card with direct 1-tap pour AND separate glove-friendly pump switch button
+              if (isWaiting) {
+                return (
+                  <div
+                    key={f.id}
+                    className={`rounded-2xl border-2 overflow-hidden flex flex-col transition select-none ${
+                      isHighlighted ? 'ring-4 ring-offset-1' : ''
+                    }`}
+                    style={{
+                      backgroundColor: 'var(--vico-bg-surface)',
+                      borderColor: 'var(--vico-primary)',
+                      color: 'var(--vico-text-primary)',
+                      boxShadow: 'var(--vico-shadow-sm)',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      disabled={!canOperate || isSwitching}
+                      onClick={() => handleFlaskTileTap(f)}
+                      className="flex-1 min-h-[104px] p-2.5 flex flex-col items-center justify-between text-center transition active:scale-[0.98] disabled:opacity-60"
+                    >
+                      <div
+                        className="w-full flex items-center justify-between text-[11px] font-bold"
+                        style={{ color: 'var(--vico-text-muted)' }}
+                      >
+                        <span>Thùng</span>
+                        <span style={{ color: 'var(--vico-primary-text)' }}>Chờ rót</span>
+                      </div>
+
+                      <div className="text-3xl sm:text-4xl font-black font-mono leading-none my-0.5 tabular-nums">
+                        {f.flask_no}
+                      </div>
+
+                      <div
+                        className="w-full text-[11px] font-semibold whitespace-normal break-words leading-snug"
+                        style={{ color: 'var(--vico-text-secondary)' }}
+                      >
+                        {prodName}
+                      </div>
+                    </button>
+
+                    {canOperate && !locked && (
+                      <button
+                        type="button"
+                        disabled={isSwitching}
+                        onClick={() => setPumpSwitchTarget(f)}
+                        className="min-h-[44px] w-full px-2 border-t text-xs font-bold inline-flex items-center justify-center gap-1 transition active:opacity-80 disabled:opacity-50"
+                        style={{
+                          backgroundColor: 'var(--vico-bg-elevated)',
+                          borderColor: 'var(--vico-border)',
+                          color: 'var(--vico-text-secondary)',
+                        }}
+                      >
+                        <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>Đổi Bơm {otherPump}</span>
+                      </button>
+                    )}
+                  </div>
+                );
+              }
+
+              const tileDisabled = isPoured ? isSwitching : !canOperate || isSwitching;
 
               return (
                 <button
                   key={f.id}
                   type="button"
-                  disabled={!canOperate || (switchPumpMode && locked) || isSwitching}
+                  disabled={tileDisabled}
                   onClick={() => handleFlaskTileTap(f)}
-                  className={`min-h-[108px] rounded-2xl border-2 p-2.5 flex flex-col items-center justify-between text-center transition active:scale-[0.97] select-none relative ${
-                    switchPumpMode
-                      ? locked
-                        ? 'bg-[#F2F4F7] border-[#EAECF0] text-[#98A2B3] opacity-55 cursor-not-allowed'
-                        : 'bg-[#FFFAEB] border-dashed border-[#F79009] text-[#B54708] hover:bg-[#FEF0C7] shadow-sm'
-                      : isRunning
-                        ? 'bg-[#D92D20] border-[#B42318] text-white shadow-md'
-                        : isWaiting
-                          ? 'bg-white border-[#4F46E5] hover:bg-[#EEF2FF] text-[#101828] shadow-2xs'
-                          : 'bg-[#ECFDF3] border-[#ABEFC6] text-[#027A48]'
-                  } ${isHighlighted ? 'ring-4 ring-[#F79009] ring-offset-1' : ''}`}
+                  className={`min-h-[116px] rounded-2xl border-2 p-2.5 flex flex-col items-center justify-between text-center transition active:scale-[0.97] select-none relative ${
+                    isHighlighted ? 'ring-4 ring-offset-1' : ''
+                  }`}
+                  style={
+                    isRunning
+                      ? {
+                          backgroundColor: '#DC2626',
+                          borderColor: '#991B1B',
+                          color: '#FFFFFF',
+                          boxShadow: 'var(--vico-shadow-md)',
+                        }
+                      : isPoured
+                        ? {
+                            backgroundColor: 'var(--vico-success-soft)',
+                            borderColor: 'var(--vico-success)',
+                            color: 'var(--vico-success-text)',
+                          }
+                        : {
+                            backgroundColor: 'var(--vico-bg-muted)',
+                            borderColor: 'var(--vico-border)',
+                            color: 'var(--vico-text-muted)',
+                          }
+                  }
                 >
-                  <div className="w-full flex items-center justify-between text-[10px] font-bold uppercase tracking-wide opacity-90">
-                    <span>THÙNG</span>
-                    {switchPumpMode ? (
-                      locked ? (
-                        <Lock className="w-3 h-3" />
-                      ) : (
-                        <span className="text-[10px] font-extrabold">⇄ B{otherPump}</span>
-                      )
-                    ) : isRunning ? (
-                      <span className="inline-flex items-center gap-0.5 text-[10px]">
-                        ● RÓT
-                      </span>
+                  <div className="w-full flex items-center justify-between text-[11px] font-bold opacity-90">
+                    <span>Thùng</span>
+                    {isRunning ? (
+                      <span className="inline-flex items-center gap-1 text-[11px]">● Đang rót</span>
                     ) : isPoured ? (
-                      <Check className="w-3.5 h-3.5" />
+                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
                     ) : (
-                      <span>CHỜ</span>
+                      <span>Chờ</span>
                     )}
                   </div>
 
-                  <div className="text-3xl sm:text-4xl font-black font-mono leading-none my-0.5">
+                  <div className="text-3xl sm:text-4xl font-black font-mono leading-none my-0.5 tabular-nums">
                     {f.flask_no}
                   </div>
 
                   <div className="w-full space-y-0.5">
-                    {switchPumpMode ? (
-                      <div className="text-[10.5px] font-bold truncate">
-                        {locked
-                          ? isRunning
-                            ? 'Đang rót (khóa)'
-                            : 'Đã rót (khóa)'
-                          : `Chuyển → Bơm ${otherPump}`}
-                      </div>
-                    ) : isRunning ? (
+                    {isRunning ? (
                       <>
-                        <div className="text-xs font-mono font-black bg-black/25 rounded-md px-1 py-0.5">
-                          {fmtElapsedCompact(elapsedSec)}
+                        <div className="text-sm font-mono font-black bg-black/25 rounded-md px-1.5 py-0.5 tabular-nums">
+                          <FlaskTimerDisplay
+                            startedAtMs={runningStartMs}
+                            onOverrun={() =>
+                              handleTimerOverrun(f.id, runningClusterId, runningStartedIso)
+                            }
+                          />
                         </div>
-                        <div className="text-[9.5px] font-bold uppercase opacity-90">
-                          Chạm để tắt
+                        <div className="text-[11px] font-bold opacity-95">
+                          {canOperate ? 'Chạm để tắt' : 'Đang rót'}
                         </div>
                       </>
                     ) : isPoured ? (
-                      <div className="text-[11px] font-bold truncate">
-                        Xong · {pouredCl?.pour_time_s ?? '—'}s
+                      <div className="space-y-0.5">
+                        <div className="text-[11px] font-bold whitespace-normal break-words leading-snug">
+                          Xong · {pouredCl?.pour_time_s ?? '—'}s
+                        </div>
+                        <div className="text-[10.5px] font-medium whitespace-normal break-words leading-snug opacity-90">
+                          {prodName}
+                        </div>
                       </div>
                     ) : (
-                      <div className="text-[10.5px] font-semibold truncate opacity-85">
+                      <div className="text-[11px] font-semibold whitespace-normal break-words leading-snug opacity-85">
                         {prodName}
                       </div>
                     )}
@@ -799,101 +1036,150 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
   };
 
   return (
-    <div className="space-y-3 max-w-5xl mx-auto">
-      {/* Thanh tiêu đề 1 dòng siêu gọn */}
-      <div className="bg-white rounded-2xl border border-[#EAECF0] p-3 flex flex-wrap items-center justify-between gap-2 shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
-        <div className="min-w-0">
+    <div className="space-y-3 w-full">
+      {/* Thanh tiêu đề siêu gọn */}
+      <div
+        className="rounded-2xl border p-3 flex flex-wrap items-center justify-between gap-2"
+        style={{
+          backgroundColor: 'var(--vico-bg-surface)',
+          borderColor: 'var(--vico-border)',
+          boxShadow: 'var(--vico-shadow-sm)',
+        }}
+      >
+        <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-lg font-extrabold text-[#101828]">Bãi rót LFC</h1>
+            <h1
+              className="text-lg font-extrabold"
+              style={{ color: 'var(--vico-text-primary)' }}
+            >
+              Bãi rót LFC
+            </h1>
             {!isOnline && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#FEF3F2] text-[#B42318]">
-                <WifiOff className="w-3 h-3" /> Offline
+              <span
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border"
+                style={{
+                  backgroundColor: 'var(--vico-danger-soft)',
+                  borderColor: 'var(--vico-danger)',
+                  color: 'var(--vico-danger-text)',
+                }}
+              >
+                <WifiOff className="w-3 h-3" aria-hidden="true" /> Offline
               </span>
             )}
             {offlineQueue.length > 0 && (
-              <button
-                type="button"
-                onClick={() => flushOfflineQueue()}
-                disabled={syncingQueue}
-                className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#FFFAEB] text-[#B54708] border border-[#FEDF89]"
-              >
-                {syncingQueue ? 'Đang gửi...' : `${offlineQueue.length} chờ đồng bộ`}
-              </button>
+              <div className="inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => flushOfflineQueue()}
+                  disabled={syncingQueue}
+                  className="min-h-[36px] px-2.5 py-1 rounded-full text-[11px] font-bold border"
+                  style={{
+                    backgroundColor: 'var(--vico-warning-soft)',
+                    borderColor: 'var(--vico-warning)',
+                    color: 'var(--vico-warning-text)',
+                  }}
+                >
+                  {syncingQueue ? 'Đang gửi...' : `${offlineQueue.length} chờ đồng bộ`}
+                </button>
+                <button
+                  type="button"
+                  title="Xóa hàng đợi đồng bộ bị kẹt"
+                  onClick={() => {
+                    offlineQueueRef.current = [];
+                    writeStorageJson(OFFLINE_QUEUE_KEY, []);
+                    setOfflineQueue([]);
+                    setBanner(null);
+                  }}
+                  className="min-h-[36px] px-2 py-1 rounded-full text-[11px] font-semibold border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                >
+                  Xóa hàng đợi lỗi
+                </button>
+              </div>
             )}
           </div>
-          <div className="text-xs text-[#667085] truncate">
+          <div
+            className="text-xs whitespace-normal break-words leading-snug"
+            style={{ color: 'var(--vico-text-muted)' }}
+          >
             {currentShiftLabel} · {reportDate}
             {edgeStatus?.tb_enabled ? ' · TB Online' : ''}
           </div>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {canOperate && (
-            <button
-              type="button"
-              onClick={() => setSwitchPumpMode((v) => !v)}
-              className={`h-10 px-3.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 border transition ${
-                switchPumpMode
-                  ? 'bg-[#F79009] border-[#DC6803] text-white shadow-sm'
-                  : 'bg-white border-[#D0D5DD] hover:bg-[#F9FAFB] text-[#344054]'
-              }`}
-            >
-              {switchPumpMode ? (
-                <>
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>Xong đổi bơm</span>
-                </>
-              ) : (
-                <>
-                  <ArrowLeftRight className="w-4 h-4 text-[#F79009]" />
-                  <span>Đổi bơm</span>
-                </>
-              )}
-            </button>
-          )}
-
           <button
             type="button"
             onClick={() => setSettingsOpen((v) => !v)}
+            aria-expanded={settingsOpen}
             title="Cài đặt ca, lọc thùng, nhiệt độ, mẻ nấu"
-            className={`h-10 w-10 rounded-xl border inline-flex items-center justify-center transition ${
-              settingsOpen
-                ? 'bg-[#EEF2FF] border-[#C7D2FE] text-[#4338CA]'
-                : 'bg-white border-[#D0D5DD] hover:bg-[#F9FAFB] text-[#344054]'
+            className={`min-h-[44px] min-w-[44px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition ${
+              settingsOpen ? 'vico-btn-tonal' : 'vico-btn-secondary'
             }`}
           >
-            <Settings className="w-4 h-4" />
+            <Settings className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>Cài đặt</span>
           </button>
         </div>
       </div>
 
       {/* Ngăn kéo cài đặt phụ */}
       {settingsOpen && (
-        <div className="bg-white rounded-2xl border border-[#C7D2FE] p-3.5 space-y-3 shadow-sm">
+        <div
+          className="rounded-2xl border p-3.5 space-y-3"
+          style={{
+            backgroundColor: 'var(--vico-bg-surface)',
+            borderColor: 'var(--vico-primary)',
+            boxShadow: 'var(--vico-shadow-sm)',
+          }}
+        >
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
             <div>
-              <label className="block font-semibold text-[#344054] mb-1">Ngày báo cáo</label>
+              <label
+                className="block font-semibold mb-1"
+                style={{ color: 'var(--vico-text-secondary)' }}
+              >
+                Ngày báo cáo
+              </label>
               <input
                 type="date"
                 value={reportDate}
                 onChange={(e) => {
                   const d = e.target.value;
+                  reportDateRef.current = d;
                   setReportDate(d);
+                  onDateShiftChange?.(d, shiftCode);
                   loadFlasks(d, shiftCode).catch(console.error);
                 }}
-                className="h-9 w-full bg-white border border-[#D0D5DD] rounded-lg px-2.5"
+                className="h-11 w-full border rounded-lg px-2.5"
+                style={{
+                  backgroundColor: 'var(--vico-bg-canvas)',
+                  borderColor: 'var(--vico-border-strong)',
+                  color: 'var(--vico-text-primary)',
+                }}
               />
             </div>
             <div>
-              <label className="block font-semibold text-[#344054] mb-1">Ca sản xuất</label>
+              <label
+                className="block font-semibold mb-1"
+                style={{ color: 'var(--vico-text-secondary)' }}
+              >
+                Ca sản xuất
+              </label>
               <select
                 value={shiftCode}
                 onChange={(e) => {
                   const s = e.target.value;
+                  shiftCodeRef.current = s;
                   setShiftCode(s);
+                  onDateShiftChange?.(reportDate, s);
                   loadFlasks(reportDate, s).catch(console.error);
                 }}
-                className="h-9 w-full bg-white border border-[#D0D5DD] rounded-lg px-2.5"
+                className="h-11 w-full border rounded-lg px-2.5"
+                style={{
+                  backgroundColor: 'var(--vico-bg-canvas)',
+                  borderColor: 'var(--vico-border-strong)',
+                  color: 'var(--vico-text-primary)',
+                }}
               >
                 {shifts.map((s) => (
                   <option key={s.id} value={s.code}>
@@ -903,7 +1189,10 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
               </select>
             </div>
             <div>
-              <label className="block font-semibold text-[#344054] mb-1">
+              <label
+                className="block font-semibold mb-1"
+                style={{ color: 'var(--vico-text-secondary)' }}
+              >
                 Nhiệt độ rót mặc định (°C)
               </label>
               <input
@@ -912,11 +1201,19 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
                 value={pourTempText}
                 onChange={(e) => setPourTempText(e.target.value)}
                 placeholder="VD: 1580"
-                className="h-9 w-full bg-white border border-[#D0D5DD] rounded-lg px-2.5 font-mono"
+                className="h-11 w-full border rounded-lg px-2.5 font-mono"
+                style={{
+                  backgroundColor: 'var(--vico-bg-canvas)',
+                  borderColor: 'var(--vico-border-strong)',
+                  color: 'var(--vico-text-primary)',
+                }}
               />
             </div>
             <div>
-              <label className="block font-semibold text-[#344054] mb-1">
+              <label
+                className="block font-semibold mb-1"
+                style={{ color: 'var(--vico-text-secondary)' }}
+              >
                 Mã mẻ nấu mặc định
               </label>
               <input
@@ -924,32 +1221,53 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
                 value={heatCodeText}
                 onChange={(e) => setHeatCodeText(e.target.value)}
                 placeholder="VD: ME-01"
-                className="h-9 w-full bg-white border border-[#D0D5DD] rounded-lg px-2.5 font-mono"
+                className="h-11 w-full border rounded-lg px-2.5 font-mono"
+                style={{
+                  backgroundColor: 'var(--vico-bg-canvas)',
+                  borderColor: 'var(--vico-border-strong)',
+                  color: 'var(--vico-text-primary)',
+                }}
               />
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#EAECF0]">
-            <div className="inline-flex rounded-lg bg-[#F2F4F7] p-1 gap-1 text-xs">
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t"
+            style={{ borderColor: 'var(--vico-border)' }}
+          >
+            <div
+              className="inline-flex rounded-xl p-1 gap-1 text-xs"
+              style={{ backgroundColor: 'var(--vico-bg-muted)' }}
+            >
               <button
                 type="button"
                 onClick={() => setFilterMode('ACTIVE')}
-                className={`h-8 px-3 rounded-md font-semibold transition ${
+                className="min-h-[44px] px-3 rounded-lg font-semibold transition"
+                style={
                   filterMode === 'ACTIVE'
-                    ? 'bg-white text-[#4F46E5] shadow-2xs'
-                    : 'text-[#475467]'
-                }`}
+                    ? {
+                        backgroundColor: 'var(--vico-bg-surface)',
+                        color: 'var(--vico-primary-text)',
+                        boxShadow: 'var(--vico-shadow-sm)',
+                      }
+                    : { color: 'var(--vico-text-muted)' }
+                }
               >
                 Đang &amp; Chờ rót
               </button>
               <button
                 type="button"
                 onClick={() => setFilterMode('ALL')}
-                className={`h-8 px-3 rounded-md font-semibold transition ${
+                className="min-h-[44px] px-3 rounded-lg font-semibold transition"
+                style={
                   filterMode === 'ALL'
-                    ? 'bg-white text-[#4F46E5] shadow-2xs'
-                    : 'text-[#475467]'
-                }`}
+                    ? {
+                        backgroundColor: 'var(--vico-bg-surface)',
+                        color: 'var(--vico-primary-text)',
+                        boxShadow: 'var(--vico-shadow-sm)',
+                      }
+                    : { color: 'var(--vico-text-muted)' }
+                }
               >
                 Tất cả ({flasks.length})
               </button>
@@ -959,7 +1277,7 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => loadFlasks(reportDate, shiftCode)}
-                className="h-9 px-3 rounded-lg bg-white border border-[#D0D5DD] text-xs font-semibold text-[#344054] inline-flex items-center gap-1.5"
+                className="min-h-[44px] px-3.5 rounded-xl vico-btn-secondary text-xs font-semibold inline-flex items-center gap-1.5"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
                 Làm mới
@@ -969,7 +1287,7 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
                   type="button"
                   disabled={syncingTbReport}
                   onClick={handleOneClickShiftSync}
-                  className="h-9 px-3 rounded-lg bg-[#1D4ED8] hover:bg-[#1E40AF] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                  className="min-h-[44px] px-3.5 rounded-xl vico-btn-primary text-xs font-semibold inline-flex items-center gap-1.5"
                 >
                   <Cpu className={`w-3.5 h-3.5 ${syncingTbReport ? 'animate-spin' : ''}`} />
                   {syncingTbReport ? 'Đang lấy TB...' : 'Lấy TB → BC Ca'}
@@ -980,85 +1298,96 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Banner nhắc chế độ đổi bơm */}
-      {switchPumpMode && (
-        <div className="rounded-xl bg-[#FFFAEB] border-2 border-[#F79009] p-3 text-xs font-bold text-[#B54708] flex items-center justify-between gap-2">
-          <span>
-            CHẾ ĐỘ ĐỔI BƠM: Chạm vào thùng CHỜ RÓT để chuyển giữa Bơm 1 ↔ Bơm 2. Thùng đang rót hoặc đã rót bị khóa.
-          </span>
-          <button
-            type="button"
-            onClick={() => setSwitchPumpMode(false)}
-            className="shrink-0 px-2.5 py-1 rounded-lg bg-[#F79009] text-white"
-          >
-            Xong
-          </button>
-        </div>
-      )}
-
       {/* Thông báo thao tác */}
       {banner && (
         <div
-          className={`p-3 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 ${
+          className="p-3 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2"
+          style={
             banner.type === 'ok'
-              ? 'bg-[#ECFDF3] border-[#ABEFC6] text-[#027A48]'
-              : 'bg-[#FEF3F2] border-[#FECDCA] text-[#B42318]'
-          }`}
+              ? {
+                  backgroundColor: 'var(--vico-success-soft)',
+                  borderColor: 'var(--vico-success)',
+                  color: 'var(--vico-success-text)',
+                }
+              : {
+                  backgroundColor: 'var(--vico-danger-soft)',
+                  borderColor: 'var(--vico-danger)',
+                  color: 'var(--vico-danger-text)',
+                }
+          }
         >
-          <span>{banner.text}</span>
-          <button type="button" onClick={() => setBanner(null)} className="p-0.5">
-            <X className="w-3.5 h-3.5" />
+          <span>
+            {banner.text}
+            {banner.type === 'err' && <ErrorHelpLink message={banner.text} />}
+          </span>
+          <button
+            type="button"
+            onClick={() => setBanner(null)}
+            aria-label="Đóng thông báo"
+            className="min-w-[44px] min-h-[44px] -mr-1.5 rounded-lg inline-flex items-center justify-center shrink-0 hover:bg-black/5 dark:hover:bg-white/10 transition"
+          >
+            <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
       {/* Cảnh báo quá thời gian */}
       {overrunTimers.length > 0 && (
-        <div className="rounded-xl border-2 border-[#F04438] bg-[#FEF3F2] p-3 flex items-center gap-2 text-xs font-bold text-[#B42318] animate-pulse">
-          <AlertTriangle className="w-4 h-4 shrink-0" />
+        <div
+          className="rounded-xl border-2 p-3 flex items-center gap-2 text-xs font-bold animate-pulse"
+          style={{
+            backgroundColor: 'var(--vico-danger-soft)',
+            borderColor: 'var(--vico-danger)',
+            color: 'var(--vico-danger-text)',
+          }}
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span>
-            CẢNH BÁO: {overrunTimers.map((t) => `Thùng #${t.flaskNo}`).join(', ')} đã rót quá 3 phút — bấm TẮT nếu đã rót xong!
+            Cảnh báo: {overrunTimers.map((t) => `Thùng #${t.flaskNo}`).join(', ')} đã rót quá 3 phút — bấm Tắt nếu đã rót xong!
           </span>
         </div>
       )}
 
-      {/* Thanh ghim các thùng ĐANG RÓT (1 chạm tắt ngay) */}
+      {/* Thanh ghim các thùng đang rót (1 chạm tắt ngay - nút TẮT >= 48px cho tay đeo găng) */}
       {activeTimersList.length > 0 && (
-        <div className="rounded-2xl bg-[#7F1D1D] text-white p-3 space-y-2 shadow-md">
-          <div className="text-[11px] font-bold uppercase tracking-wide text-[#FECACA]">
+        <div
+          className="rounded-2xl text-white p-3 space-y-2 shadow-md"
+          style={{ backgroundColor: '#7F1D1D' }}
+        >
+          <div className="text-xs font-bold text-[#FECACA]">
             Đang rót ({activeTimersList.length} thùng)
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {activeTimersList.map((tmr) => {
-              const sec = Math.max(0, (nowMs - tmr.startedAtMs) / 1000);
-              return (
-                <div
-                  key={tmr.flaskId}
-                  className="rounded-xl bg-black/25 px-3 py-2 flex items-center justify-between gap-2"
-                >
-                  <div className="min-w-0">
-                    <div className="text-sm font-extrabold truncate">
-                      Thùng #{tmr.flaskNo} · Bơm {tmr.pumpCode}
-                    </div>
-                    <div className="text-[11px] text-[#FECACA] truncate">{tmr.productName}</div>
+            {activeTimersList.map((tmr) => (
+              <div
+                key={tmr.flaskId}
+                className="rounded-xl bg-black/25 px-3 py-2 flex items-center justify-between gap-2"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-extrabold whitespace-normal break-words leading-snug">
+                    Thùng #{tmr.flaskNo} · Bơm {tmr.pumpCode}
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="font-mono text-lg font-black">
-                      {fmtElapsedCompact(sec)}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={!canOperate}
-                      onClick={() => handleStopFlaskTimer(tmr)}
-                      className="h-9 px-3 rounded-lg bg-[#F04438] hover:bg-[#D92D20] text-white text-xs font-extrabold inline-flex items-center gap-1"
-                    >
-                      <Square className="w-3.5 h-3.5 fill-current" />
-                      TẮT
-                    </button>
+                  <div className="text-[11px] text-[#FECACA] whitespace-normal break-words leading-snug">
+                    {tmr.productName}
                   </div>
                 </div>
-              );
-            })}
+                <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+                  <FlaskTimerDisplay
+                    startedAtMs={tmr.startedAtMs}
+                    className="font-mono text-base sm:text-lg font-black tabular-nums"
+                  />
+                  <button
+                    type="button"
+                    disabled={!canOperate}
+                    onClick={() => handleStopFlaskTimer(tmr)}
+                    className="h-12 min-w-[78px] sm:min-w-[88px] px-3 sm:px-4 rounded-xl bg-[#F04438] hover:bg-[#D92D20] text-white text-sm font-extrabold inline-flex items-center justify-center gap-1.5 shadow-sm transition active:scale-[0.97] disabled:opacity-50"
+                  >
+                    <Square className="w-4 h-4 fill-current shrink-0" aria-hidden="true" />
+                    <span>TẮT</span>
+                  </button>
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       )}
@@ -1067,34 +1396,154 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
       {renderPumpZone(1, pump1Flasks)}
       {renderPumpZone(2, pump2Flasks)}
 
-      {/* Modal sửa nhanh / xem đường cong 1 Hz khi chạm thùng đã rót */}
-      {editingCluster && (
+      {/* Modal/Popover chuyển bơm cho thùng chờ rót */}
+      {pumpSwitchTarget && (
         <div
-          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
-          onClick={() => setEditingCluster(null)}
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-2xs flex items-center justify-center p-3 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setPumpSwitchTarget(null)}
         >
-          <form
-            onSubmit={handleSaveClusterEdit}
+          <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md bg-white rounded-2xl border border-[#EAECF0] p-5 space-y-4 shadow-2xl"
+            className="w-full max-w-sm max-h-[92dvh] flex flex-col rounded-2xl border shadow-2xl overflow-hidden"
+            style={{
+              backgroundColor: 'var(--vico-bg-surface)',
+              borderColor: 'var(--vico-border)',
+              color: 'var(--vico-text-primary)',
+            }}
           >
-            <div className="flex items-center justify-between border-b border-[#EAECF0] pb-2.5">
-              <h3 className="text-base font-bold text-[#101828] flex items-center gap-1.5">
-                <Edit3 className="w-4 h-4 text-[#4F46E5]" />
-                Thùng #{editingCluster.flaskNo} — {editingCluster.cluster.product_name_snapshot}
+            <div
+              className="shrink-0 flex items-start justify-between gap-2 border-b px-4 sm:px-5 py-3"
+              style={{ borderColor: 'var(--vico-border)' }}
+            >
+              <h3 className="text-base font-bold flex items-center gap-2 whitespace-normal break-words leading-snug min-w-0 flex-1">
+                <ArrowLeftRight className="w-4 h-4 shrink-0" style={{ color: 'var(--vico-primary)' }} />
+                <span>Đổi bơm Thùng #{pumpSwitchTarget.flask_no}</span>
               </h3>
               <button
                 type="button"
-                onClick={() => setEditingCluster(null)}
-                className="h-8 w-8 rounded-lg border border-[#EAECF0] inline-flex items-center justify-center"
+                onClick={() => setPumpSwitchTarget(null)}
+                title="Đóng"
+                aria-label="Đóng hộp thoại"
+                className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:w-8 sm:h-8 rounded-lg border inline-flex items-center justify-center shrink-0 vico-btn-secondary"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
+            <div
+              className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-5 py-4 space-y-1 text-xs"
+              style={{ color: 'var(--vico-text-secondary)' }}
+            >
+              <div className="whitespace-normal break-words">
+                Sản phẩm:{' '}
+                <strong style={{ color: 'var(--vico-text-primary)' }}>
+                  {pumpSwitchTarget.clusters[0]?.product_name_snapshot || 'Chưa gán SP'}
+                </strong>
+              </div>
+              <div>
+                Hiện tại đang gán ở:{' '}
+                <strong style={{ color: 'var(--vico-text-primary)' }}>
+                  Bơm {pumpSwitchTarget.pump_code || 1}
+                </strong>
+              </div>
+            </div>
+
+            <div
+              className="shrink-0 px-4 sm:px-5 py-3 border-t flex flex-col gap-2"
+              style={{ borderColor: 'var(--vico-border)' }}
+            >
+              <button
+                type="button"
+                disabled={switchingPumpFlaskId === pumpSwitchTarget.id}
+                onClick={() => handleSwitchFlaskPump(pumpSwitchTarget)}
+                className="min-h-[48px] w-full px-4 rounded-xl vico-btn-primary text-sm font-bold inline-flex items-center justify-center gap-2"
+              >
+                <ArrowLeftRight className="w-4 h-4" />
+                <span>
+                  {switchingPumpFlaskId === pumpSwitchTarget.id
+                    ? 'Đang chuyển...'
+                    : `Chuyển sang Bơm ${(pumpSwitchTarget.pump_code || 1) === 1 ? 2 : 1}`}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPumpSwitchTarget(null)}
+                className="min-h-[44px] w-full px-4 rounded-xl vico-btn-secondary text-xs font-semibold"
+              >
+                Đóng
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal sửa nhanh / xem (Read-Only) đường cong 1 Hz khi chạm thùng đã rót */}
+      {editingCluster && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-2xs flex items-center justify-center p-3 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setEditingCluster(null)}
+        >
+          <form
+            onSubmit={handleSaveClusterEdit}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md max-h-[92dvh] flex flex-col rounded-2xl border shadow-2xl overflow-hidden"
+            style={{
+              backgroundColor: 'var(--vico-bg-surface)',
+              borderColor: 'var(--vico-border)',
+              color: 'var(--vico-text-primary)',
+            }}
+          >
+            <div
+              className="shrink-0 flex items-start justify-between gap-2 border-b px-4 sm:px-5 py-3.5"
+              style={{ borderColor: 'var(--vico-border)' }}
+            >
+              <div className="min-w-0 flex flex-wrap items-center gap-2 pt-1">
+                {canOperate ? (
+                  <Edit3 className="w-4 h-4 shrink-0" style={{ color: 'var(--vico-primary)' }} />
+                ) : (
+                  <Eye className="w-4 h-4 shrink-0" style={{ color: 'var(--vico-primary)' }} />
+                )}
+                <h3 className="text-base font-bold whitespace-normal break-words leading-snug">
+                  Thùng #{editingCluster.flaskNo} — {editingCluster.cluster.product_name_snapshot}
+                </h3>
+                {!canOperate && (
+                  <span
+                    className="shrink-0 px-2 py-0.5 rounded-full text-[11px] font-semibold"
+                    style={{
+                      backgroundColor: 'var(--vico-bg-muted)',
+                      color: 'var(--vico-text-muted)',
+                    }}
+                  >
+                    Chỉ xem
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingCluster(null)}
+                aria-label="Đóng hộp thoại"
+                className="min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center shrink-0 vico-btn-secondary"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-3.5">
+
             {editingCluster.cluster.vacuum_batch_id && (
-              <div className="p-2.5 rounded-xl bg-[#EEF2FF] border border-[#C7D2FE] flex items-center justify-between text-xs">
-                <span className="font-mono font-semibold text-[#1E1B4B]">
+              <div
+                className="p-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs"
+                style={{
+                  backgroundColor: 'var(--vico-primary-soft)',
+                  borderColor: 'var(--vico-primary)',
+                  color: 'var(--vico-primary-text)',
+                }}
+              >
+                <span className="font-mono font-semibold">
                   {editingCluster.cluster.vacuum_actual_min_kgcm2 != null
                     ? `Áp suất: -${editingCluster.cluster.vacuum_actual_min_kgcm2} ÷ -${editingCluster.cluster.vacuum_actual_max_kgcm2 ?? editingCluster.cluster.vacuum_actual_min_kgcm2} kg/cm²`
                     : 'Đã gắn mẻ chân không 1 Hz'}
@@ -1111,74 +1560,125 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
                       title: `Thùng #${editingCluster.flaskNo}`,
                     });
                   }}
-                  className="h-8 px-2.5 rounded-lg bg-white border border-[#C7D2FE] text-[#4338CA] font-bold inline-flex items-center gap-1"
+                  className="min-h-[44px] px-3 rounded-lg vico-btn-secondary text-xs font-bold inline-flex items-center gap-1.5"
                 >
-                  <Activity className="w-3.5 h-3.5" /> Biểu đồ 1 Hz
+                  <Activity className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Biểu đồ 1 Hz</span>
                 </button>
               </div>
             )}
 
             <div className="grid grid-cols-2 gap-3 text-xs">
               <div>
-                <label className="block font-semibold text-[#344054] mb-1">
+                <label
+                  className="block font-semibold mb-1"
+                  style={{ color: 'var(--vico-text-secondary)' }}
+                >
                   Thời gian rót (giây)
                 </label>
                 <input
                   type="text"
                   inputMode="decimal"
+                  disabled={!canOperate}
                   value={editTimeText}
                   onChange={(e) => setEditTimeText(e.target.value)}
-                  className="h-11 w-full border border-[#D0D5DD] rounded-xl px-3 font-mono text-base font-bold"
+                  className="h-11 w-full border rounded-xl px-3 font-mono text-base font-bold disabled:opacity-70"
+                  style={{
+                    backgroundColor: 'var(--vico-bg-canvas)',
+                    borderColor: 'var(--vico-border-strong)',
+                    color: 'var(--vico-text-primary)',
+                  }}
                 />
               </div>
               <div>
-                <label className="block font-semibold text-[#344054] mb-1">
+                <label
+                  className="block font-semibold mb-1"
+                  style={{ color: 'var(--vico-text-secondary)' }}
+                >
                   Nhiệt độ rót (°C)
                 </label>
                 <input
                   type="text"
                   inputMode="decimal"
+                  disabled={!canOperate}
                   value={editTempText}
                   onChange={(e) => setEditTempText(e.target.value)}
-                  className="h-11 w-full border border-[#D0D5DD] rounded-xl px-3 font-mono text-base font-bold"
+                  className="h-11 w-full border rounded-xl px-3 font-mono text-base font-bold disabled:opacity-70"
+                  style={{
+                    backgroundColor: 'var(--vico-bg-canvas)',
+                    borderColor: 'var(--vico-border-strong)',
+                    color: 'var(--vico-text-primary)',
+                  }}
                 />
               </div>
             </div>
 
             <div className="text-xs">
-              <label className="block font-semibold text-[#344054] mb-1">Mã mẻ nấu</label>
+              <label
+                className="block font-semibold mb-1"
+                style={{ color: 'var(--vico-text-secondary)' }}
+              >
+                Mã mẻ nấu
+              </label>
               <input
+                disabled={!canOperate}
                 value={editHeatText}
                 onChange={(e) => setEditHeatText(e.target.value)}
-                className="h-10 w-full border border-[#D0D5DD] rounded-xl px-3 font-mono"
+                className="h-11 w-full border rounded-xl px-3 font-mono disabled:opacity-70"
+                style={{
+                  backgroundColor: 'var(--vico-bg-canvas)',
+                  borderColor: 'var(--vico-border-strong)',
+                  color: 'var(--vico-text-primary)',
+                }}
               />
             </div>
 
             <div className="text-xs">
-              <label className="block font-semibold text-[#344054] mb-1">Ghi chú bất thường</label>
+              <label
+                className="block font-semibold mb-1"
+                style={{ color: 'var(--vico-text-secondary)' }}
+              >
+                Ghi chú bất thường
+              </label>
               <textarea
                 rows={2}
+                disabled={!canOperate}
                 value={editNoteText}
                 onChange={(e) => setEditNoteText(e.target.value)}
-                className="w-full border border-[#D0D5DD] rounded-xl px-3 py-2"
+                className="w-full border rounded-xl px-3 py-2 disabled:opacity-70"
+                style={{
+                  backgroundColor: 'var(--vico-bg-canvas)',
+                  borderColor: 'var(--vico-border-strong)',
+                  color: 'var(--vico-text-primary)',
+                }}
               />
             </div>
 
-            <div className="flex justify-end gap-2">
+            </div>
+
+            <div
+              className="shrink-0 px-4 sm:px-5 py-3 border-t flex flex-col-reverse sm:flex-row sm:justify-end gap-2"
+              style={{
+                backgroundColor: 'var(--vico-bg-elevated)',
+                borderColor: 'var(--vico-border)',
+              }}
+            >
               <button
                 type="button"
                 onClick={() => setEditingCluster(null)}
-                className="h-10 px-4 rounded-xl border border-[#D0D5DD] text-xs font-semibold"
+                className="min-h-[44px] w-full sm:w-auto px-4 rounded-xl vico-btn-secondary text-xs font-semibold"
               >
                 Đóng
               </button>
-              <button
-                type="submit"
-                className="h-10 px-5 rounded-xl bg-[#4F46E5] text-white text-xs font-bold inline-flex items-center gap-1"
-              >
-                <Pencil className="w-3.5 h-3.5" />
-                Lưu
-              </button>
+              {canOperate && (
+                <button
+                  type="submit"
+                  className="min-h-[44px] w-full sm:w-auto px-5 rounded-xl vico-btn-primary text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  Lưu
+                </button>
+              )}
             </div>
           </form>
         </div>

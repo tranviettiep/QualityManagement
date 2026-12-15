@@ -750,3 +750,74 @@ def test_kb_v2_end_to_end_governance_and_multiformat(client_and_sandbox):
     assert approved_proj.json()["status"] == "COMPLETED"
     assert approved_proj.json()["approved_by"] is not None
 
+
+
+def _google_http_error(status: int, reason: str = "notFound"):
+    import json
+
+    import httplib2
+    from googleapiclient.errors import HttpError
+
+    body = json.dumps(
+        {"error": {"code": status, "message": reason, "errors": [{"reason": reason}]}}
+    ).encode()
+    return HttpError(httplib2.Response({"status": status}), body)
+
+
+def test_kb_sync_drive_skips_inaccessible_folders_and_files(client_and_sandbox, monkeypatch):
+    """Một thư mục/tệp 404/403 không được làm dừng đồng bộ các sản phẩm còn lại."""
+    from app.services.drive_adapter import LocalSandboxDriveAdapter
+
+    client, _ = client_and_sandbox
+    headers = login_headers(client, "dulieu.nccn@vico.vn")
+    baseline = client.post("/api/kb/sync-drive", headers=headers).json()
+    assert baseline["synced_files"] >= 1
+    assert baseline["skipped_folders"] == []
+
+    orig_list = LocalSandboxDriveAdapter.list_rag_allowed_files
+    refs: list[str] = []
+
+    def record(self, ref):
+        refs.append(ref)
+        return orig_list(self, ref)
+
+    monkeypatch.setattr(LocalSandboxDriveAdapter, "list_rag_allowed_files", record)
+    client.post("/api/kb/sync-drive", headers=headers)
+    assert len(refs) >= 2
+    broken = {refs[0]: _google_http_error(404)}
+
+    def flaky(self, ref):
+        if ref in broken:
+            raise broken[ref]
+        return orig_list(self, ref)
+
+    monkeypatch.setattr(LocalSandboxDriveAdapter, "list_rag_allowed_files", flaky)
+    for status, reason in ((404, "notFound"), (403, "insufficientFilePermissions")):
+        broken[refs[0]] = _google_http_error(status, reason)
+        resp = client.post("/api/kb/sync-drive", headers=headers)
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["products_scanned"] == baseline["products_scanned"]
+        assert body["skipped_folders_count"] >= 1
+        assert str(status) in body["skipped_folders"][0]["reason"]
+
+    # Đồng bộ riêng 1 sản phẩm hỏng phải báo rõ, không được báo thành công
+    bad_id = body["skipped_folders"][0]["product_id"]
+    one = client.post(f"/api/ai-chat/products/{bad_id}/sync-drive", headers=headers)
+    assert one.status_code == 400
+    assert body["skipped_folders"][0]["product_code"] in one.json()["detail"]
+
+    # Vượt hạn mức gọi API không phải lỗi của riêng thư mục -> vẫn phải báo lỗi
+    broken[refs[0]] = _google_http_error(403, "userRateLimitExceeded")
+    assert client.post("/api/kb/sync-drive", headers=headers).status_code == 502
+
+    # Tệp không tải được: bỏ qua từng tệp
+    broken.clear()
+
+    def denied(self, ref):
+        raise _google_http_error(404)
+
+    monkeypatch.setattr(LocalSandboxDriveAdapter, "read_photo_bytes", denied)
+    body = client.post("/api/kb/sync-drive", headers=headers).json()
+    assert body["synced_files"] == 0
+    assert body["skipped_files_count"] == baseline["synced_files"]

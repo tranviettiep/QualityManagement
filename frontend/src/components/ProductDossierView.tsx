@@ -17,9 +17,11 @@ import {
   Search,
   ShieldCheck,
   ShieldOff,
+  Upload,
   X,
+  Trash2,
 } from 'lucide-react';
-import { API_BASE, apiFetch, apiFetchBlob } from '../api';
+import { API_BASE, apiFetch, apiFetchBlob, apiUploadFiles } from '../api';
 import {
   ProductItem,
   ProductWorkspacePayload,
@@ -27,6 +29,7 @@ import {
   WorkspaceKaizenProjectItem,
   WorkspaceKbDocItem,
 } from '../types';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 import {
   formatEffectivenessStatus,
   formatKaizenStatus,
@@ -34,21 +37,43 @@ import {
   formatTicketStatus,
 } from '../vnLabels';
 import { MarkdownDocViewer } from './MarkdownDocViewer';
+import { ConfirmReasonModal } from './ui/ConfirmReasonModal';
+import { useToast } from './ui/ToastProvider';
 
 export interface ProductDossierViewProps {
   productId: number;
   allProducts: ProductItem[];
   refreshTick?: number;
   canManageProduct?: boolean;
+  canEditDossier?: boolean;
   canViewKph?: boolean;
   onBack: () => void;
   onSelectProduct: (productId: number) => void;
   onEditProduct?: (product: ProductItem) => void;
   onSyncedDrive?: () => Promise<void> | void;
   onOpenKphTicket?: (ticketId: number) => void;
+  onToggleCompactSidebar?: (forced: boolean) => void;
 }
 
 type DossierTab = 'tech' | 'defects' | 'casting' | 'photos';
+
+function useIsMobile(): boolean {
+  const [isMobile, setIsMobile] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.matchMedia ? window.matchMedia('(max-width: 767px)').matches : window.innerWidth < 768;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const sync = () => setIsMobile(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  return isMobile;
+}
 
 function DrivePhotoImage({
   photo,
@@ -101,13 +126,17 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
   allProducts,
   refreshTick = 0,
   canManageProduct = false,
+  canEditDossier = false,
   canViewKph = false,
   onBack,
   onSelectProduct,
   onEditProduct,
   onSyncedDrive,
   onOpenKphTicket,
+  onToggleCompactSidebar,
 }) => {
+  const { toast } = useToast();
+  const isMobile = useIsMobile();
   const [workspace, setWorkspace] = useState<ProductWorkspacePayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -119,7 +148,11 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
   const [lightboxPhoto, setLightboxPhoto] = useState<WorkspaceDrivePhotoItem | null>(
     null,
   );
+  const [photoToDelete, setPhotoToDelete] = useState<WorkspaceDrivePhotoItem | null>(null);
+  const [deletingPhoto, setDeletingPhoto] = useState(false);
+  useEscapeKey(lightboxPhoto !== null && photoToDelete === null, () => setLightboxPhoto(null));
   const [syncing, setSyncing] = useState(false);
+  const [uploadingPhotos, setUploadingPhotos] = useState(false);
 
   // Bộ lọc nhanh bên trong các tab chi tiết
   const [docSearch, setDocSearch] = useState('');
@@ -138,6 +171,13 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
       currentProductItem?.drive_folder_ref || workspace?.drive_media_group.folder_ref;
     if (!ref) return null;
     if (ref.startsWith('http://') || ref.startsWith('https://')) return ref;
+    if (ref.startsWith('https:/') || ref.startsWith('http:/')) {
+      return ref.replace(/^https?:\//i, (m) => `${m}/`);
+    }
+    if (ref.startsWith('linked_urls/')) {
+      const folderId = ref.slice('linked_urls/'.length).trim();
+      return folderId ? `https://drive.google.com/drive/folders/${folderId}` : null;
+    }
     if (!ref.includes('/') && !ref.includes('\\')) {
       return `https://drive.google.com/drive/folders/${ref}`;
     }
@@ -166,6 +206,12 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
   };
 
   useEffect(() => {
+    if (!onToggleCompactSidebar) return;
+    onToggleCompactSidebar(true);
+    return () => onToggleCompactSidebar(false);
+  }, [onToggleCompactSidebar]);
+
+  useEffect(() => {
     loadWorkspace(productId).catch(console.error);
   }, [productId, refreshTick]);
 
@@ -183,10 +229,60 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
       if (onSyncedDrive) {
         await onSyncedDrive();
       }
+      toast.success('Đã đồng bộ dữ liệu Folder Drive cho Hồ sơ Kỹ thuật sản phẩm.');
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     } finally {
       setSyncing(false);
+    }
+  };
+
+  const handleUploadDossierPhotos = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const rawFiles = Array.from(fileList);
+    const validFiles = rawFiles.filter((f) => f.size > 0);
+    if (validFiles.length === 0) {
+      toast.error('Không thể tải tệp ảnh rỗng (0 byte) — vui lòng chọn ảnh hợp lệ.');
+      return;
+    }
+    if (validFiles.length < rawFiles.length) {
+      toast.warning(`Đã bỏ qua ${rawFiles.length - validFiles.length} tệp rỗng (0 byte).`);
+    }
+
+    setUploadingPhotos(true);
+    try {
+      const ws = await apiUploadFiles<ProductWorkspacePayload>(
+        `/api/ai-chat/products/${productId}/drive-photos`,
+        validFiles,
+      );
+      setWorkspace(ws);
+      if (onSyncedDrive) {
+        await onSyncedDrive();
+      }
+      toast.success(`Đã tải ${validFiles.length} ảnh hiện trường lên thư mục Ảnh lỗi!`);
+    } catch (err) {
+      toast.error((err as Error).message || 'Không thể tải ảnh hiện trường lên.');
+    } finally {
+      setUploadingPhotos(false);
+    }
+  };
+
+  const handleDeleteDossierPhoto = async () => {
+    if (!photoToDelete) return;
+    setDeletingPhoto(true);
+    try {
+      const ws = await apiFetch<ProductWorkspacePayload>(
+        `/api/ai-chat/products/${productId}/drive-photo?file_ref=${encodeURIComponent(photoToDelete.file_ref)}`,
+        { method: 'DELETE' },
+      );
+      setWorkspace(ws);
+      setLightboxPhoto(null);
+      toast.success(`Đã xóa ảnh ${photoToDelete.name}.`);
+      setPhotoToDelete(null);
+    } catch (err) {
+      toast.error((err as Error).message || 'Không thể xóa ảnh.');
+    } finally {
+      setDeletingPhoto(false);
     }
   };
 
@@ -283,26 +379,29 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
     <div className="space-y-4">
       {/* Thanh điều hướng quay lại Danh sách sản phẩm + Chuyển nhanh SP & Thao tác */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-3.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto">
           <button
             type="button"
-            onClick={onBack}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold transition"
+            onClick={() => {
+              onToggleCompactSidebar?.(false);
+              onBack();
+            }}
+            className="vico-btn-secondary min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold"
           >
             <ArrowLeft className="w-3.5 h-3.5 text-[#4F46E5]" />
             Quay lại Danh sách sản phẩm
           </button>
 
           {allProducts.length > 0 && (
-            <div className="flex items-center gap-1.5 text-xs">
-              <span className="text-slate-500 font-medium hidden sm:inline">
+            <div className="flex items-center gap-1.5 text-xs w-full sm:w-auto min-w-0">
+              <span className="text-slate-500 font-medium hidden sm:inline shrink-0">
                 Chuyển nhanh SP:
               </span>
               <select
                 aria-label="Chuyển nhanh Hồ sơ Kỹ thuật sản phẩm"
                 value={productId}
                 onChange={(e) => onSelectProduct(Number(e.target.value))}
-                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold bg-white text-slate-900 max-w-[260px]"
+                className="border border-slate-300 rounded-lg px-2.5 py-2 md:py-1.5 text-xs font-semibold bg-white text-slate-900 w-full sm:w-auto sm:max-w-[260px]"
               >
                 {allProducts.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -314,12 +413,12 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
           <button
             type="button"
             disabled={loading}
             onClick={() => loadWorkspace(productId)}
-            className="border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5"
+            className="vico-btn-secondary min-h-[44px] md:min-h-0 px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5"
           >
             <RefreshCw
               className={`w-3.5 h-3.5 text-slate-500 ${loading ? 'animate-spin' : ''}`}
@@ -332,7 +431,7 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
               href={driveHref}
               target="_blank"
               rel="noreferrer"
-              className="border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition"
+              className="min-h-[44px] md:min-h-0 border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition"
             >
               Mở Folder Drive
               <ExternalLink className="w-3.5 h-3.5" />
@@ -343,22 +442,22 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
             <button
               type="button"
               onClick={() => onEditProduct(currentProductItem)}
-              className="border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition"
+              className="min-h-[44px] md:min-h-0 border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition"
             >
               <Pencil className="w-3.5 h-3.5" />
               Sửa thông tin SP
             </button>
           )}
 
-          <button
+          {canEditDossier && <button
             type="button"
             disabled={syncing || !workspace}
             onClick={handleSyncDrive}
-            className="bg-[#4F46E5] hover:bg-[#4338CA] disabled:opacity-60 text-white text-xs font-semibold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 shadow-2xs transition"
+            className="vico-btn-primary min-h-[44px] md:min-h-0 text-xs font-semibold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1.5"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
             {syncing ? 'Đang đồng bộ...' : 'Đồng bộ Folder Drive'}
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -377,14 +476,14 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
       {workspace && (
         <>
           {/* Khung định danh sản phẩm & đặc trưng hình học */}
-          <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-5 space-y-3">
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-3.5 sm:p-5 space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
+              <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs font-mono font-bold px-2.5 py-0.5 rounded-full bg-[#EEF2FF] text-[#4338CA]">
                     {workspace.product.product_code}
                   </span>
-                  <span className="text-xs font-medium text-[#667085]">
+                  <span className="text-xs font-medium text-[#667085] whitespace-normal break-words leading-snug">
                     Khách hàng: <strong className="text-slate-800">{workspace.product.customer_name || '—'}</strong>{' '}
                     · Mác thép: <strong className="text-slate-800">{workspace.product.steel_grade}</strong>{' '}
                     · Công nghệ: <strong className="text-slate-800">{workspace.product.casting_process}</strong>{' '}
@@ -402,7 +501,7 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
                     </span>
                   )}
                 </div>
-                <h2 className="text-lg font-bold text-[#101828] mt-1.5">
+                <h2 className="text-base sm:text-lg font-bold text-[#101828] mt-1.5 whitespace-normal break-words leading-snug">
                   Hồ sơ Kỹ thuật: {workspace.product.product_name}
                 </h2>
               </div>
@@ -415,7 +514,7 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
                       .map(([k, v]) => (
                         <span
                           key={k}
-                          className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-slate-700"
+                          className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-slate-700 whitespace-normal break-words leading-snug"
                         >
                           {k}: <strong>{v}</strong>
                         </span>
@@ -431,26 +530,26 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
               workspace.product.thermal_hotspot_count != null) && (
               <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-700 pt-1">
                 {workspace.product.weight_per_piece_kg != null && (
-                  <span className="px-2.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 font-mono font-semibold">
+                  <span className="px-2.5 py-1 rounded-md bg-slate-100 border border-slate-200 font-mono font-semibold whitespace-normal break-words leading-snug">
                     Đơn trọng: {workspace.product.weight_per_piece_kg} kg/SP
                   </span>
                 )}
                 {workspace.product.wall_thickness_min_mm != null && (
-                  <span className="px-2.5 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 font-semibold text-emerald-900">
+                  <span className="px-2.5 py-1 rounded-md bg-emerald-50 border border-emerald-200 font-semibold text-emerald-900 whitespace-normal break-words leading-snug">
                     Chiều dày thành: {workspace.product.wall_thickness_min_mm} ÷{' '}
                     {workspace.product.wall_thickness_max_mm ?? '?'} mm
                   </span>
                 )}
-                <span className="px-2.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 font-medium">
+                <span className="px-2.5 py-1 rounded-md bg-slate-100 border border-slate-200 font-medium whitespace-normal break-words leading-snug">
                   Lõi cát: {workspace.product.has_sand_core ? 'Có đặt lõi' : 'Không'}
                 </span>
                 {workspace.product.bounding_box_mm && (
-                  <span className="px-2.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 font-mono">
+                  <span className="px-2.5 py-1 rounded-md bg-slate-100 border border-slate-200 font-mono whitespace-normal break-words leading-snug">
                     KT bao: {workspace.product.bounding_box_mm} mm
                   </span>
                 )}
                 {workspace.product.thermal_hotspot_count != null && (
-                  <span className="px-2.5 py-0.5 rounded-md bg-amber-50 border border-amber-200 font-medium text-amber-900">
+                  <span className="px-2.5 py-1 rounded-md bg-amber-50 border border-amber-200 font-medium text-amber-900 whitespace-normal break-words leading-snug">
                     Nút nhiệt chính: {workspace.product.thermal_hotspot_count}
                   </span>
                 )}
@@ -459,15 +558,15 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
           </div>
 
           {/* DẢI 5 THẺ DASHBOARD TỔNG HỢP HỒ SƠ KỸ THUẬT SẢN PHẨM (ĐỒNG BỘ KPH & HĐKP) */}
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
-            <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs min-w-0">
               <div className="text-[11px] font-bold text-slate-600 flex items-center gap-1">
-                <Gauge className="w-3.5 h-3.5 text-[#4F46E5]" /> Thông số Nấu rót chuẩn
+                <Gauge className="w-3.5 h-3.5 text-[#4F46E5] shrink-0" /> Thông số Nấu rót chuẩn
               </div>
-              <div className="text-base font-extrabold text-slate-900 mt-1.5 font-mono truncate">
+              <div className="text-sm sm:text-base font-extrabold text-slate-900 mt-1.5 font-mono whitespace-normal break-words leading-snug">
                 CK: {workspace.product.required_vacuum_display}
               </div>
-              <div className="text-[11px] text-slate-500 mt-0.5 truncate">
+              <div className="text-[11px] text-slate-500 mt-1 whitespace-normal break-words leading-snug">
                 {workspace.product.required_temp_c} · {workspace.product.required_speed_kgs}
               </div>
             </div>
@@ -478,12 +577,12 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
               className="text-left bg-indigo-50/70 hover:bg-indigo-50 rounded-xl border border-indigo-200 p-4 shadow-xs transition"
             >
               <div className="text-[11px] font-bold text-indigo-900 flex items-center gap-1">
-                <BookOpen className="w-3.5 h-3.5" /> Tài liệu HDCN &amp; RCA
+                <BookOpen className="w-3.5 h-3.5 shrink-0" /> Tài liệu HDCN &amp; RCA
               </div>
               <div className="text-2xl font-extrabold text-indigo-700 mt-1 tabular-nums">
                 {dossierStats.kbCount}
               </div>
-              <div className="text-[11px] text-indigo-800/80 mt-0.5">
+              <div className="text-[11px] text-indigo-800/80 mt-0.5 whitespace-normal break-words leading-snug">
                 {dossierStats.kaizenCount} dự án cải tiến · v
                 {workspace.product.current_tech_version_no}
               </div>
@@ -495,13 +594,13 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
               className="text-left bg-rose-50/70 hover:bg-rose-50 rounded-xl border border-rose-200 p-4 shadow-xs transition"
             >
               <div className="text-[11px] font-bold text-rose-900 flex items-center gap-1">
-                <AlertOctagon className="w-3.5 h-3.5" /> Báo cáo Lỗi 04.03 &amp; KPH
+                <AlertOctagon className="w-3.5 h-3.5 shrink-0" /> Báo cáo Lỗi 04.03 &amp; KPH
               </div>
               <div className="text-2xl font-extrabold text-rose-700 mt-1 tabular-nums">
                 {dossierStats.defectBatchCount}{' '}
                 <span className="text-xs font-semibold">lô</span>
               </div>
-              <div className="text-[11px] text-rose-800/80 mt-0.5">
+              <div className="text-[11px] text-rose-800/80 mt-0.5 whitespace-normal break-words leading-snug">
                 {dossierStats.ticketCount} Hồ sơ KPH · Hỏng {dossierStats.totalScrapPcs} SP
               </div>
             </button>
@@ -512,13 +611,13 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
               className="text-left bg-amber-50/70 hover:bg-amber-50 rounded-xl border border-amber-200 p-4 shadow-xs transition"
             >
               <div className="text-[11px] font-bold text-amber-900 flex items-center gap-1">
-                <Flame className="w-3.5 h-3.5" /> Nhật ký Đúc 04.02
+                <Flame className="w-3.5 h-3.5 shrink-0" /> Nhật ký Đúc 04.02
               </div>
               <div className="text-2xl font-extrabold text-amber-700 mt-1 tabular-nums">
                 {dossierStats.castingBatchCount}{' '}
                 <span className="text-xs font-semibold">mẻ</span>
               </div>
-              <div className="text-[11px] text-amber-900/80 mt-0.5">
+              <div className="text-[11px] text-amber-900/80 mt-0.5 whitespace-normal break-words leading-snug">
                 {dossierStats.castingViolationCount > 0
                   ? `${dossierStats.castingViolationCount} mẻ cảnh báo lệch chuẩn`
                   : '100% mẻ trong dải chuẩn'}
@@ -528,69 +627,69 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
             <button
               type="button"
               onClick={() => setActiveTab('photos')}
-              className="text-left bg-emerald-50/70 hover:bg-emerald-50 rounded-xl border border-emerald-200 p-4 shadow-xs col-span-2 lg:col-span-1 transition"
+              className="text-left bg-emerald-50/70 hover:bg-emerald-50 rounded-xl border border-emerald-200 p-4 shadow-xs sm:col-span-2 lg:col-span-1 transition"
             >
               <div className="text-[11px] font-bold text-emerald-800 flex items-center gap-1">
-                <ImageIcon className="w-3.5 h-3.5" /> Ảnh hiện trường Drive
+                <ImageIcon className="w-3.5 h-3.5 shrink-0" /> Ảnh hiện trường Drive
               </div>
               <div className="text-2xl font-extrabold text-emerald-700 mt-1 tabular-nums">
                 {dossierStats.photoCount}{' '}
                 <span className="text-xs font-semibold">ảnh</span>
               </div>
-              <div className="text-[11px] text-emerald-800/80 mt-0.5">
+              <div className="text-[11px] text-emerald-800/80 mt-0.5 whitespace-normal break-words leading-snug">
                 Khóa cứng bảo mật Hợp đồng
               </div>
             </button>
           </div>
 
           {/* Thanh chọn 4 nhóm Hồ sơ gạch chân chuẩn XBuddy */}
-          <div className="flex items-center gap-6 border-b border-[#EAECF0] pt-1 overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-5 sm:gap-6 border-b border-[#EAECF0] pt-1 overflow-x-auto no-scrollbar">
             <button
               type="button"
               onClick={() => setActiveTab('tech')}
-              className={`flex items-center gap-1.5 pb-2.5 -mb-px border-b-2 text-[13.5px] whitespace-nowrap transition-colors ${
+              className={`shrink-0 min-h-[44px] md:min-h-0 flex items-center gap-1.5 pb-2.5 -mb-px border-b-2 text-[13.5px] whitespace-nowrap transition-colors ${
                 activeTab === 'tech'
                   ? 'border-[#4F46E5] text-[#4F46E5] font-semibold'
                   : 'border-transparent text-[#667085] hover:text-[#101828] font-medium'
               }`}
             >
-              <BookOpen className="w-3.5 h-3.5" />
+              <BookOpen className="w-3.5 h-3.5 shrink-0" />
               Công nghệ &amp; Báo cáo RCA ({workspace.tech_group.kb_docs.length})
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('defects')}
-              className={`flex items-center gap-1.5 pb-2.5 -mb-px border-b-2 text-[13.5px] whitespace-nowrap transition-colors ${
+              className={`shrink-0 min-h-[44px] md:min-h-0 flex items-center gap-1.5 pb-2.5 -mb-px border-b-2 text-[13.5px] whitespace-nowrap transition-colors ${
                 activeTab === 'defects'
                   ? 'border-[#4F46E5] text-[#4F46E5] font-semibold'
                   : 'border-transparent text-[#667085] hover:text-[#101828] font-medium'
               }`}
             >
-              <ClipboardList className="w-3.5 h-3.5" />
+              <ClipboardList className="w-3.5 h-3.5 shrink-0" />
               Báo cáo Lỗi 04.03 ({workspace.defect_reports_group.reports.length})
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('casting')}
-              className={`flex items-center gap-1.5 pb-2.5 -mb-px border-b-2 text-[13.5px] whitespace-nowrap transition-colors ${
+              className={`shrink-0 min-h-[44px] md:min-h-0 flex items-center gap-1.5 pb-2.5 -mb-px border-b-2 text-[13.5px] whitespace-nowrap transition-colors ${
                 activeTab === 'casting'
                   ? 'border-[#4F46E5] text-[#4F46E5] font-semibold'
                   : 'border-transparent text-[#667085] hover:text-[#101828] font-medium'
               }`}
             >
-              <Flame className="w-3.5 h-3.5" />
+              <Flame className="w-3.5 h-3.5 shrink-0" />
               Nhật ký Đúc 04.02 ({workspace.casting_reports_group.reports.length})
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('photos')}
-              className={`flex items-center gap-1.5 pb-2.5 -mb-px border-b-2 text-[13.5px] whitespace-nowrap transition-colors ${
+              className={`shrink-0 min-h-[44px] md:min-h-0 flex items-center gap-1.5 pb-2.5 -mb-px border-b-2 text-[13.5px] whitespace-nowrap transition-colors ${
                 activeTab === 'photos'
                   ? 'border-[#4F46E5] text-[#4F46E5] font-semibold'
                   : 'border-transparent text-[#667085] hover:text-[#101828] font-medium'
               }`}
             >
-              <ImageIcon className="w-3.5 h-3.5" />
+              <ImageIcon className="w-3.5 h-3.5 shrink-0" />
               Ảnh hiện trường Drive ({workspace.drive_media_group.photos.length})
             </button>
           </div>
@@ -599,7 +698,7 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
           {activeTab === 'tech' && (
             <div className="space-y-4">
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-                <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200 shadow-xs p-4 space-y-3">
+                <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200 shadow-xs p-3.5 sm:p-4 space-y-3 min-w-0">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="font-bold text-xs text-slate-800">
                       Tài liệu HDCN &amp; Báo cáo Chất lượng / RCA
@@ -640,7 +739,7 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
                             {new Date(doc.updated_at).toLocaleDateString('vi-VN')}
                           </span>
                         </div>
-                        <div className="font-semibold text-slate-900 mt-1">{doc.title}</div>
+                        <div className="font-semibold text-slate-900 mt-1 whitespace-normal break-words leading-snug">{doc.title}</div>
                       </button>
                     ))}
                     {filteredKbDocs.length === 0 && (
@@ -651,20 +750,20 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
                   </div>
                 </div>
 
-                <div className="lg:col-span-7 bg-white rounded-xl border border-slate-200 shadow-xs p-4">
+                <div className="lg:col-span-7 bg-white rounded-xl border border-slate-200 shadow-xs p-3.5 sm:p-4 min-w-0">
                   {selectedDoc ? (
                     <div className="space-y-2">
                       <div className="border-b border-slate-100 pb-2">
-                        <div className="font-bold text-sm text-slate-900">
+                        <div className="font-bold text-sm text-slate-900 whitespace-normal break-words leading-snug">
                           {selectedDoc.title}
                         </div>
                         {selectedDoc.drive_file_ref && (
-                          <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+                          <div className="text-[11px] font-mono text-slate-500 mt-0.5 whitespace-normal break-all leading-snug">
                             Đường dẫn tệp: {selectedDoc.drive_file_ref}
                           </div>
                         )}
                       </div>
-                      <pre className="whitespace-pre-wrap font-sans text-xs text-slate-700 leading-relaxed max-h-96 overflow-y-auto">
+                      <pre className="whitespace-pre-wrap break-words font-sans text-xs text-slate-700 leading-relaxed max-h-96 overflow-y-auto">
                         {selectedDoc.raw_text}
                       </pre>
                     </div>
@@ -724,14 +823,14 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
                                     key={rep.id}
                                     type="button"
                                     onClick={() => setSelectedKaizenReport(rep)}
-                                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition ${
+                                    className={`min-h-[44px] md:min-h-0 inline-flex items-center gap-1 px-2.5 py-1.5 md:py-1 rounded-lg border text-[11px] font-semibold text-left whitespace-normal break-words leading-snug transition ${
                                       selectedKaizenReport?.id === rep.id
                                         ? 'bg-[#4F46E5] text-white border-[#4F46E5]'
                                         : 'bg-white text-indigo-800 border-indigo-200 hover:bg-indigo-50'
                                     }`}
                                   >
-                                    <FileText className="w-3 h-3" />
-                                    Đọc: {rep.title}
+                                    <FileText className="w-3 h-3 shrink-0" />
+                                    <span>Đọc: {rep.title}</span>
                                   </button>
                                 ))}
                               </div>
@@ -812,7 +911,7 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
                             <button
                               type="button"
                               onClick={() => onSelectProduct(sp.product_id)}
-                              className="font-bold text-[#4F46E5] hover:underline text-left"
+                              className="vico-hit font-bold text-[#4F46E5] hover:underline text-left"
                             >
                               {sp.product_code} — {sp.product_name}
                             </button>
@@ -875,7 +974,7 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
                             <button
                               type="button"
                               onClick={() => onOpenKphTicket(t.id)}
-                              className="text-[#4F46E5] hover:underline text-left"
+                              className="vico-hit text-[#4F46E5] hover:underline text-left"
                             >
                               {t.code} — {t.symptom_name}
                             </button>
@@ -931,85 +1030,150 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
                   </span>
                 </div>
 
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs border-collapse">
-                    <thead>
-                      <tr className="bg-slate-100/90 text-slate-700 border-b border-slate-200 text-left">
-                        <th className="py-2.5 px-3 font-bold whitespace-nowrap">Ngày báo cáo</th>
-                        <th className="py-2.5 px-3 font-bold whitespace-nowrap">Phân xưởng</th>
-                        <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap">
-                          SL Đánh giá
-                        </th>
-                        <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap">
-                          SL Xử lý
-                        </th>
-                        <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap">
-                          SL Hỏng
-                        </th>
-                        <th className="py-2.5 px-3 font-bold whitespace-nowrap">
-                          Chi tiết lỗi ghi nhận
-                        </th>
-                        <th className="py-2.5 px-3 font-bold whitespace-nowrap">Album ảnh</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {filteredDefectReports.map((rep) => {
-                        const defectSummary = rep.is_100_pass
-                          ? 'Đạt 100%'
-                          : rep.rows
-                              .map((r) => r.rework_defect_name || r.scrap_defect_name || '—')
-                              .join(', ');
-                        return (
-                          <tr key={rep.line_id} className="hover:bg-slate-50/80 transition">
-                            <td className="py-2.5 px-3 font-mono font-bold text-slate-900 whitespace-nowrap">
+                {isMobile ? (
+                  <div className="p-3 space-y-2.5">
+                    {filteredDefectReports.map((rep) => {
+                      const defectSummary = rep.is_100_pass
+                        ? 'Đạt 100%'
+                        : rep.rows
+                            .map((r) => r.rework_defect_name || r.scrap_defect_name || '—')
+                            .join(', ');
+                      return (
+                        <div
+                          key={rep.line_id}
+                          className="rounded-xl border border-slate-200 p-3 bg-slate-50/60 space-y-2 text-xs"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-mono font-bold text-slate-900">
                               {rep.report_date}
-                            </td>
-                            <td className="py-2.5 px-3 font-semibold text-slate-900 whitespace-nowrap">
+                            </span>
+                            <span className="font-semibold text-slate-700 whitespace-normal break-words leading-snug">
                               {rep.workshop_name}
-                            </td>
-                            <td className="py-2.5 px-3 text-right font-bold tabular-nums whitespace-nowrap">
-                              {rep.evaluated_qty}
-                            </td>
-                            <td className="py-2.5 px-3 text-right text-amber-800 font-semibold tabular-nums whitespace-nowrap">
-                              {rep.rework_qty} ({rep.rework_rate_pct}%)
-                            </td>
-                            <td className="py-2.5 px-3 text-right text-rose-700 font-semibold tabular-nums whitespace-nowrap">
-                              {rep.scrap_qty} ({rep.scrap_rate_pct}%)
-                            </td>
-                            <td
-                              className="py-2.5 px-3 text-slate-600 max-w-xs truncate whitespace-nowrap"
-                              title={defectSummary}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-3 gap-2 text-center bg-white rounded-lg border border-slate-200 p-2">
+                            <div>
+                              <div className="text-[10px] text-slate-500">Đánh giá</div>
+                              <div className="font-bold tabular-nums">{rep.evaluated_qty}</div>
+                            </div>
+                            <div>
+                              <div className="text-[10px] text-amber-800">Xử lý</div>
+                              <div className="font-semibold text-amber-800 tabular-nums">
+                                {rep.rework_qty} ({rep.rework_rate_pct}%)
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[10px] text-rose-700">Hỏng</div>
+                              <div className="font-semibold text-rose-700 tabular-nums">
+                                {rep.scrap_qty} ({rep.scrap_rate_pct}%)
+                              </div>
+                            </div>
+                          </div>
+                          <div className="text-slate-700 whitespace-normal break-words leading-snug">
+                            <span className="font-semibold text-slate-500">Chi tiết: </span>
+                            {defectSummary}
+                          </div>
+                          {rep.photos.length > 0 && (
+                            <a
+                              href={`/?album=${rep.album_share_token}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="min-h-[44px] inline-flex items-center gap-1.5 text-[#4F46E5] font-semibold hover:underline"
                             >
-                              {defectSummary}
-                            </td>
-                            <td className="py-2.5 px-3 whitespace-nowrap">
-                              {rep.photos.length > 0 ? (
-                                <a
-                                  href={`/?album=${rep.album_share_token}`}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="inline-flex items-center gap-1 text-[#4F46E5] font-semibold hover:underline whitespace-nowrap"
-                                >
-                                  <ExternalLink className="w-3 h-3" />
-                                  {rep.photos.length} ảnh
-                                </a>
-                              ) : (
-                                '—'
-                              )}
+                              <ExternalLink className="w-3.5 h-3.5" />
+                              Xem album ({rep.photos.length} ảnh)
+                            </a>
+                          )}
+                        </div>
+                      );
+                    })}
+                    {filteredDefectReports.length === 0 && (
+                      <div className="p-6 text-center text-slate-400">
+                        Chưa có báo cáo kiểm tra BM.KTCN.04.03 khớp bộ lọc.
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs border-collapse">
+                      <thead>
+                        <tr className="bg-slate-100/90 text-slate-700 border-b border-slate-200 text-left">
+                          <th className="py-2.5 px-3 font-bold whitespace-nowrap">Ngày báo cáo</th>
+                          <th className="py-2.5 px-3 font-bold whitespace-nowrap">Phân xưởng</th>
+                          <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap">
+                            SL Đánh giá
+                          </th>
+                          <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap">
+                            SL Xử lý
+                          </th>
+                          <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap">
+                            SL Hỏng
+                          </th>
+                          <th className="py-2.5 px-3 font-bold whitespace-nowrap">
+                            Chi tiết lỗi ghi nhận
+                          </th>
+                          <th className="py-2.5 px-3 font-bold whitespace-nowrap">Album ảnh</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {filteredDefectReports.map((rep) => {
+                          const defectSummary = rep.is_100_pass
+                            ? 'Đạt 100%'
+                            : rep.rows
+                                .map((r) => r.rework_defect_name || r.scrap_defect_name || '—')
+                                .join(', ');
+                          return (
+                            <tr key={rep.line_id} className="hover:bg-slate-50/80 transition">
+                              <td className="py-2.5 px-3 font-mono font-bold text-slate-900 whitespace-nowrap">
+                                {rep.report_date}
+                              </td>
+                              <td className="py-2.5 px-3 font-semibold text-slate-900 whitespace-normal break-words leading-snug">
+                                {rep.workshop_name}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-bold tabular-nums whitespace-nowrap">
+                                {rep.evaluated_qty}
+                              </td>
+                              <td className="py-2.5 px-3 text-right text-amber-800 font-semibold tabular-nums whitespace-nowrap">
+                                {rep.rework_qty} ({rep.rework_rate_pct}%)
+                              </td>
+                              <td className="py-2.5 px-3 text-right text-rose-700 font-semibold tabular-nums whitespace-nowrap">
+                                {rep.scrap_qty} ({rep.scrap_rate_pct}%)
+                              </td>
+                              <td
+                                className="py-2.5 px-3 text-slate-600 min-w-[180px] whitespace-normal break-words leading-snug"
+                                title={defectSummary}
+                              >
+                                {defectSummary}
+                              </td>
+                              <td className="py-2.5 px-3 whitespace-nowrap">
+                                {rep.photos.length > 0 ? (
+                                  <a
+                                    href={`/?album=${rep.album_share_token}`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex items-center gap-1 text-[#4F46E5] font-semibold hover:underline whitespace-nowrap"
+                                  >
+                                    <ExternalLink className="w-3 h-3" />
+                                    {rep.photos.length} ảnh
+                                  </a>
+                                ) : (
+                                  '—'
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                        {filteredDefectReports.length === 0 && (
+                          <tr>
+                            <td colSpan={7} className="p-8 text-center text-slate-400">
+                              Chưa có báo cáo kiểm tra BM.KTCN.04.03 khớp bộ lọc.
                             </td>
                           </tr>
-                        );
-                      })}
-                      {filteredDefectReports.length === 0 && (
-                        <tr>
-                          <td colSpan={7} className="p-8 text-center text-slate-400">
-                            Chưa có báo cáo kiểm tra BM.KTCN.04.03 khớp bộ lọc.
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -1017,9 +1181,9 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
           {/* TAB 3: Nhật ký Đúc 1 (BM.KTCN.04.02) */}
           {activeTab === 'casting' && (
             <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-              <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-3">
-                  <div className="relative w-64">
+              <div className="p-3.5 sm:p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+                  <div className="relative w-full sm:w-64">
                     <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
@@ -1044,86 +1208,154 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
                 </span>
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs border-collapse">
-                  <thead>
-                    <tr className="bg-slate-100/90 text-slate-700 border-b border-slate-200 text-left">
-                      <th className="py-2.5 px-3 font-bold whitespace-nowrap">Ngày đúc</th>
-                      <th className="py-2.5 px-3 font-bold whitespace-nowrap">Mã mẻ</th>
-                      <th className="py-2.5 px-3 font-bold whitespace-nowrap">Thùng chung</th>
-                      <th className="py-2.5 px-3 font-bold text-center whitespace-nowrap">
-                        SL Đúc
-                      </th>
-                      <th className="py-2.5 px-3 font-bold whitespace-nowrap">Áp suất thực tế</th>
-                      <th className="py-2.5 px-3 font-bold whitespace-nowrap">Nhiệt rót</th>
-                      <th className="py-2.5 px-3 font-bold whitespace-nowrap">Vận tốc</th>
-                      <th className="py-2.5 px-3 font-bold whitespace-nowrap">
-                        Ghi chú &amp; Mã rót chung
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {filteredCastingReports.map((cr) => {
-                      const peerText =
-                        cr.copoured_peers.length > 0
-                          ? `Rót chung: ${cr.copoured_peers
-                              .map((p) => `${p.product_code} (lỗi ${p.defect_rate_pct}%)`)
-                              .join(', ')}`
-                          : '';
-                      const fullCastNote =
-                        [cr.anomaly_note || '', peerText].filter(Boolean).join(' · ') || '—';
-                      return (
-                        <tr
-                          key={cr.line_id}
-                          className={
-                            cr.has_spec_violation
-                              ? 'bg-rose-50/60 hover:bg-rose-50'
-                              : 'hover:bg-slate-50/80'
-                          }
-                        >
-                          <td className="py-2.5 px-3 font-mono font-bold text-slate-900 whitespace-nowrap">
-                            {cr.report_date}
-                          </td>
-                          <td className="py-2.5 px-3 font-mono whitespace-nowrap">
-                            {cr.heat_code || '—'}
-                          </td>
-                          <td className="py-2.5 px-3 font-mono font-semibold text-[#4F46E5] whitespace-nowrap">
-                            {cr.pour_group_code || '—'}
-                          </td>
-                          <td className="py-2.5 px-3 text-center font-mono font-bold tabular-nums whitespace-nowrap">
-                            {cr.cast_qty_text} ({cr.cast_total_pcs} SP)
-                          </td>
-                          <td className="py-2.5 px-3 font-mono whitespace-nowrap">
-                            {cr.vacuum_display}
-                            {cr.has_spec_violation && (
-                              <AlertTriangle className="w-3.5 h-3.5 inline ml-1 text-rose-600" />
-                            )}
-                          </td>
-                          <td className="py-2.5 px-3 font-mono whitespace-nowrap">
-                            {cr.pour_temp_c ?? '—'} °C
-                          </td>
-                          <td className="py-2.5 px-3 font-mono whitespace-nowrap">
-                            {cr.pour_speed_kgs ?? '—'} kg/s
-                          </td>
-                          <td
-                            className="py-2.5 px-3 text-slate-600 max-w-xs truncate whitespace-nowrap"
-                            title={fullCastNote}
+              {isMobile ? (
+                <div className="p-3 space-y-2.5">
+                  {filteredCastingReports.map((cr) => {
+                    const peerText =
+                      cr.copoured_peers.length > 0
+                        ? `Rót chung: ${cr.copoured_peers
+                            .map((p) => `${p.product_code} (lỗi ${p.defect_rate_pct}%)`)
+                            .join(', ')}`
+                        : '';
+                    const fullCastNote =
+                      [cr.anomaly_note || '', peerText].filter(Boolean).join(' · ') || '—';
+                    return (
+                      <div
+                        key={cr.line_id}
+                        className={`rounded-xl border p-3 space-y-2 text-xs ${
+                          cr.has_spec_violation
+                            ? 'border-rose-200 bg-rose-50/60'
+                            : 'border-slate-200 bg-slate-50/60'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-mono font-bold text-slate-900">
+                            {cr.report_date} · Mẻ {cr.heat_code || '—'}
+                          </span>
+                          <span className="font-mono font-semibold text-[#4F46E5]">
+                            Thùng: {cr.pour_group_code || '—'}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2 bg-white rounded-lg border border-slate-200 p-2">
+                          <div>
+                            <div className="text-[10px] text-slate-500">SL Đúc</div>
+                            <div className="font-mono font-bold tabular-nums">
+                              {cr.cast_qty_text} ({cr.cast_total_pcs} SP)
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-slate-500">Áp suất thực tế</div>
+                            <div className="font-mono font-semibold flex items-center gap-1">
+                              <span>{cr.vacuum_display}</span>
+                              {cr.has_spec_violation && (
+                                <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                              )}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-slate-500">Nhiệt rót</div>
+                            <div className="font-mono">{cr.pour_temp_c ?? '—'} °C</div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-slate-500">Vận tốc</div>
+                            <div className="font-mono">{cr.pour_speed_kgs ?? '—'} kg/s</div>
+                          </div>
+                        </div>
+                        <div className="text-slate-700 whitespace-normal break-words leading-snug">
+                          <span className="font-semibold text-slate-500">Ghi chú: </span>
+                          {fullCastNote}
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {filteredCastingReports.length === 0 && (
+                    <div className="p-6 text-center text-slate-400">
+                      Chưa có nhật ký đúc BM.KTCN.04.02 khớp bộ lọc.
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-slate-100/90 text-slate-700 border-b border-slate-200 text-left">
+                        <th className="py-2.5 px-3 font-bold whitespace-nowrap">Ngày đúc</th>
+                        <th className="py-2.5 px-3 font-bold whitespace-nowrap">Mã mẻ</th>
+                        <th className="py-2.5 px-3 font-bold whitespace-nowrap">Thùng chung</th>
+                        <th className="py-2.5 px-3 font-bold text-center whitespace-nowrap">
+                          SL Đúc
+                        </th>
+                        <th className="py-2.5 px-3 font-bold whitespace-nowrap">Áp suất thực tế</th>
+                        <th className="py-2.5 px-3 font-bold whitespace-nowrap">Nhiệt rót</th>
+                        <th className="py-2.5 px-3 font-bold whitespace-nowrap">Vận tốc</th>
+                        <th className="py-2.5 px-3 font-bold whitespace-nowrap">
+                          Ghi chú &amp; Mã rót chung
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredCastingReports.map((cr) => {
+                        const peerText =
+                          cr.copoured_peers.length > 0
+                            ? `Rót chung: ${cr.copoured_peers
+                                .map((p) => `${p.product_code} (lỗi ${p.defect_rate_pct}%)`)
+                                .join(', ')}`
+                            : '';
+                        const fullCastNote =
+                          [cr.anomaly_note || '', peerText].filter(Boolean).join(' · ') || '—';
+                        return (
+                          <tr
+                            key={cr.line_id}
+                            className={
+                              cr.has_spec_violation
+                                ? 'bg-rose-50/60 hover:bg-rose-50'
+                                : 'hover:bg-slate-50/80'
+                            }
                           >
-                            {fullCastNote}
+                            <td className="py-2.5 px-3 font-mono font-bold text-slate-900 whitespace-nowrap">
+                              {cr.report_date}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono whitespace-nowrap">
+                              {cr.heat_code || '—'}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono font-semibold text-[#4F46E5] whitespace-nowrap">
+                              {cr.pour_group_code || '—'}
+                            </td>
+                            <td className="py-2.5 px-3 text-center font-mono font-bold tabular-nums whitespace-nowrap">
+                              {cr.cast_qty_text} ({cr.cast_total_pcs} SP)
+                            </td>
+                            <td className="py-2.5 px-3 font-mono whitespace-nowrap">
+                              {cr.vacuum_display}
+                              {cr.has_spec_violation && (
+                                <AlertTriangle className="w-3.5 h-3.5 inline ml-1 text-rose-600" />
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono whitespace-nowrap">
+                              {cr.pour_temp_c ?? '—'} °C
+                            </td>
+                            <td className="py-2.5 px-3 font-mono whitespace-nowrap">
+                              {cr.pour_speed_kgs ?? '—'} kg/s
+                            </td>
+                            <td
+                              className="py-2.5 px-3 text-slate-600 min-w-[200px] whitespace-normal break-words leading-snug"
+                              title={fullCastNote}
+                            >
+                              {fullCastNote}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {filteredCastingReports.length === 0 && (
+                        <tr>
+                          <td colSpan={8} className="p-8 text-center text-slate-400">
+                            Chưa có nhật ký đúc BM.KTCN.04.02 khớp bộ lọc.
                           </td>
                         </tr>
-                      );
-                    })}
-                    {filteredCastingReports.length === 0 && (
-                      <tr>
-                        <td colSpan={8} className="p-8 text-center text-slate-400">
-                          Chưa có nhật ký đúc BM.KTCN.04.02 khớp bộ lọc.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
 
@@ -1131,10 +1363,21 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
           {activeTab === 'photos' && (
             <div className="space-y-4">
               <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 space-y-2.5 text-xs">
-                <div className="flex items-center gap-1.5 font-bold text-slate-800">
-                  <FolderGit2 className="w-4 h-4 text-[#4F46E5]" />
+                <div className="flex items-center gap-1.5 font-bold text-slate-800 whitespace-normal break-words">
+                  <FolderGit2 className="w-4 h-4 text-[#4F46E5] shrink-0" />
                   <span>{workspace.drive_media_group.display_path}</span>
                 </div>
+
+                {workspace.drive_media_group.backend === 'local_sandbox' && (
+                  <div className="rounded-lg border border-amber-200 bg-amber-50/90 px-3 py-2 text-[11.5px] text-amber-900 leading-relaxed whitespace-normal break-words">
+                    Đang chạy chế độ kho nội bộ (<code>local_sandbox</code>) — chưa kết nối OAuth Google Drive thật nên nút{' '}
+                    <strong>Đồng bộ Folder Drive</strong> chỉ quét thư mục nội bộ trên máy chủ, chưa tự kéo tệp từ{' '}
+                    <code>drive.google.com</code> về. Bạn có thể bấm{' '}
+                    <strong>+ Tải ảnh hiện trường</strong> ngay bên dưới để tải ảnh trực tiếp, hoặc nhờ Admin bật kết nối
+                    Google Drive trong <em>Quản trị Hệ thống → Tích hợp</em>.
+                  </div>
+                )}
+
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                   {workspace.drive_media_group.subfolders.map((sf) => (
                     <div
@@ -1168,9 +1411,32 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
                       className="w-full border border-slate-300 rounded-lg pl-8 pr-3 py-1.5 text-xs bg-white focus:outline-none focus:border-[#4F46E5]"
                     />
                   </div>
-                  <span className="text-xs text-slate-500">
-                    Hiển thị <strong>{filteredPhotos.length}</strong> ảnh hiện trường
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span className="text-xs text-slate-500">
+                      Hiển thị <strong>{filteredPhotos.length}</strong> ảnh hiện trường
+                    </span>
+                    {canEditDossier && <label
+                      className={`vico-btn-primary min-h-[44px] md:min-h-0 px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                        uploadingPhotos ? 'opacity-60 pointer-events-none' : ''
+                      }`}
+                    >
+                      <Upload className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>
+                        {uploadingPhotos ? 'Đang tải ảnh...' : '+ Tải ảnh hiện trường'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        disabled={uploadingPhotos}
+                        className="hidden"
+                        onChange={(ev) => {
+                          void handleUploadDossierPhotos(ev.target.files);
+                          ev.target.value = '';
+                        }}
+                      />
+                    </label>}
+                  </div>
                 </div>
 
                 <div className="p-4">
@@ -1187,11 +1453,11 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
                             photo={ph}
                             className="w-full h-28 object-cover group-hover:scale-105 transition"
                           />
-                          <div className="p-2 text-[11px]">
-                            <div className="font-semibold text-slate-800 truncate">
+                          <div className="p-2 text-[11px] space-y-0.5">
+                            <div className="font-semibold text-slate-800 whitespace-normal break-words leading-snug">
                               {ph.name}
                             </div>
-                            <div className="text-slate-500 truncate">
+                            <div className="text-slate-500 whitespace-normal break-words leading-snug">
                               {ph.report_date || ph.batch_folder}
                             </div>
                           </div>
@@ -1210,6 +1476,21 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
         </>
       )}
 
+      <ConfirmReasonModal
+        open={photoToDelete !== null}
+        title="Xóa ảnh hiện trường?"
+        description={
+          photoToDelete
+            ? `Ảnh "${photoToDelete.name}" sẽ bị xóa khỏi thư mục Ảnh lỗi của sản phẩm.`
+            : undefined
+        }
+        confirmLabel="Xóa ảnh"
+        variant="destructive"
+        loading={deletingPhoto}
+        onConfirm={handleDeleteDossierPhoto}
+        onCancel={() => setPhotoToDelete(null)}
+      />
+
       {/* Lightbox phóng to ảnh */}
       {lightboxPhoto && (
         <div
@@ -1220,12 +1501,26 @@ export const ProductDossierView: React.FC<ProductDossierViewProps> = ({
             onClick={(e) => e.stopPropagation()}
             className="bg-white rounded-xl max-w-3xl w-full overflow-hidden shadow-2xl"
           >
-            <div className="px-4 py-2.5 bg-slate-900 text-white flex items-center justify-between text-xs">
-              <span className="font-semibold">{lightboxPhoto.name}</span>
+            <div className="px-4 py-2.5 bg-slate-900 text-white flex items-start justify-between gap-2 text-xs">
+              <span className="font-semibold whitespace-normal break-words leading-snug min-w-0 flex-1 pt-0.5">{lightboxPhoto.name}</span>
+              {/* Ảnh thuộc phiếu báo cáo (có report_date) chỉ được xóa từ chính phiếu đó */}
+              {canManageProduct && !lightboxPhoto.report_date && (
+                <button
+                  type="button"
+                  onClick={() => setPhotoToDelete(lightboxPhoto)}
+                  title="Xóa ảnh"
+                  aria-label="Xóa ảnh hiện trường"
+                  className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:h-8 sm:w-8 hover:bg-slate-700 text-rose-300 rounded-lg inline-flex items-center justify-center shrink-0"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setLightboxPhoto(null)}
-                className="p-1 hover:bg-slate-700 rounded"
+                title="Đóng"
+                aria-label="Đóng xem ảnh"
+                className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:h-8 sm:w-8 hover:bg-slate-700 rounded-lg inline-flex items-center justify-center shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>

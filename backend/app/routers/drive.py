@@ -13,6 +13,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from google.auth.exceptions import GoogleAuthError
+from googleapiclient.errors import HttpError as GoogleHttpError
 import httpx
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -28,6 +29,7 @@ from app.services.drive_adapter import (
     RAG_ALLOWED_SUBFOLDERS,
     RAG_FORBIDDEN_SUBFOLDERS,
     DriveAdapter,
+    drive_access_denied_reason,
     get_drive_adapter,
 )
 
@@ -75,7 +77,10 @@ def inspect_product_drive_folder(
         }
 
     info = drive_adapter.inspect_product_folder(prod.drive_folder_ref)
-    rag_files = drive_adapter.list_rag_allowed_files(prod.drive_folder_ref)
+    # Thư mục không tồn tại / không có quyền: trả exists=False để màn hình báo rõ, không gọi tiếp Drive
+    rag_files = (
+        drive_adapter.list_rag_allowed_files(prod.drive_folder_ref) if info["exists"] else []
+    )
     info["rag_eligible_files"] = [f.__dict__ for f in rag_files]
     return info
 
@@ -107,6 +112,17 @@ def sync_product_drive_folder(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except GoogleHttpError as exc:
+        reason = drive_access_denied_reason(exc)
+        if reason is None:
+            raise
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Không đồng bộ được thư mục Drive của {prod.code}: {reason}. "
+                "Vui lòng kiểm tra lại liên kết hoặc quyền chia sẻ thư mục."
+            ),
+        ) from exc
 
     prod.drive_folder_ref = tree.folder_ref
     prod.drive_subfolders_json = tree.subfolders
@@ -189,7 +205,11 @@ def set_manual_product_drive_folder(
     db.commit()
 
     info = drive_adapter.inspect_product_folder(prod.drive_folder_ref)
-    rag_files = drive_adapter.list_rag_allowed_files(prod.drive_folder_ref)
+    if resolved.get("web_link") and not info.get("web_link"):
+        info["web_link"] = resolved["web_link"]
+    rag_files = (
+        drive_adapter.list_rag_allowed_files(prod.drive_folder_ref) if info["exists"] else []
+    )
     info["rag_eligible_files"] = [f.__dict__ for f in rag_files]
     return info
 
@@ -282,14 +302,24 @@ def _load_oauth_client_info(token_path: Path) -> tuple[dict[str, Any] | None, st
 
 
 def _compute_oauth_redirect_uri(request: Request) -> str:
+    fwd_host = (request.headers.get("x-forwarded-host") or "").strip().split(",")[0].strip()
+    fwd_proto = (
+        (request.headers.get("x-forwarded-proto") or request.url.scheme or "http")
+        .strip()
+        .split(",")[0]
+        .strip()
+    )
+    if fwd_host and not fwd_host.lower().startswith("backend"):
+        return f"{fwd_proto}://{fwd_host}/api/drive/admin/oauth/callback"
+
+    req_host = (request.headers.get("host") or request.url.netloc or "").strip()
+    if req_host and not req_host.lower().startswith("backend"):
+        scheme = fwd_proto or request.url.scheme or "http"
+        return f"{scheme}://{req_host}/api/drive/admin/oauth/callback"
+
     host = (request.url.hostname or "").lower()
     if host in ("localhost", "127.0.0.1"):
         return f"{request.url.scheme}://{request.url.netloc}/api/drive/admin/oauth/callback"
-
-    fwd_host = (request.headers.get("x-forwarded-host") or "").strip()
-    fwd_proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "http").strip()
-    if fwd_host and not fwd_host.lower().startswith("backend"):
-        return f"{fwd_proto}://{fwd_host}/api/drive/admin/oauth/callback"
 
     return "http://localhost:8000/api/drive/admin/oauth/callback"
 

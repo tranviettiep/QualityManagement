@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bot,
+  Check,
   CheckCircle2,
   Copy,
   Cpu,
@@ -17,7 +18,11 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import { ErrorHelpLink } from './guide/ErrorHelpLink';
 import { apiFetch } from '../api';
+import { ConfirmReasonModal } from './ui/ConfirmReasonModal';
+import { useToast } from './ui/ToastProvider';
+import { copyTextToClipboard } from '../utils/clipboard';
 import {
   AiProviderConfigData,
   EdgeDeviceConfigData,
@@ -76,6 +81,10 @@ export const SystemIntegrationsPanel: React.FC<Props> = ({
   onConfigChanged,
   onDriveConnectedChange,
 }) => {
+  const { toast } = useToast();
+  const [copiedEdgeKey, setCopiedEdgeKey] = useState(false);
+  const [pendingDeletePumpIdx, setPendingDeletePumpIdx] = useState<number | null>(null);
+
   // --- GOOGLE DRIVE TOKEN STATE ---
   const [driveStatus, setDriveStatus] = useState<DriveAdminStatus | null>(null);
   const [checkingDrive, setCheckingDrive] = useState(false);
@@ -519,7 +528,7 @@ export const SystemIntegrationsPanel: React.FC<Props> = ({
             type="button"
             disabled={checkingDrive}
             onClick={() => fetchDriveStatus(true)}
-            className="h-8 px-3 rounded-lg bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-xs font-semibold text-[#344054] inline-flex items-center gap-1.5 transition disabled:opacity-50"
+            className="min-h-[44px] md:min-h-0 md:h-8 px-3 rounded-lg bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-xs font-semibold text-[#344054] inline-flex items-center gap-1.5 transition disabled:opacity-50"
           >
             <RefreshCw
               className={`w-3.5 h-3.5 text-[#667085] ${checkingDrive ? 'animate-spin' : ''}`}
@@ -553,9 +562,9 @@ export const SystemIntegrationsPanel: React.FC<Props> = ({
                 </div>
               )}
               {driveStatus.root_folder_id && (
-                <div className="truncate" title={driveStatus.root_folder_id}>
+                <div className="whitespace-normal break-words leading-snug" title={driveStatus.root_folder_id}>
                   Thư mục gốc:{' '}
-                  <strong className="text-[#101828]">
+                  <strong className="text-[#101828] break-all">
                     {driveStatus.root_folder_name || driveStatus.root_folder_id}
                   </strong>
                 </div>
@@ -603,7 +612,10 @@ export const SystemIntegrationsPanel: React.FC<Props> = ({
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
             )}
             <div className="space-y-1">
-              <div>{driveFeedback.text}</div>
+              <div>
+                {driveFeedback.text}
+                {driveFeedback.type === 'err' && <ErrorHelpLink message={driveFeedback.text} />}
+              </div>
               {fallbackAuthUrl && (
                 <a
                   href={fallbackAuthUrl}
@@ -629,7 +641,7 @@ export const SystemIntegrationsPanel: React.FC<Props> = ({
               type="button"
               disabled={startingOauth || !driveStatus?.oauth_ready}
               onClick={handleStartOauthPopup}
-              className="h-9 px-4 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] disabled:opacity-50 text-white text-[13px] font-semibold inline-flex items-center gap-1.5 shadow-2xs transition"
+              className="min-h-[44px] md:min-h-0 md:h-9 px-4 w-full sm:w-auto justify-center rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] disabled:opacity-50 text-white text-[13px] font-semibold inline-flex items-center gap-1.5 shadow-2xs transition"
             >
               <FolderSync className="w-3.5 h-3.5" />
               <span>
@@ -663,7 +675,7 @@ export const SystemIntegrationsPanel: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => jsonFileInputRef.current?.click()}
-              className="h-8 px-3 rounded-lg bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-xs font-medium text-[#344054] inline-flex items-center gap-1.5 transition"
+              className="min-h-[44px] md:min-h-0 md:h-8 px-3 rounded-lg bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-xs font-medium text-[#344054] inline-flex items-center gap-1.5 transition"
             >
               <Upload className="w-3.5 h-3.5 text-[#4F46E5]" />
               <span>Chọn tệp .json</span>
@@ -692,7 +704,7 @@ export const SystemIntegrationsPanel: React.FC<Props> = ({
             <button
               type="submit"
               disabled={savingTokenJson || !rawTokenJson.trim()}
-              className="h-9 px-4 rounded-lg bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] disabled:opacity-50 text-[13px] font-semibold text-[#101828] inline-flex items-center gap-1.5 transition"
+              className="min-h-[44px] md:min-h-0 md:h-9 px-4 w-full sm:w-auto justify-center rounded-lg bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] disabled:opacity-50 text-[13px] font-semibold text-[#101828] inline-flex items-center gap-1.5 transition"
             >
               <ShieldCheck className="w-3.5 h-3.5 text-[#4F46E5]" />
               <span>
@@ -728,7 +740,7 @@ export const SystemIntegrationsPanel: React.FC<Props> = ({
             type="button"
             disabled={testingAi}
             onClick={handleTestAiKeys}
-            className="h-8 px-3 rounded-lg bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-xs font-semibold text-[#344054] inline-flex items-center gap-1.5 transition disabled:opacity-50"
+            className="min-h-[44px] md:min-h-0 md:h-8 px-3 rounded-lg bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-xs font-semibold text-[#344054] inline-flex items-center gap-1.5 transition disabled:opacity-50"
           >
             <KeyRound className="w-3.5 h-3.5 text-[#4F46E5]" />
             <span>{testingAi ? 'Đang kiểm tra...' : 'Kiểm tra API Key'}</span>
@@ -857,7 +869,7 @@ export const SystemIntegrationsPanel: React.FC<Props> = ({
         </div>
 
         {/* 3 Mức ngân sách USD/tháng */}
-        <div className="grid grid-cols-3 gap-3 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
           <div>
             <label className="block text-[12px] font-semibold text-[#344054] mb-1">
               Ngưỡng cảnh báo (USD)
@@ -903,7 +915,7 @@ export const SystemIntegrationsPanel: React.FC<Props> = ({
           <button
             type="submit"
             disabled={savingAi}
-            className="h-9 px-4 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] disabled:opacity-50 text-white text-[13px] font-semibold inline-flex items-center gap-1.5 shadow-2xs transition"
+            className="min-h-[44px] md:min-h-0 md:h-9 px-4 w-full sm:w-auto justify-center rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] disabled:opacity-50 text-white text-[13px] font-semibold inline-flex items-center gap-1.5 shadow-2xs transition"
           >
             <Save className="w-3.5 h-3.5" />
             <span>{savingAi ? 'Đang lưu...' : 'Lưu cấu hình Model AI'}</span>
@@ -949,7 +961,7 @@ export const SystemIntegrationsPanel: React.FC<Props> = ({
             type="button"
             disabled={testingEdge}
             onClick={handleTestEdgeConnection}
-            className="h-8 px-3 rounded-lg bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-xs font-semibold text-[#344054] inline-flex items-center gap-1.5 transition disabled:opacity-50"
+            className="min-h-[44px] md:min-h-0 md:h-8 px-3 rounded-lg bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-xs font-semibold text-[#344054] inline-flex items-center gap-1.5 transition disabled:opacity-50"
           >
             <RefreshCw
               className={`w-3.5 h-3.5 text-[#4F46E5] ${testingEdge ? 'animate-spin' : ''}`}
@@ -1034,17 +1046,17 @@ export const SystemIntegrationsPanel: React.FC<Props> = ({
               </span>
               )
             </label>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap sm:flex-nowrap gap-2">
               <input
                 value={edgeApiKey}
                 onChange={(e) => setEdgeApiKey(e.target.value)}
                 placeholder="Để trống nếu giữ nguyên khóa cũ..."
-                className="h-9 flex-1 bg-white border border-[#D0D5DD] rounded-lg px-3 font-mono text-xs text-[#101828] focus:outline-none focus:border-[#4F46E5]"
+                className="h-11 md:h-9 min-w-0 flex-1 bg-white border border-[#D0D5DD] rounded-lg px-3 font-mono text-xs text-[#101828] focus:outline-none focus:border-[#4F46E5]"
               />
               <button
                 type="button"
                 onClick={handleGenerateEdgeKey}
-                className="h-9 px-3 rounded-lg bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-xs font-medium text-[#344054] inline-flex items-center gap-1"
+                className="min-h-[44px] md:min-h-0 md:h-9 px-3 rounded-lg bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-xs font-medium text-[#344054] inline-flex items-center gap-1 shrink-0"
               >
                 <Sparkles className="w-3.5 h-3.5 text-[#4F46E5]" />
                 Sinh khóa
@@ -1052,11 +1064,25 @@ export const SystemIntegrationsPanel: React.FC<Props> = ({
               {edgeApiKey && (
                 <button
                   type="button"
-                  onClick={() => navigator.clipboard?.writeText(edgeApiKey)}
+                  onClick={async () => {
+                    const ok = await copyTextToClipboard(edgeApiKey);
+                    if (ok) {
+                      setCopiedEdgeKey(true);
+                      toast.success('Đã sao chép khóa X-Edge-Api-Key.');
+                      setTimeout(() => setCopiedEdgeKey(false), 1500);
+                    } else {
+                      toast.error('Không thể sao chép vào clipboard.');
+                    }
+                  }}
                   title="Sao chép khóa"
-                  className="h-9 px-2.5 rounded-lg bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-xs text-[#344054]"
+                  className="vico-btn-secondary min-h-[44px] md:min-h-0 md:h-9 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                 >
-                  <Copy className="w-3.5 h-3.5" />
+                  {copiedEdgeKey ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span>{copiedEdgeKey ? 'Đã chép' : 'Chép'}</span>
                 </button>
               )}
             </div>
@@ -1076,7 +1102,7 @@ export const SystemIntegrationsPanel: React.FC<Props> = ({
 
         {/* Danh mục Số bơm D202 */}
         <div className="rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-3.5 space-y-2.5">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-semibold text-[#101828]">
               Danh mục Số bơm chân không (D202 trên Bãi rót Mobile)
             </span>
@@ -1088,7 +1114,7 @@ export const SystemIntegrationsPanel: React.FC<Props> = ({
                   { code: edgePumps.length + 1, label: `Bơm ${edgePumps.length + 1}` },
                 ])
               }
-              className="h-7 px-2.5 rounded-lg bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-xs font-medium text-[#344054] inline-flex items-center gap-1"
+              className="min-h-[44px] md:min-h-0 md:h-7 px-2.5 rounded-lg bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-xs font-medium text-[#344054] inline-flex items-center gap-1"
             >
               <Plus className="w-3.5 h-3.5 text-[#4F46E5]" /> Thêm bơm
             </button>
@@ -1108,7 +1134,7 @@ export const SystemIntegrationsPanel: React.FC<Props> = ({
                     next[idx] = { ...p, code: Number(e.target.value) || 1 };
                     setEdgePumps(next);
                   }}
-                  className="h-7 w-14 border border-[#D0D5DD] rounded px-2 font-mono text-xs text-center font-semibold text-[#101828]"
+                  className="h-9 md:h-7 w-14 border border-[#D0D5DD] rounded px-2 font-mono text-xs text-center font-semibold text-[#101828]"
                 />
                 <input
                   value={p.label}
@@ -1117,15 +1143,18 @@ export const SystemIntegrationsPanel: React.FC<Props> = ({
                     next[idx] = { ...p, label: e.target.value };
                     setEdgePumps(next);
                   }}
-                  className="h-7 flex-1 min-w-0 border border-[#D0D5DD] rounded px-2 text-xs text-[#101828]"
+                  className="h-9 md:h-7 flex-1 min-w-0 border border-[#D0D5DD] rounded px-2 text-xs text-[#101828]"
                 />
                 {edgePumps.length > 1 && (
                   <button
                     type="button"
-                    onClick={() => setEdgePumps(edgePumps.filter((_, i) => i !== idx))}
-                    className="h-7 w-7 inline-flex items-center justify-center text-[#667085] hover:text-[#B42318]"
+                    onClick={() => setPendingDeletePumpIdx(idx)}
+                    aria-label={`Xóa ${p.label}`}
+                    title={`Xóa ${p.label}`}
+                    className="min-h-[44px] md:min-h-0 md:h-7 px-2.5 md:px-2 rounded border border-rose-200 dark:border-rose-500/40 bg-rose-50/70 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 inline-flex items-center gap-1 text-[11px] font-semibold text-[#B42318] dark:text-rose-300 shrink-0"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <Trash2 className="w-3 h-3" />
+                    <span>Xóa</span>
                   </button>
                 )}
               </div>
@@ -1147,7 +1176,7 @@ export const SystemIntegrationsPanel: React.FC<Props> = ({
           <button
             type="submit"
             disabled={savingEdge}
-            className="h-9 px-4 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] disabled:opacity-50 text-white text-[13px] font-semibold inline-flex items-center gap-1.5 shadow-2xs transition"
+            className="min-h-[44px] md:min-h-0 md:h-9 px-4 w-full sm:w-auto justify-center rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] disabled:opacity-50 text-white text-[13px] font-semibold inline-flex items-center gap-1.5 shadow-2xs transition"
           >
             <Save className="w-3.5 h-3.5" />
             <span>{savingEdge ? 'Đang lưu...' : 'Lưu cấu hình MiniPC Edge'}</span>
@@ -1164,7 +1193,7 @@ export const SystemIntegrationsPanel: React.FC<Props> = ({
       >
         <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#EAECF0] pb-3.5">
           <div className="flex flex-wrap items-center gap-2">
-            <Sparkles className="w-4 h-4 text-[#0F766E] shrink-0" />
+            <Sparkles className="w-4 h-4 text-[#0F766E] dark:text-teal-400 shrink-0" />
             <h2 className="text-[15px] font-bold text-[#101828]">
               Kết nối ThingsBoard IoT — Chân không LFC (2 Hệ Bơm · DUC01_VACUUM_PUMP)
             </h2>
@@ -1196,10 +1225,10 @@ export const SystemIntegrationsPanel: React.FC<Props> = ({
             type="button"
             disabled={testingTb}
             onClick={handleTestThingsBoard}
-            className="h-8 px-3 rounded-lg bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-xs font-semibold text-[#344054] inline-flex items-center gap-1.5 transition disabled:opacity-50"
+            className="min-h-[44px] md:min-h-0 md:h-8 px-3 rounded-lg bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-xs font-semibold text-[#344054] inline-flex items-center gap-1.5 transition disabled:opacity-50"
           >
             <RefreshCw
-              className={`w-3.5 h-3.5 text-[#0F766E] ${testingTb ? 'animate-spin' : ''}`}
+              className={`w-3.5 h-3.5 text-[#0F766E] dark:text-teal-400 ${testingTb ? 'animate-spin' : ''}`}
             />
             <span>{testingTb ? 'Đang kiểm tra...' : 'Kiểm tra ThingsBoard'}</span>
           </button>
@@ -1237,7 +1266,7 @@ export const SystemIntegrationsPanel: React.FC<Props> = ({
               </div>
             )}
             {tbTestRes.latest_keys.length > 0 && (
-              <div className="font-mono text-[11px]">
+              <div className="font-mono text-[11px] break-words">
                 Keys đang có: {tbTestRes.latest_keys.join(', ')}
               </div>
             )}
@@ -1349,7 +1378,7 @@ export const SystemIntegrationsPanel: React.FC<Props> = ({
               type="checkbox"
               checked={tbEnabled}
               onChange={(e) => setTbEnabled(e.target.checked)}
-              className="rounded border-[#D0D5DD] accent-[#0F766E]"
+              className="rounded border-[#D0D5DD] accent-[#0F766E] dark:accent-teal-400"
             />
             <span>
               Bật đồng bộ ThingsBoard (Đẩy sự kiện rót từ Mobile &amp; Kéo 1 Hz vào BM.KTCN.04.02)
@@ -1359,13 +1388,37 @@ export const SystemIntegrationsPanel: React.FC<Props> = ({
           <button
             type="submit"
             disabled={savingTb}
-            className="h-9 px-4 rounded-lg bg-[#0F766E] hover:bg-[#115E59] disabled:opacity-50 text-white text-[13px] font-semibold inline-flex items-center gap-1.5 shadow-2xs transition"
+            className="min-h-[44px] md:min-h-0 md:h-9 px-4 w-full sm:w-auto justify-center rounded-lg bg-[#0F766E] hover:bg-[#115E59] dark:bg-teal-600 dark:hover:bg-teal-500 disabled:opacity-50 text-white text-[13px] font-semibold inline-flex items-center gap-1.5 shadow-2xs transition"
           >
             <Save className="w-3.5 h-3.5" />
             <span>{savingTb ? 'Đang lưu...' : 'Lưu cấu hình ThingsBoard'}</span>
           </button>
         </div>
       </form>
+
+      <ConfirmReasonModal
+        open={pendingDeletePumpIdx !== null}
+        variant="destructive"
+        title="Xác nhận xóa bơm khỏi danh mục MiniPC Edge"
+        description={
+          pendingDeletePumpIdx !== null && edgePumps[pendingDeletePumpIdx]
+            ? `Bạn chuẩn bị xóa "${edgePumps[pendingDeletePumpIdx].label}" (Mã D202: ${edgePumps[pendingDeletePumpIdx].code}). Bấm Lưu cấu hình MiniPC Edge sau khi xóa để áp dụng xuống trạm.`
+            : undefined
+        }
+        confirmLabel="Xóa bơm này"
+        onCancel={() => setPendingDeletePumpIdx(null)}
+        onConfirm={() => {
+          if (pendingDeletePumpIdx === null) return;
+          const removed = edgePumps[pendingDeletePumpIdx];
+          setEdgePumps((prev) => prev.filter((_, i) => i !== pendingDeletePumpIdx));
+          setPendingDeletePumpIdx(null);
+          toast.info(
+            removed
+              ? `Đã gỡ "${removed.label}". Bấm "Lưu cấu hình MiniPC Edge" để lưu thay đổi.`
+              : 'Đã gỡ bơm khỏi danh sách.',
+          );
+        }}
+      />
     </div>
   );
 };

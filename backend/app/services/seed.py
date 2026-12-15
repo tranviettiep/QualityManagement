@@ -90,45 +90,9 @@ def seed_master_data(db: Session, drive_adapter: DriveAdapter | None = None) -> 
     default_pw_hash = _default_seed_password_hash()
     now_utc = datetime.now(UTC)
 
-    # Nếu cơ sở dữ liệu đã được khởi tạo trước đó, không khôi phục các danh mục người dùng đã xóa
+    # Nếu cơ sở dữ liệu đã được khởi tạo trước đó, không tạo lại tài khoản hay danh mục mẫu
+    # (tài khoản mẫu đã đổi email mà tạo lại sẽ mọc thêm một tài khoản mang mật khẩu mặc định)
     if db.scalar(select(User.id).limit(1)) is not None:
-        if db.scalar(select(User.id).where(User.email == "gd.kythuat@vico.vn")) is None:
-            db.add(
-                User(
-                    email="gd.kythuat@vico.vn",
-                    full_name="Giám đốc Kỹ thuật VICO",
-                    role_code="GIAM_DOC_KY_THUAT",
-                    workshop_unit_id=None,
-                    password_hash=default_pw_hash,
-                    password_updated_at=now_utc if default_pw_hash else None,
-                    created_by="system_seed",
-                )
-            )
-        if db.scalar(select(User.id).where(User.email == "kscl@vico.vn")) is None:
-            kscl_ws = db.scalar(
-                select(WorkshopUnit).where(WorkshopUnit.code == "PHONG_KSCL")
-            )
-            db.add(
-                User(
-                    email="kscl@vico.vn",
-                    full_name="Phòng Kiểm soát Chất lượng (KSCL / KCS)",
-                    role_code="PHONG_KSCL",
-                    workshop_unit_id=kscl_ws.id if kscl_ws else None,
-                    password_hash=default_pw_hash,
-                    password_updated_at=now_utc if default_pw_hash else None,
-                    created_by="system_seed",
-                )
-            )
-        if default_pw_hash:
-            seed_users_without_pw = db.scalars(
-                select(User).where(
-                    User.created_by == "system_seed",
-                    User.password_hash.is_(None),
-                )
-            ).all()
-            for u in seed_users_without_pw:
-                u.password_hash = default_pw_hash
-                u.password_updated_at = now_utc
         db.commit()
         return
 
@@ -239,6 +203,7 @@ def seed_master_data(db: Session, drive_adapter: DriveAdapter | None = None) -> 
                     role_code=role_code,
                     workshop_unit_id=ws_map[ws_code].id if ws_code else None,
                     password_hash=default_pw_hash,
+                    must_change_password=settings.is_production,
                     password_updated_at=now_utc if default_pw_hash else None,
                     created_by="system_seed",
                 )

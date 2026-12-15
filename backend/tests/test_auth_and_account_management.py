@@ -149,6 +149,11 @@ def test_self_change_password_and_admin_account_management(client_and_sandbox):
 
     # 1. Admin tạo user có mật khẩu + bắt buộc đổi lần đầu
     secret_init = "InitPass@2026"
+    ws_id = next(
+        w["id"]
+        for w in client.get("/api/catalog/workshops", headers=admin_headers).json()
+        if w["code"] == "PX_GCCK"
+    )
     create_resp = client.post(
         "/api/rbac/users",
         headers=admin_headers,
@@ -156,6 +161,7 @@ def test_self_change_password_and_admin_account_management(client_and_sandbox):
             "email": "duc2@vico.vn",
             "full_name": "Tài khoản PX Đúc 2",
             "role_code": "PHAN_XUONG",
+            "workshop_unit_id": ws_id,
             "is_active": True,
             "password": secret_init,
             "must_change_password": True,
@@ -249,6 +255,7 @@ def test_self_change_password_and_admin_account_management(client_and_sandbox):
             "email": "duc2.updated@vico.vn",
             "full_name": "PX Đúc 2 (Đã cập nhật)",
             "role_code": "PHAN_XUONG",
+            "workshop_unit_id": ws_id,
             "is_active": True,
         },
     )
@@ -262,6 +269,7 @@ def test_self_change_password_and_admin_account_management(client_and_sandbox):
             "email": "admin@vico.vn",
             "full_name": "Trùng email",
             "role_code": "PHAN_XUONG",
+            "workshop_unit_id": ws_id,
             "is_active": True,
         },
     )
@@ -287,6 +295,7 @@ def test_self_change_password_and_admin_account_management(client_and_sandbox):
                 "email": "admin@vico.vn",
                 "full_name": admin_user["full_name"],
                 "role_code": "PHAN_XUONG",
+                "workshop_unit_id": ws_id,
                 "is_active": True,
             },
         ).status_code
@@ -316,3 +325,258 @@ def test_self_change_password_and_admin_account_management(client_and_sandbox):
     assert secret_new not in logs_text
     assert reset_secret not in logs_text
     assert "pbkdf2_sha256" not in logs_text
+
+
+def test_forgot_password_otp_end_to_end_and_security_guards(
+    client_and_sandbox, test_engine, monkeypatch, capsys
+):
+    from datetime import UTC, datetime, timedelta
+    import re
+    import smtplib
+
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+
+    from app.models import PasswordResetOtp
+    from app.routers import auth as auth_router
+
+    client, _ = client_and_sandbox
+    admin_headers = login_headers(client, "admin@vico.vn")
+    auth_router._UNKNOWN_EMAIL_COOLDOWN.clear()
+    monkeypatch.setattr(settings, "smtp_host", "")
+
+    def _extract_last_otp() -> str:
+        out = capsys.readouterr().out
+        matches = re.findall(r"Mã OTP\s*:\s*(\d{6})", out)
+        assert matches, f"Expected OTP in console output, got: {out!r}"
+        return matches[-1]
+
+    # 1. Tạo tài khoản test riêng
+    email = "otp.tester@vico.vn"
+    init_pw = "OldPass@2026"
+    assert (
+        client.post(
+            "/api/rbac/users",
+            headers=admin_headers,
+            json={
+                "email": email,
+                "full_name": "Kỹ sư OTP Test",
+                "role_code": "KY_SU_NCCN",
+                "is_active": True,
+                "password": init_pw,
+            },
+        ).status_code
+        == 201
+    )
+
+    # 2. Validate email sai định dạng -> 400
+    assert (
+        client.post(
+            "/api/auth/forgot-password/request",
+            json={"email": "khong-phai-email"},
+        ).status_code
+        == 400
+    )
+
+    # 3. Email không tồn tại -> trả 200 trung lập, gửi lại ngay trong cooldown -> 429
+    unknown1 = client.post(
+        "/api/auth/forgot-password/request",
+        json={"email": "khong.ton.tai@vico.vn"},
+    )
+    assert unknown1.status_code == 200
+    assert unknown1.json()["delivery_mode"] == "console"
+    unknown2 = client.post(
+        "/api/auth/forgot-password/request",
+        json={"email": "khong.ton.tai@vico.vn"},
+    )
+    assert unknown2.status_code == 429
+
+    # 4. Yêu cầu gửi OTP cho tài khoản hợp lệ -> 200, in mã OTP ra log, lưu dạng hash trong DB
+    req1 = client.post("/api/auth/forgot-password/request", json={"email": email})
+    assert req1.status_code == 200, req1.text
+    assert req1.json()["cooldown_seconds"] == settings.otp_resend_cooldown_seconds
+    assert req1.json()["expires_in_minutes"] == settings.otp_expire_minutes
+    otp1 = _extract_last_otp()
+
+    with Session(test_engine) as db:
+        row1 = db.scalar(
+            select(PasswordResetOtp)
+            .where(PasswordResetOtp.email == email)
+            .order_by(PasswordResetOtp.id.desc())
+        )
+        assert row1 is not None
+        assert otp1 not in row1.otp_hash
+        assert "$" in row1.otp_hash
+
+    # 5. Gửi lại quá nhanh (trong 60s) -> 429
+    too_fast = client.post("/api/auth/forgot-password/request", json={"email": email})
+    assert too_fast.status_code == 429
+
+    # 6. Sai định dạng OTP -> 400
+    assert (
+        client.post(
+            "/api/auth/forgot-password/confirm",
+            json={"email": email, "otp_code": "12ab", "new_password": "NewPass@2026"},
+        ).status_code
+        == 400
+    )
+
+    # 7. Nhập sai OTP 5 lần -> tự hủy mã
+    wrong_otp = "000000" if otp1 != "000000" else "999999"
+    for attempt in range(5):
+        bad = client.post(
+            "/api/auth/forgot-password/confirm",
+            json={"email": email, "otp_code": wrong_otp, "new_password": "NewPass@2026"},
+        )
+        assert bad.status_code == 400
+        if attempt < 4:
+            assert "còn" in bad.json()["detail"]
+        else:
+            assert "đã bị hủy" in bad.json()["detail"]
+
+    # Dù nhập đúng otp1 sau khi đã quá 5 lần sai vẫn bị chặn
+    assert (
+        client.post(
+            "/api/auth/forgot-password/confirm",
+            json={"email": email, "otp_code": otp1, "new_password": "NewPass@2026"},
+        ).status_code
+        == 400
+    )
+
+    # 8. Giả lập qua cooldown -> xin OTP #2 và kiểm tra hết hạn
+    with Session(test_engine) as db:
+        for r in db.scalars(select(PasswordResetOtp).where(PasswordResetOtp.email == email)).all():
+            r.created_at = datetime.now(UTC) - timedelta(seconds=120)
+        db.commit()
+
+    assert client.post("/api/auth/forgot-password/request", json={"email": email}).status_code == 200
+    otp2 = _extract_last_otp()
+    with Session(test_engine) as db:
+        row2 = db.scalar(
+            select(PasswordResetOtp)
+            .where(PasswordResetOtp.email == email)
+            .order_by(PasswordResetOtp.id.desc())
+        )
+        row2.expires_at = datetime.now(UTC) - timedelta(seconds=5)
+        row2.created_at = datetime.now(UTC) - timedelta(seconds=120)
+        db.commit()
+
+    expired = client.post(
+        "/api/auth/forgot-password/confirm",
+        json={"email": email, "otp_code": otp2, "new_password": "NewPass@2026"},
+    )
+    assert expired.status_code == 400
+    assert "hết hạn" in expired.json()["detail"].lower()
+
+    # 9. Xin OTP #3 rồi xin tiếp OTP #4 -> OTP #3 bị vô hiệu hóa ngay
+    assert client.post("/api/auth/forgot-password/request", json={"email": email}).status_code == 200
+    otp3 = _extract_last_otp()
+    with Session(test_engine) as db:
+        row3 = db.scalar(
+            select(PasswordResetOtp)
+            .where(PasswordResetOtp.email == email)
+            .order_by(PasswordResetOtp.id.desc())
+        )
+        row3.created_at = datetime.now(UTC) - timedelta(seconds=120)
+        db.commit()
+
+    assert client.post("/api/auth/forgot-password/request", json={"email": email}).status_code == 200
+    otp4 = _extract_last_otp()
+    if otp3 != otp4:
+        assert (
+            client.post(
+                "/api/auth/forgot-password/confirm",
+                json={"email": email, "otp_code": otp3, "new_password": "NewPass@2026"},
+            ).status_code
+            == 400
+        )
+
+    # 10. Đang có phiên cũ + bị khóa đăng nhập do sai mật khẩu 10 lần
+    old_session = client.post("/api/auth/login", json={"email": email, "password": init_pw})
+    assert old_session.status_code == 200
+    old_headers = {"Authorization": f"Bearer {old_session.json()['access_token']}"}
+    for _ in range(10):
+        client.post("/api/auth/login", json={"email": email, "password": "wrong"})
+    assert client.post("/api/auth/login", json={"email": email, "password": init_pw}).status_code == 429
+
+    # Đặt lại mật khẩu thành công bằng OTP #4 -> hủy phiên cũ, mở khóa brute-force, mã chỉ dùng 1 lần
+    final_pw = "OtpReset@2026"
+    ok_reset = client.post(
+        "/api/auth/forgot-password/confirm",
+        json={"email": email, "otp_code": otp4, "new_password": final_pw},
+    )
+    assert ok_reset.status_code == 200, ok_reset.text
+
+    # Phiên cũ bị thu hồi ngay
+    assert client.get("/api/auth/me", headers=old_headers).status_code == 401
+    # Dùng lại OTP #4 lần 2 -> 400
+    assert (
+        client.post(
+            "/api/auth/forgot-password/confirm",
+            json={"email": email, "otp_code": otp4, "new_password": "Another@2026"},
+        ).status_code
+        == 400
+    )
+    # Đăng nhập bằng mật khẩu mới thành công ngay (đã gỡ khóa 429), mật khẩu cũ -> 401
+    assert client.post("/api/auth/login", json={"email": email, "password": final_pw}).status_code == 200
+    assert client.post("/api/auth/login", json={"email": email, "password": init_pw}).status_code == 401
+
+    # Audit log không lộ mật khẩu hay OTP
+    logs_text = client.get("/api/rbac/audit-logs?limit=50", headers=admin_headers).text
+    assert otp4 not in logs_text
+    assert final_pw not in logs_text
+
+    # 11. Kiểm tra chế độ SMTP thật (mock smtplib.SMTP)
+    sent_messages = []
+
+    class _FakeSMTP:
+        def __init__(self, host, port, timeout=None):
+            self.host = host
+            self.port = port
+            self.started_tls = False
+            self.logged_in = None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def ehlo(self):
+            return (250, b"ok")
+
+        def starttls(self, context=None):
+            self.started_tls = True
+
+        def login(self, user, pw):
+            self.logged_in = (user, pw)
+
+        def send_message(self, msg):
+            sent_messages.append((self.host, self.port, self.started_tls, self.logged_in, msg))
+
+    monkeypatch.setattr(smtplib, "SMTP", _FakeSMTP)
+    monkeypatch.setattr(settings, "smtp_host", "smtp.gmail.com")
+    monkeypatch.setattr(settings, "smtp_port", 587)
+    monkeypatch.setattr(settings, "smtp_username", "qms@vico.vn")
+    monkeypatch.setattr(settings, "smtp_password", "app-pass-16-chars")
+    monkeypatch.setattr(settings, "smtp_use_tls", True)
+    monkeypatch.setattr(settings, "smtp_use_ssl", False)
+
+    with Session(test_engine) as db:
+        for r in db.scalars(select(PasswordResetOtp).where(PasswordResetOtp.email == email)).all():
+            r.created_at = datetime.now(UTC) - timedelta(seconds=120)
+        db.commit()
+
+    smtp_req = client.post("/api/auth/forgot-password/request", json={"email": email})
+    assert smtp_req.status_code == 200, smtp_req.text
+    assert smtp_req.json()["delivery_mode"] == "smtp"
+    assert len(sent_messages) == 1
+    host, port, started_tls, logged_in, msg = sent_messages[0]
+    assert (host, port, started_tls, logged_in) == (
+        "smtp.gmail.com",
+        587,
+        True,
+        ("qms@vico.vn", "app-pass-16-chars"),
+    )
+    assert msg["To"] == email
+    assert "[VICO QMS]" in msg["Subject"]

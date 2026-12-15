@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { API_BASE, apiFetch } from '../api';
 import { PublicAlbumData } from '../types';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 
 interface Props {
   shareToken: string;
@@ -20,7 +21,7 @@ interface LightboxPhoto {
   url: string;
   caption: string;
   filename: string;
-  driveRef: string;
+  driveRef: string | null;
 }
 
 export const AlbumViewerPage: React.FC<Props> = ({ shareToken }) => {
@@ -28,6 +29,7 @@ export const AlbumViewerPage: React.FC<Props> = ({ shareToken }) => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  useEscapeKey(lightboxIndex !== null, () => setLightboxIndex(null));
 
   useEffect(() => {
     setLoading(true);
@@ -101,16 +103,16 @@ export const AlbumViewerPage: React.FC<Props> = ({ shareToken }) => {
     <div className="min-h-screen bg-slate-100 pb-12">
       {/* Header di động chuẩn Zalo cho Chủ tịch & BGĐ */}
       <header className="bg-slate-900 text-white sticky top-0 z-20 shadow pt-[env(safe-area-inset-top)]">
-        <div className="max-w-5xl mx-auto px-3.5 sm:px-4 py-3 flex items-center justify-between gap-2.5 sm:gap-3">
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+        <div className="w-full px-3.5 sm:px-6 py-3 flex items-start sm:items-center justify-between gap-2.5 sm:gap-3">
+          <div className="flex items-start sm:items-center gap-2.5 sm:gap-3 min-w-0">
             <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-blue-600 flex items-center justify-center font-extrabold text-sm tracking-tight border border-pink-400 shrink-0">
               ViCO
             </div>
             <div className="min-w-0">
-              <div className="text-[11px] uppercase tracking-wider text-orange-300 font-semibold truncate">
+              <div className="text-[11px] uppercase tracking-wider text-orange-300 font-semibold whitespace-normal break-words leading-tight">
                 CÔNG TY TNHH THẮNG LỢI · {album.form_code}
               </div>
-              <h1 className="font-bold text-sm sm:text-base truncate">
+              <h1 className="font-bold text-sm sm:text-base whitespace-normal break-words leading-snug mt-0.5">
                 Album Ảnh Lỗi — {album.workshop_name} ({album.report_date})
               </h1>
             </div>
@@ -119,7 +121,7 @@ export const AlbumViewerPage: React.FC<Props> = ({ shareToken }) => {
           <button
             type="button"
             onClick={exitAlbumToApp}
-            className="text-xs bg-slate-800 hover:bg-slate-700 px-3 py-1.5 rounded-lg flex items-center gap-1.5 shrink-0"
+            className="min-h-[44px] sm:min-h-0 text-xs bg-slate-800 hover:bg-slate-700 px-3 py-1.5 rounded-lg flex items-center gap-1.5 shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             Mở QMS
@@ -127,7 +129,7 @@ export const AlbumViewerPage: React.FC<Props> = ({ shareToken }) => {
         </div>
       </header>
 
-      <main className="max-w-5xl mx-auto px-3 sm:px-4 pt-4 space-y-4">
+      <main className="w-full px-3.5 sm:px-6 pt-4 space-y-4">
         {/* Thông tin chung & 4 chỉ số tổng không trùng lặp */}
         <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
@@ -189,7 +191,12 @@ export const AlbumViewerPage: React.FC<Props> = ({ shareToken }) => {
                   ({line.product_code})
                 </span>
                 <div className="text-xs text-slate-600 mt-0.5">
-                  Khách hàng: <strong>{line.customer_name || '—'}</strong> · Mác thép:{' '}
+                  {line.customer_name && (
+                    <>
+                      Khách hàng: <strong>{line.customer_name}</strong> ·{' '}
+                    </>
+                  )}
+                  Mác thép:{' '}
                   <strong>{line.steel_grade || '—'}</strong> · SL Đánh giá:{' '}
                   <strong>{line.evaluated_qty}</strong>
                 </div>
@@ -273,14 +280,15 @@ export const AlbumViewerPage: React.FC<Props> = ({ shareToken }) => {
       {/* Lightbox phóng to ảnh trên điện thoại */}
       {lightboxIndex !== null && flatPhotos[lightboxIndex] && (
         <div className="fixed inset-0 z-50 bg-black/90 flex flex-col justify-between p-3 sm:p-6">
-          <div className="flex items-center justify-between text-white text-xs sm:text-sm gap-3">
-            <div className="truncate font-medium">
+          <div className="flex items-start justify-between text-white text-xs sm:text-sm gap-3">
+            <div className="font-medium whitespace-normal break-words leading-snug min-w-0">
               [{lightboxIndex + 1}/{flatPhotos.length}] {flatPhotos[lightboxIndex].caption}
             </div>
             <button
               type="button"
               onClick={() => setLightboxIndex(null)}
-              className="p-2 rounded-full bg-white/10 hover:bg-white/20"
+              aria-label="Đóng xem ảnh"
+              className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-2 rounded-full bg-white/10 hover:bg-white/20 shrink-0 inline-flex items-center justify-center"
             >
               <X className="w-5 h-5" />
             </button>
@@ -314,9 +322,11 @@ export const AlbumViewerPage: React.FC<Props> = ({ shareToken }) => {
 
           <div className="text-center text-[11px] text-slate-300 flex flex-wrap items-center justify-center gap-3">
             <span>File: {flatPhotos[lightboxIndex].filename}</span>
-            <span className="font-mono text-slate-400">
-              Drive: {flatPhotos[lightboxIndex].driveRef}
-            </span>
+            {flatPhotos[lightboxIndex].driveRef && (
+              <span className="font-mono text-slate-400">
+                Drive: {flatPhotos[lightboxIndex].driveRef}
+              </span>
+            )}
             <a
               href={flatPhotos[lightboxIndex].url}
               target="_blank"

@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch, apiFetchBlob, apiPostFormData } from '../api';
+import { useToast } from './ui/ToastProvider';
 import {
   DefectTypeItem,
   ExcelPreviewPayload,
@@ -33,6 +34,7 @@ export const ExcelHistoricalImporterPanel: React.FC<Props> = ({
   canManage = true,
   onCommitted,
 }) => {
+  const { toast } = useToast();
   const reportWorkshops = useMemo(
     () => workshops.filter((w) => w.has_daily_report),
     [workshops],
@@ -61,15 +63,19 @@ export const ExcelHistoricalImporterPanel: React.FC<Props> = ({
   );
 
   const handleDownloadSample = async (formCode: string) => {
-    const blob = await apiFetchBlob(
-      `/api/reports/excel-import/sample.xlsx?form_code=${encodeURIComponent(formCode)}`,
-    );
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Mau_Bao_Cao_Thang_VICO_${formCode.replace(/\./g, '_')}.xlsx`;
-    a.click();
-    URL.revokeObjectURL(url);
+    try {
+      const blob = await apiFetchBlob(
+        `/api/reports/excel-import/sample.xlsx?form_code=${encodeURIComponent(formCode)}`,
+      );
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Mau_Bao_Cao_Thang_VICO_${formCode.replace(/\./g, '_')}.xlsx`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      toast.error((err as Error).message || 'Không thể tải file mẫu.');
+    }
   };
 
   const handleUploadPreview = async (file: File | null) => {
@@ -98,7 +104,7 @@ export const ExcelHistoricalImporterPanel: React.FC<Props> = ({
       }
       setDefectMap(initDef);
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message || 'Không thể phân tích file Excel.');
     } finally {
       setBusy(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -130,13 +136,13 @@ export const ExcelHistoricalImporterPanel: React.FC<Props> = ({
           ),
         }),
       });
-      setResultMsg(
-        `Đã nạp thành công ${res.imported_reports} ngày báo cáo (${res.imported_lines} dòng) và lưu bảng ghép Alias!`,
-      );
+      const msg = `Đã nạp thành công ${res.imported_reports} ngày báo cáo (${res.imported_lines} dòng) và lưu bảng ghép Alias!`;
+      setResultMsg(msg);
+      toast.success(msg);
       setPreview(null);
       onCommitted();
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message || 'Không thể nạp dữ liệu Excel.');
     } finally {
       setBusy(false);
     }
@@ -201,7 +207,7 @@ export const ExcelHistoricalImporterPanel: React.FC<Props> = ({
           <div className="text-2xl font-extrabold text-emerald-700 mt-1 tabular-nums">
             {preview ? preview.total_rows : 0}
           </div>
-          <div className="text-[11px] text-emerald-800/80 mt-0.5 truncate">
+          <div className="text-[11px] text-emerald-800/80 mt-0.5 whitespace-normal break-words leading-snug">
             {preview ? `${preview.workshop_name} (${preview.form_code})` : 'Chưa tải file Excel tháng'}
           </div>
         </div>
@@ -216,7 +222,7 @@ export const ExcelHistoricalImporterPanel: React.FC<Props> = ({
           <button
             type="button"
             onClick={() => setResultMsg(null)}
-            className="text-xs font-semibold text-emerald-800 hover:underline"
+            className="text-xs font-semibold text-emerald-800 hover:underline min-h-[44px] md:min-h-0 px-2 shrink-0"
           >
             Đóng
           </button>
@@ -225,16 +231,16 @@ export const ExcelHistoricalImporterPanel: React.FC<Props> = ({
 
       {/* KHUNG ĐIỀU KHIỂN LỌC PHÂN XƯỞNG + TẢI FILE MẪU + XEM TRƯỚC ALIAS */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="p-4 border-b border-slate-200 flex flex-wrap items-end justify-between gap-3">
-          <div className="flex flex-wrap items-end gap-2.5">
-            <div>
+        <div className="p-3.5 sm:p-4 border-b border-slate-200 flex flex-wrap items-end justify-between gap-3">
+          <div className="flex flex-wrap items-end gap-2.5 w-full sm:w-auto">
+            <div className="w-full sm:w-auto">
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                 Phân xưởng của file Excel tháng
               </label>
               <select
                 value={selectedWsId}
                 onChange={(e) => setSelectedWsId(Number(e.target.value))}
-                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium bg-white text-slate-900 min-w-[240px]"
+                className="border border-slate-300 rounded-lg px-2.5 py-2 md:py-1.5 text-xs font-medium bg-white text-slate-900 w-full sm:w-auto sm:min-w-[240px]"
               >
                 {reportWorkshops.map((w) => (
                   <option key={w.id} value={w.id}>
@@ -248,29 +254,29 @@ export const ExcelHistoricalImporterPanel: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setPreview(null)}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-[#4F46E5] hover:underline py-1.5"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#4F46E5] hover:underline py-1.5 min-h-[44px] md:min-h-0"
               >
                 <X className="w-3.5 h-3.5" /> Hủy bản xem trước
               </button>
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <button
               type="button"
               onClick={() => handleDownloadSample('BM.KTCN.04.03')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold transition"
+              className="vico-btn-secondary inline-flex items-center justify-center gap-1.5 px-3 py-1.5 min-h-[44px] md:min-h-0 w-full sm:w-auto rounded-lg font-semibold"
             >
-              <Download className="w-3.5 h-3.5 text-emerald-600" />
-              File mẫu .xlsx (04.03)
+              <Download className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span>File mẫu .xlsx (04.03)</span>
             </button>
             <button
               type="button"
               onClick={() => handleDownloadSample('BM.KTCN.04.02')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold transition"
+              className="vico-btn-secondary inline-flex items-center justify-center gap-1.5 px-3 py-1.5 min-h-[44px] md:min-h-0 w-full sm:w-auto rounded-lg font-semibold"
             >
-              <Download className="w-3.5 h-3.5 text-emerald-600" />
-              File mẫu .xlsx (04.02 Đúc 1)
+              <Download className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span>File mẫu .xlsx (04.02 Đúc 1)</span>
             </button>
 
             {canManage && (
@@ -286,12 +292,14 @@ export const ExcelHistoricalImporterPanel: React.FC<Props> = ({
                   type="button"
                   disabled={busy || !selectedWsId}
                   onClick={() => fileInputRef.current?.click()}
-                  className="bg-[#4F46E5] hover:bg-[#4338CA] disabled:opacity-60 text-white text-xs font-semibold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 shadow-2xs transition"
+                  className="vico-btn-primary text-xs font-semibold px-3.5 py-1.5 min-h-[44px] md:min-h-0 w-full sm:w-auto rounded-lg inline-flex items-center justify-center gap-1.5"
                 >
-                  <Upload className="w-3.5 h-3.5" />
-                  {busy
-                    ? 'Đang phân tích các sheet ngày...'
-                    : 'Tải lên & Xem trước bảng ghép Alias'}
+                  <Upload className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {busy
+                      ? 'Đang phân tích các sheet ngày...'
+                      : 'Tải lên & Xem trước bảng ghép Alias'}
+                  </span>
                 </button>
               </>
             )}
@@ -309,9 +317,9 @@ export const ExcelHistoricalImporterPanel: React.FC<Props> = ({
             </p>
           </div>
         ) : (
-          <div className="p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-lg px-4 py-3">
-              <div className="font-bold text-slate-900">
+          <div className="p-3.5 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-lg px-3.5 sm:px-4 py-3">
+              <div className="font-bold text-slate-900 whitespace-normal break-words leading-snug">
                 Kết quả quét file cho <span className="text-[#4F46E5]">{preview.workshop_name}</span>: tìm thấy{' '}
                 <span className="tabular-nums">{preview.total_rows}</span> dòng dữ liệu hợp lệ ({preview.form_code}).
               </div>
@@ -319,18 +327,20 @@ export const ExcelHistoricalImporterPanel: React.FC<Props> = ({
                 type="button"
                 disabled={busy}
                 onClick={handleCommitImport}
-                className="bg-[#4F46E5] hover:bg-[#4338CA] disabled:opacity-60 text-white font-semibold px-4 py-2 rounded-lg inline-flex items-center gap-1.5 shadow-2xs transition"
+                className="vico-btn-primary font-semibold px-4 py-2 min-h-[44px] md:min-h-0 w-full sm:w-auto rounded-lg inline-flex items-center justify-center gap-1.5"
               >
-                <CheckCircle2 className="w-4 h-4" />
-                Xác nhận Nạp CSDL Lịch sử
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>Xác nhận Nạp CSDL Lịch sử</span>
               </button>
             </div>
 
             {preview.unmatched_product_names.length > 0 && (
-              <div className="bg-amber-50/80 border border-amber-300 rounded-xl p-4 space-y-2.5">
-                <div className="font-bold text-amber-950 flex items-center gap-1.5">
-                  <Link2 className="w-4 h-4 text-amber-700" />
-                  Phát hiện {preview.unmatched_product_names.length} tên sản phẩm viết lệch — Ghép vào Mã chuẩn (tự lưu Alias):
+              <div className="bg-amber-50/80 border border-amber-300 rounded-xl p-3.5 sm:p-4 space-y-2.5">
+                <div className="font-bold text-amber-950 flex items-center gap-1.5 whitespace-normal break-words leading-snug">
+                  <Link2 className="w-4 h-4 text-amber-700 shrink-0" />
+                  <span>
+                    Phát hiện {preview.unmatched_product_names.length} tên sản phẩm viết lệch — Ghép vào Mã chuẩn (tự lưu Alias):
+                  </span>
                 </div>
                 <div className="space-y-2">
                   {preview.unmatched_product_names.map((rawName) => (
@@ -338,13 +348,15 @@ export const ExcelHistoricalImporterPanel: React.FC<Props> = ({
                       key={rawName}
                       className="grid grid-cols-1 md:grid-cols-2 gap-2 items-center bg-white/80 p-2 rounded-lg border border-amber-200/80"
                     >
-                      <span className="font-mono font-bold text-amber-900">“{rawName}” →</span>
+                      <span className="font-mono font-bold text-amber-900 whitespace-normal break-words leading-snug">
+                        “{rawName}” →
+                      </span>
                       <select
                         value={aliasMap[rawName] || ''}
                         onChange={(e) =>
                           setAliasMap({ ...aliasMap, [rawName]: Number(e.target.value) })
                         }
-                        className="bg-white border border-amber-300 rounded-lg px-2.5 py-1.5 font-semibold text-slate-900"
+                        className="w-full min-w-0 bg-white border border-amber-300 rounded-lg px-2.5 py-2 md:py-1.5 font-semibold text-slate-900"
                       >
                         {products.map((p) => (
                           <option key={p.id} value={p.id}>
@@ -359,10 +371,12 @@ export const ExcelHistoricalImporterPanel: React.FC<Props> = ({
             )}
 
             {preview.unmatched_defect_names.length > 0 && (
-              <div className="bg-blue-50/80 border border-blue-200 rounded-xl p-4 space-y-2.5">
-                <div className="font-bold text-blue-950 flex items-center gap-1.5">
-                  <Link2 className="w-4 h-4 text-blue-700" />
-                  Ghép {preview.unmatched_defect_names.length} tên lỗi lịch sử vào Danh mục Loại lỗi chuẩn:
+              <div className="bg-blue-50/80 border border-blue-200 rounded-xl p-3.5 sm:p-4 space-y-2.5">
+                <div className="font-bold text-blue-950 flex items-center gap-1.5 whitespace-normal break-words leading-snug">
+                  <Link2 className="w-4 h-4 text-blue-700 shrink-0" />
+                  <span>
+                    Ghép {preview.unmatched_defect_names.length} tên lỗi lịch sử vào Danh mục Loại lỗi chuẩn:
+                  </span>
                 </div>
                 <div className="space-y-2">
                   {preview.unmatched_defect_names.map((rawDef) => (
@@ -370,13 +384,15 @@ export const ExcelHistoricalImporterPanel: React.FC<Props> = ({
                       key={rawDef}
                       className="grid grid-cols-1 md:grid-cols-2 gap-2 items-center bg-white/80 p-2 rounded-lg border border-blue-200/80"
                     >
-                      <span className="font-mono font-bold text-blue-900">“{rawDef}” →</span>
+                      <span className="font-mono font-bold text-blue-900 whitespace-normal break-words leading-snug">
+                        “{rawDef}” →
+                      </span>
                       <select
                         value={defectMap[rawDef] || ''}
                         onChange={(e) =>
                           setDefectMap({ ...defectMap, [rawDef]: Number(e.target.value) })
                         }
-                        className="bg-white border border-blue-300 rounded-lg px-2.5 py-1.5 font-semibold text-slate-900"
+                        className="w-full min-w-0 bg-white border border-blue-300 rounded-lg px-2.5 py-2 md:py-1.5 font-semibold text-slate-900"
                       >
                         {defectTypes.map((d) => (
                           <option key={d.id} value={d.id}>

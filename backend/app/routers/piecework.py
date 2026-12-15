@@ -1,7 +1,7 @@
 from datetime import UTC, date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 import io
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 import openpyxl
@@ -11,7 +11,14 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.database import get_db
+from app.errors import (
+    PIECEWORK_DUPLICATE_SERIAL,
+    PIECEWORK_KCS_REQUIRED,
+    PIECEWORK_UNIT_PRICE_REQUIRED,
+    GuidedHTTPException,
+)
 from app.models import (
+    AuditLog,
     DailyReport,
     PieceworkClaimSheet,
     PieceworkEntry,
@@ -26,6 +33,8 @@ from app.schemas import (
     BM0403PieceworkSuggestionOut,
     DefectTypeOut,
     PieceworkBatchCreateRequest,
+    PieceworkBatchReviewIn,
+    PieceworkBatchReviewOut,
     PieceworkClaimSheetCreate,
     PieceworkClaimSheetOut,
     PieceworkClaimSheetSummaryStats,
@@ -35,10 +44,12 @@ from app.schemas import (
     PieceworkEntryUpdate,
     PieceworkKcsVerifyRequest,
     PieceworkSheetActionRequest,
+    PieceworkSheetHistoryItemOut,
     ProductOut,
     WorkshopBrief,
 )
 from app.security import get_current_user, require_permission
+from app.services.required_text import MIN_REASON_LENGTH
 from app.services.audit import record_audit_log
 
 router = APIRouter(prefix="/api/piecework", tags=["piecework-claims"])
@@ -109,6 +120,11 @@ def _resolve_workshop_scope(user: User, requested_workshop_id: int | None) -> in
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Tài khoản phân xưởng chưa được gán đơn vị.",
+            )
+        if user.workshop_unit is None or user.workshop_unit.code not in ELIGIBLE_WORKSHOP_CODES:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Phân xưởng của bạn không thuộc nhóm kê khai lương phát sinh.",
             )
         if (
             requested_workshop_id is not None
@@ -294,12 +310,13 @@ def _check_duplicate_piece_serial(
         stmt = stmt.where(PieceworkEntry.id != exclude_entry_id)
     dup = db.scalar(stmt)
     if dup is not None:
-        raise HTTPException(
+        raise GuidedHTTPException(
             status_code=400,
             detail=(
                 f"Mã số phôi '{serial_code.strip()}' đã được kê khai hủy trước đó "
                 f"(Ngày {dup.entry_date.isoformat()}). Không thể kê khai trùng lặp."
             ),
+            code=PIECEWORK_DUPLICATE_SERIAL,
         )
 
 
@@ -343,9 +360,10 @@ def _validate_entry_fields_for_kcs_or_submit(
         if require_unit_price and (
             entry.unit_price_vnd is None or entry.unit_price_vnd < 0
         ):
-            raise HTTPException(
+            raise GuidedHTTPException(
                 status_code=400,
                 detail=f"Phôi '{entry.piece_serial_code}' ({prod_name}): Chưa nhập Đơn giá (VNĐ/kg) trước khi trình duyệt.",
+                code=PIECEWORK_UNIT_PRICE_REQUIRED,
             )
     elif entry.item_type == "REWORK":
         if entry.quantity is None or entry.quantity <= 0:
@@ -700,28 +718,57 @@ def create_piecework_entries_batch(
 
         if itype == "SCRAP":
             serial_clean = (item.piece_serial_code or "").strip() or None
-            if serial_clean:
-                upper_s = serial_clean.upper()
-                if upper_s in seen_batch_serials:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Mã số phôi '{serial_clean}' bị lặp lại trong cùng lần lưu.",
-                    )
-                seen_batch_serials.add(upper_s)
-                _check_duplicate_piece_serial(db, serial_clean)
+            if serial_clean is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Dòng #{idx}: Bắt buộc nhập Mã số phôi cho hàng hủy (không được để trống).",
+                )
+            upper_s = serial_clean.upper()
+            if upper_s in seen_batch_serials:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Mã số phôi '{serial_clean}' bị lặp lại trong cùng lần lưu.",
+                )
+            seen_batch_serials.add(upper_s)
+            _check_duplicate_piece_serial(db, serial_clean)
 
             weight_val = (
                 item.weight_kg
                 if item.weight_kg is not None
                 else prod.weight_per_piece_kg
             )
+            if weight_val is None or weight_val <= 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Dòng #{idx}: Khối lượng phôi (kg) phải lớn hơn 0.",
+                )
             pct_val = item.stage_completion_pct
+            if pct_val is None or pct_val <= 0 or pct_val > 100:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Dòng #{idx}: % Công đoạn phải lớn hơn 0 và tối đa 100%.",
+                )
             uprice_val = item.unit_price_vnd
+            if uprice_val is not None and uprice_val < 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Dòng #{idx}: Đơn giá (VNĐ/kg) không được âm.",
+                )
             amount_val = calc_scrap_amount_vnd(weight_val, pct_val, uprice_val)
             qty_val = 1
         else:
-            qty_val = max(1, int(item.quantity or 1))
+            if item.quantity is None or item.quantity < 1:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Dòng #{idx}: Số lượng chi tiết phải >= 1.",
+                )
+            qty_val = int(item.quantity)
             hours_val = item.rework_hours
+            if hours_val is None or hours_val <= 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Dòng #{idx}: Thời gian xử lý (giờ công) phải lớn hơn 0.",
+                )
 
         default_dest = (
             (item.handover_destination or "").strip()
@@ -795,8 +842,29 @@ def update_piecework_entry(
         )
 
     fields_set = payload.model_fields_set
+    is_in_returned_sheet = (
+        entry.claim_sheet is not None and entry.claim_sheet.status == "RETURNED"
+    )
+    changed_tech: list[str] = []
+    was_kcs_verified = bool(entry.kcs_verified)
+    before_snap: dict[str, Any] = {
+        "entry_date": entry.entry_date.isoformat(),
+        "product_id": entry.product_id,
+        "cause_text": entry.cause_text,
+        "handover_destination": entry.handover_destination,
+        "piece_serial_code": entry.piece_serial_code,
+        "weight_kg": entry.weight_kg,
+        "stage_completion_pct": entry.stage_completion_pct,
+        "unit_price_vnd": entry.unit_price_vnd,
+        "amount_vnd": entry.amount_vnd,
+        "quantity": entry.quantity,
+        "rework_hours": entry.rework_hours,
+        "workshop_preparer_name": entry.workshop_preparer_name,
+        "note": entry.note,
+    }
 
-    # Nếu KCS đã xác nhận hiện trường: khóa các thông số kỹ thuật, chỉ cho cập nhật Đơn giá / Người lập / Ghi chú
+    # Nếu KCS đã xác nhận hiện trường: khóa thông số kỹ thuật trên sổ/phiếu nháp;
+    # chỉ cho phép sửa kỹ thuật khi phiếu đã bị KSCL/GĐKT trả lại (RETURNED) và tự động đặt lại cờ chờ KCS xác nhận lại.
     if entry.kcs_verified:
         tech_fields = {
             "entry_date",
@@ -810,7 +878,6 @@ def update_piecework_entry(
             "quantity",
             "rework_hours",
         }
-        changed_tech: list[str] = []
         for tf in tech_fields & fields_set:
             incoming = getattr(payload, tf)
             current = getattr(entry, tf)
@@ -820,7 +887,7 @@ def update_piecework_entry(
                 )
             if incoming != current:
                 changed_tech.append(tf)
-        if changed_tech:
+        if changed_tech and not is_in_returned_sheet:
             raise HTTPException(
                 status_code=400,
                 detail=(
@@ -828,7 +895,8 @@ def update_piecework_entry(
                     "(chỉ được cập nhật Đơn giá hoặc Ghi chú). Nếu cần sửa kỹ thuật, đề nghị KCS mở xác nhận."
                 ),
             )
-    else:
+
+    if not entry.kcs_verified or is_in_returned_sheet:
         if "entry_date" in fields_set and payload.entry_date is not None:
             entry.entry_date = payload.entry_date
         if "product_id" in fields_set and payload.product_id is not None:
@@ -849,19 +917,58 @@ def update_piecework_entry(
         if entry.item_type == "SCRAP":
             if "piece_serial_code" in fields_set:
                 serial_clean = (payload.piece_serial_code or "").strip() or None
+                if serial_clean is None:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Mã số phôi hàng hủy không được để trống.",
+                    )
                 _check_duplicate_piece_serial(
                     db, serial_clean, exclude_entry_id=entry.id
                 )
                 entry.piece_serial_code = serial_clean
             if "weight_kg" in fields_set:
+                if payload.weight_kg is None or payload.weight_kg <= 0:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Khối lượng phôi (kg) phải lớn hơn 0.",
+                    )
                 entry.weight_kg = payload.weight_kg
             if "stage_completion_pct" in fields_set:
+                if (
+                    payload.stage_completion_pct is None
+                    or payload.stage_completion_pct <= 0
+                    or payload.stage_completion_pct > 100
+                ):
+                    raise HTTPException(
+                        status_code=400,
+                        detail="% Công đoạn phải lớn hơn 0 và tối đa 100%.",
+                    )
                 entry.stage_completion_pct = payload.stage_completion_pct
         else:
-            if "quantity" in fields_set and payload.quantity is not None:
-                entry.quantity = max(1, int(payload.quantity))
+            if "quantity" in fields_set:
+                if payload.quantity is None or payload.quantity < 1:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Số lượng chi tiết phải >= 1.",
+                    )
+                entry.quantity = int(payload.quantity)
             if "rework_hours" in fields_set:
+                if payload.rework_hours is None or payload.rework_hours <= 0:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Thời gian xử lý (giờ công) phải lớn hơn 0.",
+                    )
                 entry.rework_hours = payload.rework_hours
+
+        did_reset_kcs = bool(
+            was_kcs_verified and changed_tech and entry.claim_sheet is not None
+        )
+        if did_reset_kcs:
+            entry.kcs_verified = False
+            entry.kcs_verified_by = None
+            entry.kcs_verified_at = None
+    else:
+        did_reset_kcs = False
 
     if entry.item_type == "SCRAP":
         if "unit_price_vnd" in fields_set:
@@ -876,6 +983,64 @@ def update_piecework_entry(
         )
     if "note" in fields_set:
         entry.note = (payload.note or "").strip() or None
+
+    after_snap: dict[str, Any] = {
+        "entry_date": entry.entry_date.isoformat(),
+        "product_id": entry.product_id,
+        "cause_text": entry.cause_text,
+        "handover_destination": entry.handover_destination,
+        "piece_serial_code": entry.piece_serial_code,
+        "weight_kg": entry.weight_kg,
+        "stage_completion_pct": entry.stage_completion_pct,
+        "unit_price_vnd": entry.unit_price_vnd,
+        "amount_vnd": entry.amount_vnd,
+        "quantity": entry.quantity,
+        "rework_hours": entry.rework_hours,
+        "workshop_preparer_name": entry.workshop_preparer_name,
+        "note": entry.note,
+    }
+    diff_before = {
+        k: before_snap[k] for k in before_snap if before_snap[k] != after_snap[k]
+    }
+    diff_after = {
+        k: after_snap[k] for k in after_snap if before_snap[k] != after_snap[k]
+    }
+    if diff_after or did_reset_kcs:
+        record_audit_log(
+            db,
+            entity_type="PieceworkEntry",
+            entity_id=entry.id,
+            action="EDIT_RETURNED_RESET_KCS" if did_reset_kcs else "UPDATE_ENTRY",
+            actor=user,
+            before_json=diff_before,
+            after_json={
+                **diff_after,
+                "changed_fields": sorted(diff_after.keys()),
+                "claim_sheet_code": entry.claim_sheet.code if entry.claim_sheet else None,
+            },
+        )
+        if entry.claim_sheet_id is not None:
+            record_audit_log(
+                db,
+                entity_type="PieceworkClaimSheet",
+                entity_id=entry.claim_sheet_id,
+                action="UPDATE_SHEET_ENTRY",
+                actor=user,
+                before_json=diff_before,
+                after_json={
+                    "entry_id": entry.id,
+                    "item_type": entry.item_type,
+                    "piece_serial_code": (
+                        entry.piece_serial_code or before_snap["piece_serial_code"]
+                    ),
+                    "product_name": entry.product.name if entry.product else None,
+                    "changes": {
+                        k: {"from": diff_before[k], "to": diff_after[k]}
+                        for k in diff_after
+                    },
+                    "reset_kcs": did_reset_kcs,
+                },
+            )
 
     db.commit()
     return _serialize_entry(_load_entry_full(db, entry.id))
@@ -938,7 +1103,8 @@ def verify_piecework_entries_by_kcs(
             status_code=404, detail="Một số dòng kê khai không tồn tại."
         )
 
-    verifier = (payload.verifier_name or "").strip() or user.full_name
+    # Tên người xác nhận/thẩm tra/duyệt luôn lấy từ tài khoản đang đăng nhập, không nhận từ client
+    verifier = user.full_name
     now = datetime.now(UTC)
 
     for ent in entries:
@@ -952,6 +1118,11 @@ def verify_piecework_entries_by_kcs(
                     f"Dòng #{ent.id} thuộc phiếu '{ent.claim_sheet.code}' "
                     f"đang ở trạng thái {ent.claim_sheet.status}, không thể đổi xác nhận KCS."
                 ),
+            )
+        if payload.verified and ent.created_by == user.email:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Dòng #{ent.id} do chính tài khoản này kê khai, không thể tự xác nhận KCS.",
             )
         if payload.verified:
             _validate_entry_fields_for_kcs_or_submit(ent, require_unit_price=False)
@@ -975,6 +1146,23 @@ def verify_piecework_entries_by_kcs(
             "entry_ids": [e.id for e in entries],
         },
     )
+    sheet_entry_groups: dict[int, list[int]] = {}
+    for ent in entries:
+        if ent.claim_sheet_id is not None:
+            sheet_entry_groups.setdefault(ent.claim_sheet_id, []).append(ent.id)
+    for sid, eids in sheet_entry_groups.items():
+        record_audit_log(
+            db,
+            entity_type="PieceworkClaimSheet",
+            entity_id=sid,
+            action="KCS_VERIFY_ENTRIES" if payload.verified else "KCS_UNVERIFY_ENTRIES",
+            actor=user,
+            after_json={
+                "verifier": verifier,
+                "entry_ids": eids,
+                "count": len(eids),
+            },
+        )
     db.commit()
 
     refreshed = db.scalars(
@@ -1036,6 +1224,191 @@ def list_piecework_claim_sheets(
     return [_serialize_sheet(s) for s in sheets]
 
 
+def _ensure_independent_reviewer(
+    db: Session,
+    *,
+    sheet: PieceworkClaimSheet,
+    user: User,
+    stage: Literal["kscl", "director"],
+) -> None:
+    """Không ai được thẩm tra hoặc duyệt phiếu do chính tài khoản mình lập; người duyệt cuối còn
+    không được là người đã xác nhận KCS hoặc thẩm tra phiếu đó."""
+
+    def _reject(reason: str) -> None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"Phiếu '{sheet.code}': tài khoản này đã {reason} nên không được "
+                + ("thẩm tra." if stage == "kscl" else "phê duyệt cuối.")
+                + " Cần một tài khoản khác thực hiện."
+            ),
+        )
+
+    if any(ent.created_by == user.email for ent in sheet.entries):
+        _reject("kê khai dòng trong phiếu")
+    # Dựa vào nhật ký theo ID tài khoản: vẫn đúng khi tài khoản đổi email hoặc đổi tên
+    actions = set(
+        db.scalars(
+            select(AuditLog.action).where(
+                AuditLog.entity_type == "PieceworkClaimSheet",
+                AuditLog.entity_id == str(sheet.id),
+                AuditLog.actor_user_id == user.id,
+            )
+        ).all()
+    )
+    if sheet.created_by == user.email or actions & {
+        "CREATE",
+        "UPDATE",
+        "UPDATE_SHEET_ENTRY",
+        "SUBMIT_TO_KSCL",
+    }:
+        _reject("lập phiếu")
+    if stage == "kscl":
+        return
+    if "KSCL_APPROVE" in actions:
+        _reject("thẩm tra phiếu")
+
+    entry_ids = {ent.id for ent in sheet.entries}
+    kcs_logs = db.scalars(
+        select(AuditLog.after_json).where(
+            AuditLog.entity_type == "PieceworkEntry",
+            AuditLog.action == "KCS_VERIFY",
+            AuditLog.actor_user_id == user.id,
+        )
+    ).all()
+    if any(entry_ids & set((log or {}).get("entry_ids", [])) for log in kcs_logs):
+        _reject("xác nhận KCS cho phiếu")
+
+
+def _execute_batch_sheet_review(
+    db: Session,
+    *,
+    payload: PieceworkBatchReviewIn,
+    user: User,
+    stage: Literal["kscl", "director"],
+) -> PieceworkBatchReviewOut:
+    """Validate and update a batch of piecework claim sheets in one atomic transaction."""
+    note_clean = (payload.note or "").strip() or None
+    if payload.decision == "return" and len(note_clean or "") < MIN_REASON_LENGTH:
+        msg = (
+            "Vui lòng nhập lý do trả lại để phân xưởng chỉnh sửa (tối thiểu 5 ký tự)."
+            if stage == "kscl"
+            else "Vui lòng nhập lý do trả lại phiếu để phân xưởng / KSCL rà soát (tối thiểu 5 ký tự)."
+        )
+        raise HTTPException(status_code=400, detail=msg)
+
+    unique_ids = list(dict.fromkeys(payload.sheet_ids))
+    loaded = db.scalars(
+        select(PieceworkClaimSheet)
+        .options(*_sheet_load_options())
+        .where(PieceworkClaimSheet.id.in_(unique_ids))
+    ).all()
+    sheets_by_id = {s.id: s for s in loaded}
+    missing_ids = [sid for sid in unique_ids if sid not in sheets_by_id]
+    if missing_ids:
+        raise HTTPException(
+            status_code=404,
+            detail=(
+                "Không tìm thấy Phiếu bổ sung lương khoán: "
+                + ", ".join(f"#{sid}" for sid in missing_ids)
+                + "."
+            ),
+        )
+
+    expected_status = "PENDING_KSCL" if stage == "kscl" else "PENDING_TECH_DIRECTOR"
+    ordered_sheets = [sheets_by_id[sid] for sid in unique_ids]
+    for sheet in ordered_sheets:
+        if sheet.status != expected_status:
+            detail = (
+                f"Phiếu '{sheet.code}' đang ở trạng thái {sheet.status}, không ở bước chờ Phòng KSCL thẩm tra."
+                if stage == "kscl"
+                else f"Phiếu '{sheet.code}' đang ở trạng thái {sheet.status}, chưa ở bước chờ GĐKT phê duyệt."
+            )
+            raise HTTPException(status_code=400, detail=detail)
+        if payload.decision == "approve":
+            _ensure_independent_reviewer(db, sheet=sheet, user=user, stage=stage)
+
+    actor_display = user.full_name
+    now = datetime.now(UTC)
+
+    try:
+        for sheet in ordered_sheets:
+            if stage == "kscl":
+                if payload.decision == "approve":
+                    sheet.status = "PENDING_TECH_DIRECTOR"
+                    sheet.kscl_verified_by = actor_display
+                    sheet.kscl_verified_at = now
+                    sheet.kscl_note = note_clean
+                    action_tag = "KSCL_APPROVE"
+                else:
+                    sheet.status = "RETURNED"
+                    sheet.kscl_note = note_clean
+                    sheet.approval_note = f"[KSCL trả lại] {note_clean}"
+                    action_tag = "KSCL_RETURN"
+                after_actor_key = "kscl_verified_by"
+            else:
+                if payload.decision == "approve":
+                    sheet.status = "APPROVED"
+                    sheet.approved_by = actor_display
+                    sheet.approved_at = now
+                    sheet.approval_note = note_clean
+                    action_tag = "TECH_DIRECTOR_APPROVE"
+                else:
+                    sheet.status = "RETURNED"
+                    sheet.kscl_verified_by = None
+                    sheet.kscl_verified_at = None
+                    sheet.approval_note = f"[GĐKT trả lại] {note_clean}"
+                    action_tag = "TECH_DIRECTOR_RETURN"
+                after_actor_key = "approved_by"
+
+            record_audit_log(
+                db,
+                entity_type="PieceworkClaimSheet",
+                entity_id=sheet.id,
+                action=action_tag,
+                actor=user,
+                before_json={"status": expected_status},
+                after_json={
+                    "status": sheet.status,
+                    after_actor_key: actor_display,
+                    "note": note_clean,
+                },
+            )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    refreshed = db.scalars(
+        select(PieceworkClaimSheet)
+        .options(*_sheet_load_options())
+        .where(PieceworkClaimSheet.id.in_(unique_ids))
+    ).all()
+    refreshed_by_id = {s.id: s for s in refreshed}
+    out_sheets = [_serialize_sheet(refreshed_by_id[sid]) for sid in unique_ids]
+    return PieceworkBatchReviewOut(updated_count=len(out_sheets), sheets=out_sheets)
+
+
+@router.post("/sheets/batch-kscl-review", response_model=PieceworkBatchReviewOut)
+def batch_kscl_review_piecework_claim_sheets(
+    payload: PieceworkBatchReviewIn,
+    user: Annotated[User, Depends(require_permission("piecework.verify_kscl"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> PieceworkBatchReviewOut:
+    return _execute_batch_sheet_review(db, payload=payload, user=user, stage="kscl")
+
+
+@router.post("/sheets/batch-director-decision", response_model=PieceworkBatchReviewOut)
+def batch_director_decide_piecework_claim_sheets(
+    payload: PieceworkBatchReviewIn,
+    user: Annotated[
+        User, Depends(require_permission("piecework.approve_tech_director"))
+    ],
+    db: Annotated[Session, Depends(get_db)],
+) -> PieceworkBatchReviewOut:
+    return _execute_batch_sheet_review(db, payload=payload, user=user, stage="director")
+
+
 @router.get("/sheets/{sheet_id}", response_model=PieceworkClaimSheetOut)
 def get_piecework_claim_sheet(
     sheet_id: int,
@@ -1045,6 +1418,53 @@ def get_piecework_claim_sheet(
     sheet = _load_sheet_full(db, sheet_id)
     _resolve_workshop_scope(user, sheet.workshop_unit_id)
     return _serialize_sheet(sheet)
+
+
+@router.get(
+    "/sheets/{sheet_id}/history",
+    response_model=list[PieceworkSheetHistoryItemOut],
+)
+def get_piecework_claim_sheet_history(
+    sheet_id: int,
+    user: Annotated[User, Depends(require_permission("piecework.view"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[PieceworkSheetHistoryItemOut]:
+    sheet = _load_sheet_full(db, sheet_id)
+    _resolve_workshop_scope(user, sheet.workshop_unit_id)
+
+    logs = list(
+        db.scalars(
+            select(AuditLog)
+            .where(
+                AuditLog.entity_type == "PieceworkClaimSheet",
+                AuditLog.entity_id == str(sheet.id),
+            )
+            .order_by(AuditLog.id.desc())
+            .limit(100)
+        ).all()
+    )
+    user_ids = {log.actor_user_id for log in logs if log.actor_user_id is not None}
+    actor_names: dict[int, str] = {}
+    if user_ids:
+        for u in db.scalars(select(User).where(User.id.in_(user_ids))).all():
+            actor_names[u.id] = u.full_name
+
+    return [
+        PieceworkSheetHistoryItemOut(
+            id=log.id,
+            action=log.action,
+            actor_email=log.actor_email,
+            actor_name=(
+                actor_names.get(log.actor_user_id)
+                if log.actor_user_id is not None
+                else None
+            ),
+            before_json=log.before_json,
+            after_json=log.after_json,
+            created_at=log.created_at,
+        )
+        for log in logs
+    ]
 
 
 @router.post(
@@ -1090,12 +1510,13 @@ def create_piecework_claim_sheet(
                 detail=f"Dòng #{ent.id} đã nằm trong phiếu khác.",
             )
         if not ent.kcs_verified:
-            raise HTTPException(
+            raise GuidedHTTPException(
                 status_code=400,
                 detail=(
                     f"Dòng '{ent.product.name}' (ngày {ent.entry_date}) chưa được KCS xác nhận hiện trường. "
                     "Chỉ gom các dòng đã có KCS xác nhận."
                 ),
+                code=PIECEWORK_KCS_REQUIRED,
             )
 
     code = _generate_sheet_code(db, ws, payload.period_end)
@@ -1153,6 +1574,15 @@ def update_piecework_claim_sheet(
         )
 
     fields_set = payload.model_fields_set
+    before_entry_ids = sorted(e.id for e in sheet.entries)
+    before_sheet: dict[str, Any] = {
+        "title": sheet.title,
+        "period_start": sheet.period_start.isoformat(),
+        "period_end": sheet.period_end.isoformat(),
+        "prepared_by": sheet.prepared_by,
+        "notes": sheet.notes,
+        "entry_ids": before_entry_ids,
+    }
     if "title" in fields_set and payload.title is not None:
         sheet.title = payload.title.strip() or sheet.title
     if "period_start" in fields_set and payload.period_start is not None:
@@ -1168,6 +1598,7 @@ def update_piecework_claim_sheet(
     if "notes" in fields_set:
         sheet.notes = (payload.notes or "").strip() or None
 
+    after_entry_ids = before_entry_ids
     if "entry_ids" in fields_set and payload.entry_ids is not None:
         if not payload.entry_ids:
             raise HTTPException(
@@ -1194,10 +1625,11 @@ def update_piecework_claim_sheet(
                     status_code=400,
                     detail=f"Dòng #{ent.id} đã thuộc một phiếu khác.",
                 )
-            if not ent.kcs_verified:
-                raise HTTPException(
+            if ent.claim_sheet_id != sheet.id and not ent.kcs_verified:
+                raise GuidedHTTPException(
                     status_code=400,
                     detail=f"Dòng #{ent.id} chưa được KCS xác nhận hiện trường.",
+                    code=PIECEWORK_KCS_REQUIRED,
                 )
 
         for old_ent in list(sheet.entries):
@@ -1205,6 +1637,32 @@ def update_piecework_claim_sheet(
                 old_ent.claim_sheet_id = None
         for ent in new_entries:
             ent.claim_sheet_id = sheet.id
+        after_entry_ids = sorted(target_ids)
+
+    after_sheet: dict[str, Any] = {
+        "title": sheet.title,
+        "period_start": sheet.period_start.isoformat(),
+        "period_end": sheet.period_end.isoformat(),
+        "prepared_by": sheet.prepared_by,
+        "notes": sheet.notes,
+        "entry_ids": after_entry_ids,
+    }
+    diff_before = {
+        k: before_sheet[k] for k in before_sheet if before_sheet[k] != after_sheet[k]
+    }
+    diff_after = {
+        k: after_sheet[k] for k in after_sheet if before_sheet[k] != after_sheet[k]
+    }
+    if diff_after:
+        record_audit_log(
+            db,
+            entity_type="PieceworkClaimSheet",
+            entity_id=sheet.id,
+            action="UPDATE",
+            actor=user,
+            before_json=diff_before,
+            after_json=diff_after,
+        )
 
     db.commit()
     return _serialize_sheet(_load_sheet_full(db, sheet.id))
@@ -1263,9 +1721,10 @@ def submit_piecework_claim_sheet(
 
     for ent in sheet.entries:
         if not ent.kcs_verified:
-            raise HTTPException(
+            raise GuidedHTTPException(
                 status_code=400,
                 detail=f"Dòng '{ent.product.name}' (ngày {ent.entry_date}) chưa được KCS xác nhận.",
+                code=PIECEWORK_KCS_REQUIRED,
             )
         _validate_entry_fields_for_kcs_or_submit(ent, require_unit_price=True)
         if ent.item_type == "SCRAP":
@@ -1278,6 +1737,10 @@ def submit_piecework_claim_sheet(
         sheet.prepared_by = payload.actor_name.strip()
     sheet.status = "PENDING_KSCL"
     sheet.submitted_at = datetime.now(UTC)
+    sheet.kscl_verified_by = None
+    sheet.kscl_verified_at = None
+    sheet.approved_by = None
+    sheet.approved_at = None
 
     record_audit_log(
         db,
@@ -1307,21 +1770,22 @@ def kscl_review_piecework_claim_sheet(
             detail=f"Phiếu đang ở trạng thái {sheet.status}, không ở bước chờ Phòng KSCL thẩm tra.",
         )
 
-    reviewer_name = (payload.actor_name or "").strip() or user.full_name
+    reviewer_name = user.full_name
     note_clean = (payload.note or "").strip() or None
     now = datetime.now(UTC)
 
     if decision == "approve":
+        _ensure_independent_reviewer(db, sheet=sheet, user=user, stage="kscl")
         sheet.status = "PENDING_TECH_DIRECTOR"
         sheet.kscl_verified_by = reviewer_name
         sheet.kscl_verified_at = now
         sheet.kscl_note = note_clean
         action_tag = "KSCL_APPROVE"
     else:
-        if not note_clean:
+        if len(note_clean or "") < MIN_REASON_LENGTH:
             raise HTTPException(
                 status_code=400,
-                detail="Vui lòng ghi rõ lý do trả lại để phân xưởng chỉnh sửa.",
+                detail="Vui lòng ghi rõ lý do trả lại để phân xưởng chỉnh sửa (tối thiểu 5 ký tự).",
             )
         sheet.status = "RETURNED"
         sheet.kscl_note = note_clean
@@ -1364,23 +1828,26 @@ def director_decide_piecework_claim_sheet(
             detail=f"Phiếu đang ở trạng thái {sheet.status}, chưa ở bước chờ GĐKT phê duyệt.",
         )
 
-    approver_name = (payload.actor_name or "").strip() or user.full_name
+    approver_name = user.full_name
     note_clean = (payload.note or "").strip() or None
     now = datetime.now(UTC)
 
     if decision == "approve":
+        _ensure_independent_reviewer(db, sheet=sheet, user=user, stage="director")
         sheet.status = "APPROVED"
         sheet.approved_by = approver_name
         sheet.approved_at = now
         sheet.approval_note = note_clean
         action_tag = "TECH_DIRECTOR_APPROVE"
     else:
-        if not note_clean:
+        if len(note_clean or "") < MIN_REASON_LENGTH:
             raise HTTPException(
                 status_code=400,
-                detail="Vui lòng nhập lý do trả lại phiếu để phân xưởng / KSCL rà soát.",
+                detail="Vui lòng nhập lý do trả lại phiếu để phân xưởng / KSCL rà soát (tối thiểu 5 ký tự).",
             )
         sheet.status = "RETURNED"
+        sheet.kscl_verified_by = None
+        sheet.kscl_verified_at = None
         sheet.approval_note = f"[GĐKT trả lại] {note_clean}"
         action_tag = "TECH_DIRECTOR_RETURN"
 

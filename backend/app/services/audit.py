@@ -15,9 +15,13 @@ def record_audit_log(
     before_json: dict[str, Any] | None = None,
     after_json: dict[str, Any] | None = None,
 ) -> AuditLog:
+    # Thao tác hàng loạt ghép nhiều mã vào một ô 64 ký tự; danh sách đầy đủ nằm ở after_json
+    entity_ref = str(entity_id)
+    if len(entity_ref) > 64:
+        entity_ref = entity_ref[:63].rsplit(",", 1)[0] + "…"
     entry = AuditLog(
         entity_type=entity_type,
-        entity_id=str(entity_id),
+        entity_id=entity_ref,
         action=action,
         actor_user_id=actor.id if actor else None,
         actor_email=actor_email_override or (actor.email if actor else "system"),

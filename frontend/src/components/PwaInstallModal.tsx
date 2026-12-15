@@ -128,16 +128,16 @@ export const PwaInstallModal: React.FC<PwaInstallModalProps> = ({
       onClick={onClose}
     >
       <div
-        className={`w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl border shadow-2xl overflow-hidden max-h-[90dvh] flex flex-col ${surfaceCls}`}
+        className={`w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl border shadow-2xl overflow-hidden max-h-[92dvh] flex flex-col ${surfaceCls}`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div
-          className={`px-5 py-4 border-b flex items-center justify-between gap-3 ${
+          className={`shrink-0 px-4 sm:px-5 py-3.5 sm:py-4 border-b flex items-start justify-between gap-3 ${
             isDark ? 'border-slate-800 bg-[#161D2C]' : 'border-[#EAECF0] bg-[#F8F9FB]'
           }`}
         >
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
             <img
               src="/pwa-192x192.png"
               alt="Biểu tượng VICO QMS"
@@ -146,11 +146,11 @@ export const PwaInstallModal: React.FC<PwaInstallModalProps> = ({
             <div className="min-w-0">
               <h2
                 id="pwa-install-modal-title"
-                className="text-sm sm:text-base font-bold truncate"
+                className="text-sm sm:text-base font-bold whitespace-normal break-words leading-snug"
               >
                 Cài đặt Ứng dụng VICO QMS
               </h2>
-              <p className={`text-xs truncate ${mutedTextCls}`}>
+              <p className={`text-xs whitespace-normal break-words leading-snug mt-0.5 ${mutedTextCls}`}>
                 Mở nhanh toàn màn hình trên PC, Android, iPhone &amp; iPad
               </p>
             </div>
@@ -158,8 +158,9 @@ export const PwaInstallModal: React.FC<PwaInstallModalProps> = ({
           <button
             type="button"
             onClick={onClose}
+            title="Đóng"
             aria-label="Đóng hộp thoại cài đặt"
-            className={`w-8 h-8 rounded-lg inline-flex items-center justify-center transition-colors ${
+            className={`min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center shrink-0 transition-colors ${
               isDark
                 ? 'text-slate-400 hover:bg-slate-800 hover:text-white'
                 : 'text-[#667085] hover:bg-[#EAECF0] hover:text-[#101828]'
@@ -171,7 +172,7 @@ export const PwaInstallModal: React.FC<PwaInstallModalProps> = ({
 
         {/* Platform Tabs */}
         <div
-          className={`px-5 pt-3 border-b flex items-center gap-4 overflow-x-auto no-scrollbar ${
+          className={`shrink-0 px-4 sm:px-5 pt-3 border-b flex items-center gap-4 overflow-x-auto no-scrollbar ${
             isDark ? 'border-slate-800' : 'border-[#EAECF0]'
           }`}
         >
@@ -198,7 +199,7 @@ export const PwaInstallModal: React.FC<PwaInstallModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="p-5 space-y-4 overflow-y-auto text-[13px]">
+        <div className="flex-1 min-h-0 p-4 sm:p-5 space-y-4 overflow-y-auto text-[13px]">
           {canPromptNative && (tab === 'android' || tab === 'desktop') && (
             <button
               type="button"
@@ -408,14 +409,14 @@ export const PwaInstallModal: React.FC<PwaInstallModalProps> = ({
 
         {/* Footer */}
         <div
-          className={`px-5 py-3 border-t flex justify-end pb-[max(0.75rem,env(safe-area-inset-bottom))] ${
+          className={`shrink-0 px-4 sm:px-5 py-3 border-t flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] ${
             isDark ? 'border-slate-800 bg-[#161D2C]' : 'border-[#EAECF0] bg-[#F8F9FB]'
           }`}
         >
           <button
             type="button"
             onClick={onClose}
-            className="h-9 px-4 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white text-xs font-semibold transition-colors"
+            className="min-h-[44px] sm:min-h-0 sm:h-9 w-full sm:w-auto px-4 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white text-xs font-semibold transition-colors"
           >
             Đã hiểu
           </button>

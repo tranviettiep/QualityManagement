@@ -44,7 +44,7 @@ from app.schemas import (
     LfcOfflineBatchSyncOut,
     LfcSyncBm0402ResultOut,
 )
-from app.security import require_any_permission
+from app.security import require_permission
 from app.services.audit import record_audit_log
 from app.services.bm0402_service import (
     effective_requirements,
@@ -101,7 +101,7 @@ def _load_plan_full(db: Session, plan_id: int) -> CastingPlan:
 async def preview_casting_plan(
     file: Annotated[UploadFile, File(...)],
     actor: Annotated[
-        User, Depends(require_any_permission("lfc_ops.operate", "reports.create_edit_own_24h"))
+        User, Depends(require_permission("lfc_ops.operate"))
     ],
     db: Annotated[Session, Depends(get_db)],
     sheet_name: Annotated[str | None, Form()] = None,
@@ -123,7 +123,7 @@ async def preview_casting_plan(
 def commit_casting_plan_endpoint(
     payload: CastingPlanCommitIn,
     actor: Annotated[
-        User, Depends(require_any_permission("lfc_ops.operate", "reports.create_edit_own_24h"))
+        User, Depends(require_permission("lfc_ops.operate"))
     ],
     db: Annotated[Session, Depends(get_db)],
 ) -> CastingPlanOut:
@@ -155,9 +155,9 @@ def commit_casting_plan_endpoint(
 
 @router.get("/plans", response_model=list[CastingPlanOut])
 def list_casting_plans(
-    _: Annotated[
+    actor: Annotated[
         User,
-        Depends(require_any_permission("lfc_ops.view", "reports.view_all", "reports.view_own")),
+        Depends(require_permission("lfc_ops.view")),
     ],
     db: Annotated[Session, Depends(get_db)],
     plan_date: date | None = None,
@@ -165,6 +165,7 @@ def list_casting_plans(
     date_to: date | None = None,
     limit: int = Query(default=30, ge=1, le=200),
 ) -> list[CastingPlanOut]:
+    resolve_duc1_workshop(db, actor)
     stmt = (
         select(CastingPlan)
         .options(
@@ -197,21 +198,22 @@ def list_casting_plans(
 @router.get("/plans/{plan_id}", response_model=CastingPlanOut)
 def get_casting_plan_detail(
     plan_id: int,
-    _: Annotated[
+    actor: Annotated[
         User,
-        Depends(require_any_permission("lfc_ops.view", "reports.view_all", "reports.view_own")),
+        Depends(require_permission("lfc_ops.view")),
     ],
     db: Annotated[Session, Depends(get_db)],
 ) -> CastingPlanOut:
+    resolve_duc1_workshop(db, actor)
     return serialize_casting_plan(db, _load_plan_full(db, plan_id))
 
 
 # --- 2. Khâu Rung chèn (Xếp Thùng cát LFC) ---
 @router.get("/flasks", response_model=list[LfcFlaskOut])
 def list_lfc_flasks(
-    _: Annotated[
+    actor: Annotated[
         User,
-        Depends(require_any_permission("lfc_ops.view", "reports.view_all", "reports.view_own")),
+        Depends(require_permission("lfc_ops.view")),
     ],
     db: Annotated[Session, Depends(get_db)],
     report_date: date | None = None,
@@ -219,6 +221,7 @@ def list_lfc_flasks(
     status_filter: str | None = Query(default=None, alias="status"),
     limit: int = Query(default=100, ge=1, le=500),
 ) -> list[LfcFlaskOut]:
+    resolve_duc1_workshop(db, actor)
     stmt = (
         select(LfcFlask)
         .options(
@@ -254,7 +257,7 @@ def list_lfc_flasks(
 def create_lfc_flask_endpoint(
     payload: LfcFlaskCreateIn,
     actor: Annotated[
-        User, Depends(require_any_permission("lfc_ops.operate", "reports.create_edit_own_24h"))
+        User, Depends(require_permission("lfc_ops.operate"))
     ],
     db: Annotated[Session, Depends(get_db)],
 ) -> LfcFlaskOut:
@@ -272,7 +275,7 @@ def create_lfc_flask_endpoint(
 def bulk_assign_lfc_flasks_endpoint(
     payload: LfcFlaskBulkAssignIn,
     actor: Annotated[
-        User, Depends(require_any_permission("lfc_ops.operate", "reports.create_edit_own_24h"))
+        User, Depends(require_permission("lfc_ops.operate"))
     ],
     db: Annotated[Session, Depends(get_db)],
 ) -> list[LfcFlaskOut]:
@@ -285,12 +288,13 @@ def bulk_assign_lfc_flasks_endpoint(
 @router.get("/flasks/{flask_id}", response_model=LfcFlaskOut)
 def get_lfc_flask_detail(
     flask_id: int,
-    _: Annotated[
+    actor: Annotated[
         User,
-        Depends(require_any_permission("lfc_ops.view", "reports.view_all", "reports.view_own")),
+        Depends(require_permission("lfc_ops.view")),
     ],
     db: Annotated[Session, Depends(get_db)],
 ) -> LfcFlaskOut:
+    resolve_duc1_workshop(db, actor)
     return LfcFlaskOut.model_validate(load_flask_full(db, flask_id))
 
 
@@ -299,7 +303,7 @@ def update_lfc_flask_endpoint(
     flask_id: int,
     payload: LfcFlaskUpdateIn,
     actor: Annotated[
-        User, Depends(require_any_permission("lfc_ops.operate", "reports.create_edit_own_24h"))
+        User, Depends(require_permission("lfc_ops.operate"))
     ],
     db: Annotated[Session, Depends(get_db)],
 ) -> LfcFlaskOut:
@@ -314,7 +318,7 @@ def update_lfc_flask_status(
     flask_id: int,
     payload: LfcFlaskStatusIn,
     actor: Annotated[
-        User, Depends(require_any_permission("lfc_ops.operate", "reports.create_edit_own_24h"))
+        User, Depends(require_permission("lfc_ops.operate"))
     ],
     db: Annotated[Session, Depends(get_db)],
 ) -> LfcFlaskOut:
@@ -333,7 +337,7 @@ def update_lfc_flask_status(
 def delete_lfc_flask(
     flask_id: int,
     actor: Annotated[
-        User, Depends(require_any_permission("lfc_ops.operate", "reports.create_edit_own_24h"))
+        User, Depends(require_permission("lfc_ops.operate"))
     ],
     db: Annotated[Session, Depends(get_db)],
 ) -> dict[str, object]:
@@ -355,7 +359,7 @@ def start_cluster_pour_endpoint(
     cluster_id: int,
     payload: LfcClusterPourStartIn,
     actor: Annotated[
-        User, Depends(require_any_permission("lfc_ops.operate", "reports.create_edit_own_24h"))
+        User, Depends(require_permission("lfc_ops.operate"))
     ],
     db: Annotated[Session, Depends(get_db)],
 ) -> LfcFlaskOut:
@@ -370,7 +374,7 @@ def stop_cluster_pour_endpoint(
     cluster_id: int,
     payload: LfcClusterPourStopIn,
     actor: Annotated[
-        User, Depends(require_any_permission("lfc_ops.operate", "reports.create_edit_own_24h"))
+        User, Depends(require_permission("lfc_ops.operate"))
     ],
     db: Annotated[Session, Depends(get_db)],
 ) -> LfcFlaskOut:
@@ -385,7 +389,7 @@ def patch_cluster_endpoint(
     cluster_id: int,
     payload: LfcClusterPatchIn,
     actor: Annotated[
-        User, Depends(require_any_permission("lfc_ops.operate", "reports.create_edit_own_24h"))
+        User, Depends(require_permission("lfc_ops.operate"))
     ],
     db: Annotated[Session, Depends(get_db)],
 ) -> LfcFlaskOut:
@@ -399,7 +403,7 @@ def patch_cluster_endpoint(
 def sync_offline_events_endpoint(
     payload: LfcOfflineBatchSyncIn,
     actor: Annotated[
-        User, Depends(require_any_permission("lfc_ops.operate", "reports.create_edit_own_24h"))
+        User, Depends(require_permission("lfc_ops.operate"))
     ],
     db: Annotated[Session, Depends(get_db)],
 ) -> LfcOfflineBatchSyncOut:
@@ -414,7 +418,7 @@ def sync_offline_events_endpoint(
 def sync_flask_bm0402_endpoint(
     flask_id: int,
     actor: Annotated[
-        User, Depends(require_any_permission("lfc_ops.operate", "reports.create_edit_own_24h"))
+        User, Depends(require_permission("lfc_ops.operate"))
     ],
     db: Annotated[Session, Depends(get_db)],
 ) -> LfcSyncBm0402ResultOut:
@@ -430,7 +434,7 @@ def sync_flask_bm0402_endpoint(
 @router.post("/reports/sync-shift-bm0402", response_model=LfcSyncBm0402ResultOut)
 def sync_shift_flasks_to_bm0402(
     actor: Annotated[
-        User, Depends(require_any_permission("lfc_ops.operate", "reports.create_edit_own_24h"))
+        User, Depends(require_permission("lfc_ops.operate"))
     ],
     db: Annotated[Session, Depends(get_db)],
     report_date: date = Body(...),
@@ -483,7 +487,7 @@ def sync_shift_flasks_to_bm0402(
 def rematch_report_vacuum_endpoint(
     report_id: int,
     actor: Annotated[
-        User, Depends(require_any_permission("lfc_ops.operate", "reports.create_edit_own_24h"))
+        User, Depends(require_permission("lfc_ops.operate"))
     ],
     db: Annotated[Session, Depends(get_db)],
 ) -> LfcSyncBm0402ResultOut:

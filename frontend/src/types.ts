@@ -300,6 +300,8 @@ export interface BM0403ReportItem {
   submitted_at: string;
   unlocked_until: string | null;
   album_share_token: string;
+  album_expires_at: string;
+  album_photo_key: string;
   notes: string | null;
   created_by: string | null;
   created_at: string;
@@ -307,6 +309,12 @@ export interface BM0403ReportItem {
   is_editable_now: boolean;
   summary_stats: BM0403SummaryStats;
   lines: ReportLineItem[];
+}
+
+export interface AlbumLink {
+  album_share_token: string;
+  album_expires_at: string;
+  album_photo_key: string;
 }
 
 export interface PublicAlbumData {
@@ -341,7 +349,7 @@ export interface PublicAlbumData {
         original_filename: string;
         url: string;
         drive_web_link: string | null;
-        drive_file_ref: string;
+        drive_file_ref: string | null;
       }[];
     }[];
   }[];
@@ -592,7 +600,7 @@ export interface MeetingAgendaPayload {
     report_id: number;
     report_date: string;
     workshop_name: string;
-    album_share_token: string;
+    album_share_token: string | null;
     product_id: number;
     product_code: string;
     product_name: string;
@@ -1316,6 +1324,8 @@ export interface PieceworkEntryItem {
   weight_kg: number | null;
   stage_completion_pct: number | null;
   unit_price_vnd: number | null;
+  previous_unit_price_vnd?: number | null;
+  price_delta_pct?: number | null;
   amount_vnd: number | null;
   quantity: number;
   rework_hours: number | null;
@@ -1345,6 +1355,8 @@ export interface BM0403PieceworkSuggestionItem {
   defect_type: DefectTypeItem | null;
   suggested_cause_text: string;
   suggested_unit_price_vnd: number | null;
+  previous_unit_price_vnd?: number | null;
+  price_delta_pct?: number | null;
   attachments: AttachmentItem[];
 }
 
@@ -1380,6 +1392,28 @@ export interface PieceworkClaimSheetItem {
   updated_at: string;
   summary: PieceworkClaimSheetSummary;
   entries: PieceworkEntryItem[];
+}
+
+export interface PieceworkBatchReviewIn {
+  sheet_ids: number[];
+  decision: 'approve' | 'return';
+  actor_name?: string | null;
+  note?: string | null;
+}
+
+export interface PieceworkBatchReviewOut {
+  updated_count: number;
+  sheets: PieceworkClaimSheetItem[];
+}
+
+export interface PieceworkSheetHistoryItem {
+  id: number;
+  action: string;
+  actor_email: string | null;
+  actor_name: string | null;
+  before_json: Record<string, unknown> | null;
+  after_json: Record<string, unknown> | null;
+  created_at: string;
 }
 
 // ==============================================================================
@@ -1675,4 +1709,11 @@ export interface LfcSyncBm0402Result {
   synced_lines: number;
   skipped_unmapped_clusters: number;
   warnings: string[];
+}
+
+export interface LfcOfflineBatchSyncOut {
+  processed: number;
+  skipped_duplicates: number;
+  errors: string[];
+  failed_event_ids?: string[];
 }

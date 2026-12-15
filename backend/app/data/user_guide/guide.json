@@ -1,0 +1,5817 @@
+{
+ "title": "Hướng dẫn sử dụng VICO QMS",
+ "version": "v2.2",
+ "chapters": [
+  {
+   "no": 1,
+   "title": "GIỚI THIỆU CHUNG"
+  },
+  {
+   "no": 2,
+   "title": "THAO TÁC CHUNG CHO MỌI VAI TRÒ"
+  },
+  {
+   "no": 3,
+   "title": "BẢNG TỔNG HỢP PHÂN QUYỀN (TÍNH NĂNG × VAI TRÒ)"
+  },
+  {
+   "no": 4,
+   "title": "HƯỚNG DẪN DÀNH CHO VAI TRÒ PHÂN XƯỞNG (PHAN_XUONG)"
+  },
+  {
+   "no": 5,
+   "title": "HƯỚNG DẪN DÀNH CHO VAI TRÒ PHÒNG KSCL (KCS)"
+  },
+  {
+   "no": 6,
+   "title": "HƯỚNG DẪN DÀNH CHO CHUYÊN TRÁCH DỮ LIỆU NCCN"
+  },
+  {
+   "no": 7,
+   "title": "HƯỚNG DẪN DÀNH CHO VAI TRÒ KỸ SƯ NCCN / THƯ KÝ HỌP"
+  },
+  {
+   "no": 8,
+   "title": "HƯỚNG DẪN DÀNH CHO GIÁM ĐỐC KỸ THUẬT"
+  },
+  {
+   "no": 9,
+   "title": "HƯỚNG DẪN DÀNH CHO CHỦ TỊCH / BAN GIÁM ĐỐC"
+  },
+  {
+   "no": 10,
+   "title": "HƯỚNG DẪN DÀNH CHO VAI TRÒ ADMIN HỆ THỐNG"
+  },
+  {
+   "no": 11,
+   "title": "QUY TRÌNH NGHIỆP VỤ LIÊN VAI TRÒ"
+  },
+  {
+   "no": 12,
+   "title": "CÂU HỎI THƯỜNG GẶP (FAQ)"
+  },
+  {
+   "no": 13,
+   "title": "PHỤ LỤC"
+  }
+ ],
+ "errors": {
+  "REPORT_LOCKED_24H": {
+   "title": "Báo cáo đã khóa sau 24 giờ",
+   "cause": "Phiếu đã quá 24 giờ kể từ lúc gửi nên hệ thống tự khóa.",
+   "fix": "Báo Chuyên trách Dữ liệu NCCN hoặc Admin bấm **Mở khóa 24h** trong Sổ Báo cáo Chất lượng, sau đó bạn sửa lại phiếu.",
+   "articles": [
+    "6.6",
+    "4.4",
+    "4.6",
+    "12.0"
+   ]
+  },
+  "REPORT_SHIFT_EXISTS": {
+   "title": "Ca này đã có báo cáo",
+   "cause": "Mỗi phân xưởng chỉ có một phiếu cho mỗi ngày và ca; phiếu đó đã được tạo trước.",
+   "fix": "Mở **Sổ Báo cáo Chất lượng**, tìm phiếu của ngày và ca đó rồi bấm **Sửa**. Nếu chọn nhầm ca, đổi lại ca rồi lưu.",
+   "articles": [
+    "4.4",
+    "4.6",
+    "5.3"
+   ]
+  },
+  "DEFECT_QTY_EXCEEDS": {
+   "title": "Số lỗi lớn hơn số đã đánh giá",
+   "cause": "Tổng SL Hỏng, hoặc SL Xử lý cộng SL Hỏng, vượt quá SL Đánh giá của sản phẩm.",
+   "fix": "Kiểm tra lại **SL đánh giá** và số lượng ở từng dòng lỗi của sản phẩm đó.",
+   "articles": [
+    "4.5",
+    "12.0"
+   ]
+  },
+  "VACUUM_PRESSURE_RANGE": {
+   "title": "Áp suất chân không sai đơn vị",
+   "cause": "Giá trị lớn hơn 1,033 kg/cm², thường do nhập theo kPa hoặc thiếu dấu thập phân.",
+   "fix": "Nhập theo kg/cm², ví dụ **0.58** (không nhập 58).",
+   "articles": [
+    "4.3",
+    "4.2",
+    "12.0"
+   ]
+  },
+  "PIECEWORK_DUPLICATE_SERIAL": {
+   "title": "Mã phôi đã kê khai hủy",
+   "cause": "Mã số phôi (VF...) này đã có trong sổ hàng hủy.",
+   "fix": "Đối chiếu lại mã trên phôi thực tế. Không kê khai hai lần cho cùng một phôi.",
+   "articles": [
+    "4.7"
+   ]
+  },
+  "PIECEWORK_KCS_REQUIRED": {
+   "title": "Có dòng chưa được KCS xác nhận",
+   "cause": "Dòng chưa được KCS xác nhận, hoặc xác nhận đã bị gỡ sau khi sửa thông số kỹ thuật.",
+   "fix": "Nhờ KCS bấm **Xác nhận** các dòng đó, rồi lập hoặc gửi phiếu lại.",
+   "articles": [
+    "5.1",
+    "4.8"
+   ]
+  },
+  "PIECEWORK_UNIT_PRICE_REQUIRED": {
+   "title": "Thiếu đơn giá",
+   "cause": "Dòng hàng hủy chưa có Đơn giá (VNĐ/kg).",
+   "fix": "Mở phiếu, điền **Đơn giá** cho các dòng hàng hủy rồi gửi lại.",
+   "articles": [
+    "4.8",
+    "4.7"
+   ]
+  },
+  "DRIVE_TOKEN_EXPIRED": {
+   "title": "Google Drive hết hạn kết nối",
+   "cause": "Phiên kết nối Google Drive của hệ thống đã hết hạn hoặc bị thu hồi.",
+   "fix": "Báo Admin vào **Quản trị Hệ thống > Tích hợp Hệ thống** bấm **Kết nối / Gia hạn qua Google**.",
+   "articles": [
+    "10.3",
+    "13.2"
+   ]
+  }
+ },
+ "articles": [
+  {
+   "id": "1.1",
+   "chapter": 1,
+   "title": "Mục đích của phần mềm VICO QMS",
+   "updated_at": "2026-12-14",
+   "screens": [],
+   "access": {},
+   "keywords": "",
+   "quick": [],
+   "blocks": [
+    {
+     "type": "text",
+     "text": "**VICO QMS** là Hệ thống Quản lý Chất lượng & Công nghệ Đúc của **Công ty TNHH Thắng Lợi (VICO)**. Phần mềm giúp số hóa và liên kết khép kín toàn bộ dữ liệu sản xuất – chất lượng từ **PX Đúc 1** (LFC & Alfaset) đến **PX Nhiệt luyện 1**, **PX Gia công cơ khí (GCCK)**, **PX Hoàn thiện**, **Phòng KSCL (KCS)**, **Phòng Nghiên cứu Công nghệ (NCCN)** và **Ban Giám đốc**."
+    },
+    {
+     "type": "bullet",
+     "text": "**Tại phân xưởng:** Nhập báo cáo ca hằng ngày (**BM.KTCN.04.02** và **BM.KTCN.04.03**), chụp/gửi ảnh lỗi qua Zalo, bấm giờ rót LFC 1 chạm và kê khai phiếu bổ sung lương khoán."
+    },
+    {
+     "type": "bullet",
+     "text": "**Tại Phòng KSCL (KCS):** Xác nhận hàng lỗi/hủy tại hiện trường và thẩm tra phiếu lương khoán trước khi trình Giám đốc Kỹ thuật."
+    },
+    {
+     "type": "bullet",
+     "text": "**Tại Phòng NCCN & Lãnh đạo:** Quản trị Danh mục chuẩn, đối sánh Mác vật liệu & Quang phổ, điều hành Họp Công nghệ, xử lý Hồ sơ KPH 6 bước, quản lý Dự án Cải tiến, Kho Tri thức và theo dõi Dashboard tách bạch **% Hỏng** và **% Xử lý**."
+    }
+   ]
+  },
+  {
+   "id": "1.2",
+   "chapter": 1,
+   "title": "Cách truy cập hệ thống",
+   "updated_at": "2026-12-14",
+   "screens": [],
+   "access": {},
+   "keywords": "",
+   "quick": [],
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Nhân viên mở trình duyệt web và truy cập theo đường dẫn được Quản trị viên (Admin) cấp cho từng môi trường:"
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Môi trường sử dụng",
+       "Đường dẫn (URL) mẫu",
+       "Ghi chú"
+      ],
+      [
+       "Môi trường nội bộ / Thử nghiệm",
+       "http://localhost:5173 (hoặc IP nội bộ xưởng do IT cấp)",
+       "Dùng tại máy tính xưởng hoặc Wi-Fi nội bộ công ty."
+      ],
+      [
+       "Môi trường chính thức (Production)",
+       "[Cập nhật URL tên miền chính thức của VICO]",
+       "Truy cập từ máy tính văn phòng, điện thoại hoặc máy tính bảng."
+      ],
+      [
+       "Xem nhanh Album ảnh lỗi (Zalo)",
+       "<URL_hệ_thống>/?album=<mã_chia_sẻ>",
+       "Mở trực tiếp từ link gửi trong nhóm Zalo, không cần đăng nhập."
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "1.3",
+   "chapter": 1,
+   "title": "Yêu cầu trình duyệt và thiết bị",
+   "updated_at": "2026-12-14",
+   "screens": [],
+   "access": {},
+   "keywords": "",
+   "quick": [],
+   "blocks": [
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Hạng mục",
+       "Yêu cầu khuyến nghị"
+      ],
+      [
+       "Trình duyệt máy tính",
+       "Google Chrome, Microsoft Edge hoặc Cốc Cốc phiên bản mới (từ 2024 trở lên)."
+      ],
+      [
+       "Thiết bị di động / Bãi rót LFC",
+       "Điện thoại Android (Chrome) hoặc iPhone/iPad (Safari iOS 16+) — hỗ trợ cài đặt thành App (PWA) và lưu tạm Offline khi mất Wi-Fi."
+      ],
+      [
+       "Màn hình & Kết nối",
+       "Máy tính độ phân giải tối thiểu 1280×720; kết nối mạng nội bộ hoặc Internet ổn định. Để dùng nút **1. Copy ảnh bảng vào Clipboard**, cần truy cập qua HTTPS."
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "1.4",
+   "chapter": 1,
+   "title": "Tổng quan 7 vai trò tài khoản trong VICO QMS",
+   "updated_at": "2026-12-14",
+   "screens": [],
+   "access": {
+    "roles": [
+     "ADMIN",
+     "GIAM_DOC_KY_THUAT",
+     "BAN_GIAM_DOC"
+    ]
+   },
+   "keywords": "",
+   "quick": [],
+   "blocks": [
+    {
+     "type": "table",
+     "rows": [
+      [
+       "STT",
+       "Vai trò",
+       "Tài khoản mẫu (Test)",
+       "Phạm vi dữ liệu",
+       "Màn hình mặc định khi đăng nhập"
+      ],
+      [
+       "1",
+       "**Phân xưởng — PX Đúc 1** (PHAN_XUONG)",
+       "duc1@vico.vn",
+       "Chỉ dữ liệu PX Đúc 1 (bắt buộc gán xưởng)",
+       "**Báo cáo Ca sản xuất** (BM.KTCN.04.02)"
+      ],
+      [
+       "2",
+       "**Phân xưởng — Sau đúc** (PHAN_XUONG)",
+       "hoanthien@vico.vn, gcck@vico.vn, nhietluyen1@vico.vn",
+       "Chỉ dữ liệu xưởng mình (bắt buộc gán xưởng)",
+       "**Báo cáo Ca sản xuất** (BM.KTCN.04.03)"
+      ],
+      [
+       "3",
+       "**Phòng KSCL (KCS)** (PHONG_KSCL)",
+       "kscl@vico.vn",
+       "Toàn công ty",
+       "**Khoán & Hàng hủy/Lỗi**"
+      ],
+      [
+       "4",
+       "**Chuyên trách Dữ liệu NCCN** (QT_DU_LIEU_NCCN)",
+       "dulieu.nccn@vico.vn",
+       "Toàn công ty",
+       "**Danh mục Chuẩn NCCN**"
+      ],
+      [
+       "5",
+       "**Kỹ sư NCCN / Thư ký họp** (KY_SU_NCCN)",
+       "kysu.nccn@vico.vn",
+       "Toàn công ty",
+       "**Họp CN & Hồ sơ KPH**"
+      ],
+      [
+       "6",
+       "**Giám đốc Kỹ thuật** (GIAM_DOC_KY_THUAT)",
+       "gd.kythuat@vico.vn",
+       "Toàn công ty",
+       "**Dashboard Điều hành**"
+      ],
+      [
+       "7",
+       "**Chủ tịch / Ban Giám đốc** (BAN_GIAM_DOC)",
+       "chutich@vico.vn",
+       "Toàn công ty",
+       "**Dashboard Điều hành**"
+      ],
+      [
+       "8",
+       "**Admin Hệ thống** (ADMIN)",
+       "admin@vico.vn",
+       "Toàn hệ thống (25/26 quyền mặc định)",
+       "**Dashboard Điều hành**"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "2.1",
+   "chapter": 2,
+   "title": "Đăng nhập hệ thống",
+   "updated_at": "2026-12-14",
+   "screens": [],
+   "access": {
+    "public": true
+   },
+   "keywords": "login quên mật khẩu tài khoản bị khóa",
+   "quick": [
+    "Nhập email và mật khẩu được cấp.",
+    "Bấm **Đăng nhập VICO QMS**.",
+    "Quên mật khẩu: bấm **Quên mật khẩu?** để lấy mã OTP qua email (xem bài **2.7**)."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Truy cập vào phân hệ làm việc theo đúng tài khoản và phân quyền được cấp."
+    },
+    {
+     "type": "path",
+     "text": "Màn hình khởi động phần mềm (khi chưa đăng nhập)"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Mở trình duyệt và nhập địa chỉ hệ thống. Trên màn hình **Đăng nhập Hệ thống**, nhập **Email tài khoản công vụ** (ô ①) và **Mật khẩu** (ô ②)."
+    },
+    {
+     "type": "image",
+     "src": "chung_01_dang_nhap.webp",
+     "caption": "Hình 2.1: Màn hình đăng nhập VICO QMS và các nút trợ giúp, cài đặt App",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Nếu muốn kiểm tra chữ đã gõ, bấm biểu tượng **con mắt** ở cuối ô mật khẩu để hiện/ẩn ký tự. Nếu cần xem hướng dẫn đăng nhập hoặc cài đặt ứng dụng trước khi vào, bấm nút **Hướng dẫn đăng nhập và cài app** (④) hoặc **Cài đặt App** (⑤)."
+    },
+    {
+     "type": "step",
+     "text": "Bấm nút **Đăng nhập VICO QMS** (nút ③). Nếu công ty bật Google SSO, bạn có thể bấm nút đăng nhập bằng Google bên dưới."
+    },
+    {
+     "type": "heading",
+     "text": "Giải thích các trường thông tin"
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Tên trường",
+       "Bắt buộc",
+       "Ý nghĩa",
+       "Ví dụ"
+      ],
+      [
+       "Email tài khoản công vụ",
+       "Có",
+       "Địa chỉ email công việc được Admin cấp.",
+       "hoanthien@vico.vn"
+      ],
+      [
+       "Mật khẩu",
+       "Có",
+       "Mật khẩu nội bộ của tài khoản (từ 6 đến 128 ký tự).",
+       "Mật khẩu do Admin cấp"
+      ]
+     ]
+    },
+    {
+     "type": "result",
+     "text": "Hệ thống chuyển thẳng vào giao diện làm việc mặc định tương ứng với vai trò của bạn. Nếu tài khoản được đánh dấu yêu cầu đổi mật khẩu lần đầu (hoặc mật khẩu khởi tạo mới trên môi trường chính thức), hệ thống sẽ ẩn toàn bộ menu chính và chỉ hiển thị hộp thoại đổi mật khẩu cho tới khi hoàn tất."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Lỗi **\"Email hoặc mật khẩu không đúng.\"**: Kiểm tra lại chính tả email, tắt phím CapsLock và nhập lại.",
+      "**Khóa tạm chống dò mật khẩu:** Nếu nhập sai mật khẩu **10 lần trong 10 phút**, tài khoản sẽ bị khóa đăng nhập tạm thời **10 phút** (báo lỗi **\"Đã nhập sai mật khẩu 10 lần...\"**). Hãy chờ hết 10 phút hoặc nhờ Admin bấm **Đặt lại MK** để mở khóa ngay.",
+      "Lỗi **\"Tài khoản đã bị khóa. Vui lòng liên hệ Quản trị viên.\"** hoặc **\"Email Google '...' chưa được cấp quyền...\"**: Liên hệ Admin kiểm tra và mở khóa/cấp tài khoản.",
+      "Phiên đăng nhập tối đa **30 ngày**. Khi quên mật khẩu, bấm **Quên mật khẩu?** để nhận mã OTP 6 chữ số qua email (xem bài **2.7**); nếu tài khoản chưa gắn email thật, báo Admin đặt lại."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "2.2",
+   "chapter": 2,
+   "title": "Làm quen Giao diện chính, Tìm kiếm nhanh & Chuông thông báo",
+   "updated_at": "2026-12-14",
+   "screens": [],
+   "access": {},
+   "keywords": "menu tìm kiếm chuông sáng tối",
+   "quick": [
+    "Chọn màn hình ở menu bên trái (điện thoại: thanh dưới cùng).",
+    "Nhấn **Ctrl+K** để tìm nhanh màn hình.",
+    "Bấm **chuông** để xem việc đang chờ bạn xử lý."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Di chuyển giữa các màn hình, chuyển giao diện Sáng/Tối và theo dõi việc cần xử lý qua chuông nhắc nhở."
+    },
+    {
+     "type": "path",
+     "text": "Thanh điều hướng bên trái (Sidebar) & Thanh trên cùng (Topbar)"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Quan sát bố cục chính: Cột trái là **Menu 3 nhóm phân hệ** (①) chỉ hiện những mục bạn có quyền; thanh trên cùng có nút **Tìm kiếm phân hệ... (Ctrl+K)** (②), nút đổi **Sáng / Tối**, nút **? Hướng dẫn cho màn hình này** (③), **Chuông thông báo nhắc nhở** (④) và **Menu tài khoản** (⑤)."
+    },
+    {
+     "type": "image",
+     "src": "chung_02_giao_dien_chinh.webp",
+     "caption": "Hình 2.2: Bố cục giao diện chính sau khi đăng nhập (kèm nút ? Trợ giúp ngữ cảnh)",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Để chuyển nhanh màn hình (hoặc mở trang **Hướng dẫn sử dụng**), bấm ô **Tìm kiếm phân hệ... (Ctrl+K)** hoặc nhấn tổ hợp phím **Ctrl+K**, gõ tên chức năng rồi bấm chọn."
+    },
+    {
+     "type": "step",
+     "text": "Bấm vào biểu tượng **Chuông thông báo** (④) để xem danh sách nhắc việc (phiếu lương chờ duyệt/bị trả lại, KPH chờ duyệt Bước 3/Bước 6, nhắc cập nhật HDCN, HĐKP quá hạn). Bấm **Mở xử lý →** để đi thẳng tới phiếu cần làm."
+    },
+    {
+     "type": "image",
+     "src": "chung_03_chuong_thong_bao.webp",
+     "caption": "Hình 2.3: Bảng thông báo nhắc nhở các việc cần xử lý",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "result",
+     "text": "Di chuyển nhanh giữa các phân hệ và không bỏ sót đầu việc chờ duyệt hay hồ sơ quá hạn."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Trên điện thoại (< 768px), thanh menu chuyển xuống cạnh dưới màn hình gồm tối đa 4 nút ưu tiên và nút **Menu** để mở danh sách đầy đủ.",
+      "Ở các bảng lớn (Sổ Báo cáo, Bảng tổng hợp lỗi, Sổ KPH, Kho Tri thức...), bạn có thể dùng nút **Trường dữ liệu** để ẩn/hiện các cột cần xem và dùng thanh **Lọc nhanh** (**Hôm nay**, **Tuần này**, **Tháng này**, **Năm nay**)."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "2.3",
+   "chapter": 2,
+   "title": "Đổi mật khẩu cá nhân & Đăng xuất",
+   "updated_at": "2026-12-14",
+   "screens": [],
+   "access": {},
+   "keywords": "thoát logout",
+   "quick": [
+    "Bấm tên tài khoản ở góc trên bên phải.",
+    "Chọn **Đổi mật khẩu**, nhập mật khẩu cũ và mới.",
+    "Bấm **Lưu mật khẩu**."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Bảo mật tài khoản cá nhân định kỳ hoặc khi đăng nhập lần đầu bằng mật khẩu cấp tạm."
+    },
+    {
+     "type": "path",
+     "text": "Góc trên bên phải: Bấm **Menu tài khoản** (Tên/Đơn vị) > **Đổi mật khẩu** hoặc **Đăng xuất**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Bấm vào tên/biểu tượng tài khoản ở góc trên bên phải màn hình, chọn **Đổi mật khẩu**."
+    },
+    {
+     "type": "image",
+     "src": "chung_04_doi_mat_khau.webp",
+     "caption": "Hình 2.4: Hộp thoại Đổi mật khẩu tài khoản",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Nhập **Mật khẩu hiện tại** (tài khoản chỉ dùng Google SSO sẽ không hiện ô này), **Mật khẩu mới** (tối thiểu 6 ký tự) và **Xác nhận mật khẩu mới** — cả 3 ô đều có biểu tượng **con mắt** để kiểm tra ký tự đã gõ."
+    },
+    {
+     "type": "step",
+     "text": "Bấm nút **Lưu mật khẩu**. Để thoát khỏi tài khoản sau khi hết ca làm việc (đặc biệt trên máy tính dùng chung tại xưởng), mở lại Menu tài khoản và bấm **Đăng xuất** (hoặc bấm biểu tượng mũi tên thoát ở góc dưới bên trái)."
+    },
+    {
+     "type": "heading",
+     "text": "Giải thích các trường thông tin"
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Tên trường",
+       "Bắt buộc",
+       "Ý nghĩa",
+       "Ví dụ"
+      ],
+      [
+       "Mật khẩu hiện tại",
+       "Có*",
+       "Mật khẩu đang dùng (bắt buộc nếu đã có mật khẩu nội bộ).",
+       "Mật khẩu đang dùng"
+      ],
+      [
+       "Mật khẩu mới (tối thiểu 6 ký tự)",
+       "Có",
+       "Mật khẩu mới từ 6 đến 128 ký tự, khác mật khẩu cũ.",
+       "MatKhauMoi2026"
+      ],
+      [
+       "Xác nhận mật khẩu mới",
+       "Có",
+       "Nhập lại giống hệt mật khẩu mới.",
+       "MatKhauMoi2026"
+      ]
+     ]
+    },
+    {
+     "type": "result",
+     "text": "Hệ thống báo **\"Đã cập nhật mật khẩu thành công.\"**, giữ phiên làm việc trên thiết bị hiện tại và tự động đăng xuất toàn bộ các thiết bị khác đang dùng tài khoản này."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Lỗi **\"Mật khẩu mới phải có ít nhất 6 ký tự.\"**, **\"Mật khẩu mới phải khác mật khẩu hiện tại.\"** hoặc **\"Xác nhận mật khẩu mới không khớp.\"** → Nhập mật khẩu mới đủ 6 ký tự, khác mật khẩu cũ và khớp cả 2 ô.",
+      "Khi tài khoản bị đánh dấu bắt buộc đổi mật khẩu, hệ thống khóa mọi chức năng khác (403) và chỉ mở màn hình Đổi mật khẩu cho tới khi hoàn tất.",
+      "Nếu mật khẩu bị đổi từ máy khác hoặc phiên vượt quá **30 ngày**, hệ thống tự đăng xuất và báo **\"Mật khẩu đã thay đổi hoặc phiên đã cũ. Vui lòng đăng nhập lại.\"**."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "2.4",
+   "chapter": 2,
+   "title": "Cài đặt VICO QMS như ứng dụng (PWA) trên Máy tính & Điện thoại",
+   "updated_at": "2026-12-14",
+   "screens": [],
+   "access": {
+    "public": true
+   },
+   "keywords": "pwa cài app điện thoại màn hình chính iphone android",
+   "quick": [
+    "Bấm **Cài đặt App**.",
+    "Chọn đúng loại máy: iPhone / iPad, Android hoặc Máy tính.",
+    "Làm theo 3 bước hiện trên màn hình."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Đưa biểu tượng VICO QMS ra màn hình chính (PC, Android, iPhone/iPad) để mở nhanh toàn màn hình."
+    },
+    {
+     "type": "path",
+     "text": "Màn hình đăng nhập > **Cài đặt App** hoặc **Menu tài khoản > Cài đặt ứng dụng VICO QMS**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Bấm nút **Cài đặt App** (trên màn hình đăng nhập) hoặc **Cài đặt ứng dụng VICO QMS** (trong Menu tài khoản)."
+    },
+    {
+     "type": "image",
+     "src": "chung_05_cai_dat_pwa.webp",
+     "caption": "Hình 2.5: Hướng dẫn cài đặt ứng dụng VICO QMS trên 3 nền tảng",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Chọn đúng tab thiết bị (**iPhone / iPad**, **Android**, hoặc **Máy tính**) rồi làm theo hướng dẫn 3 bước hiển thị trên màn hình (hoặc bấm **Cài đặt ngay lên thiết bị** nếu trình duyệt hỗ trợ)."
+    },
+    {
+     "type": "step",
+     "text": "Nếu cần gửi link cho máy khác trong xưởng, bấm nút **Sao chép** ở khung đường dẫn bên dưới."
+    },
+    {
+     "type": "result",
+     "text": "Biểu tượng **VICO QMS** xuất hiện trên màn hình chính/Desktop, bấm vào mở trực tiếp như phần mềm độc lập."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Khi truy cập qua mạng LAN nội bộ bằng HTTP (không có HTTPS), iPhone/Android vẫn cài được thủ công bằng nút **Chia sẻ > Thêm vào Màn hình chính** (iOS) hoặc **Menu 3 chấm > Cài đặt ứng dụng** (Android)."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "2.5",
+   "chapter": 2,
+   "title": "Xem Album ảnh lỗi công khai qua link gửi Zalo",
+   "updated_at": "2026-12-14",
+   "screens": [],
+   "access": {},
+   "keywords": "zalo ảnh link",
+   "quick": [
+    "Bấm đường dẫn album trong nhóm Zalo.",
+    "Xem tóm tắt sản lượng của ca.",
+    "Bấm vào ảnh để phóng to."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Cho phép quản lý và người nhận link Zalo xem nhanh toàn bộ ảnh hiện trường và tóm tắt sản lượng của một ca báo cáo mà không cần đăng nhập."
+    },
+    {
+     "type": "path",
+     "text": "Bấm trực tiếp đường dẫn dạng /?album=<mã_chia_sẻ> do phân xưởng gửi trong nhóm Zalo"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Bấm vào đường dẫn Album ảnh do phân xưởng gửi qua Zalo (hoặc bấm liên kết **Mở Album Zalo** trên phiếu báo cáo)."
+    },
+    {
+     "type": "image",
+     "src": "chung_06_album_anh_zalo.webp",
+     "caption": "Hình 2.6: Trang Album ảnh lỗi công khai dùng chung qua Zalo",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Xem thông tin ca, người lập, 4 thẻ KPI tổng hợp (**Tổng SL Đánh giá**, **Cần xử lý**, **Hỏng / Phế phẩm**, **Tổng ảnh thực tế**) và từng nhóm lỗi bên dưới."
+    },
+    {
+     "type": "step",
+     "text": "Bấm vào từng ảnh để phóng to hoặc bấm **Mở ảnh gốc** để xem kích thước đầy đủ."
+    },
+    {
+     "type": "result",
+     "text": "Hiển thị đầy đủ ảnh lỗi và thông số chất lượng của ca đó. Để bảo mật thông tin khách hàng, khách mở link từ Zalo (chưa đăng nhập) sẽ **không thấy tên Khách hàng** và **không thấy đường dẫn Google Drive**; dữ liệu Hợp đồng/Báo giá tuyệt đối không xuất hiện."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "**Thời hạn 30 ngày:** Mỗi link Album công khai có hiệu lực trong **30 ngày**. Nếu quá hạn, khách chưa đăng nhập sẽ thấy thông báo **\"Link Album đã hết hạn. Hãy đăng nhập để xem hoặc nhờ phân xưởng gửi lại link.\"** — nhân viên có tài khoản chỉ cần đăng nhập VICO QMS là vẫn xem bình thường, hoặc nhờ phân xưởng copy/gửi lại link để gia hạn thêm 30 ngày.",
+      "Lỗi **\"Link Album không tồn tại hoặc đã thu hồi.\"** → Link đã bị phân xưởng/NCCN bấm **Thu hồi link đã gửi** hoặc đường dẫn bị gõ thiếu ký tự."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "2.6",
+   "chapter": 2,
+   "title": "Sử dụng Hướng dẫn Sử dụng (HDSD) trên Web & Trợ giúp lỗi",
+   "updated_at": "2026-12-14",
+   "screens": [],
+   "access": {},
+   "keywords": "huong dan su dung hdsd tro giup drawer xem cach xu ly tai word in a4 offline",
+   "quick": [
+    "Bấm biểu tượng **?** trên thanh trên cùng để mở hướng dẫn đúng màn hình đang làm việc.",
+    "Vào **Menu tài khoản > Hướng dẫn sử dụng** (hoặc **Ctrl+K**) để mở trang HDSD đầy đủ.",
+    "Gõ từ khóa không dấu để tìm nhanh; bấm **Tải Word** hoặc **In A4** khi cần.",
+    "Khi gặp lỗi, bấm **Xem cách xử lý** ngay trên thông báo để xem nguyên nhân và cách sửa."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Tra cứu nhanh cách thao tác đúng màn hình đang đứng, đọc hướng dẫn theo đúng vai trò (kể cả khi mất Wi-Fi ở xưởng), in A4, tải file Word và xem ngay cách xử lý khi gặp lỗi."
+    },
+    {
+     "type": "path",
+     "text": "Nút **?** trên thanh trên cùng | **Menu tài khoản > Hướng dẫn sử dụng** | Ctrl+K > **Hướng dẫn sử dụng** | Nút **Xem cách xử lý** trên thông báo lỗi"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Khi đang làm việc trên bất kỳ màn hình nào, bấm biểu tượng **?** (\"Hướng dẫn cho màn hình này\") trên thanh trên cùng để mở **Ngăn Trợ giúp trượt bên phải** mà không làm mất dữ liệu đang nhập. Gõ từ khóa không dấu vào ô **Tìm, gõ không dấu cũng được** (①), chọn bài trong mục **Màn hình đang mở** hoặc bấm **Mở toàn trang** (②)."
+    },
+    {
+     "type": "image",
+     "src": "chung_07_tro_giup_drawer.webp",
+     "caption": "Hình 2.7: Ngăn Trợ giúp ngữ cảnh (?) tự lọc đúng màn hình đang làm việc",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Trên trang **Hướng dẫn sử dụng** toàn màn hình (?tab=user_guide), hệ thống tự lọc chỉ hiện các bài thuộc vai trò và biểu mẫu xưởng của bạn. Lãnh đạo (GĐKT, Ban Giám đốc) và Admin có thêm nút chuyển **Việc của tôi** / **Tất cả vai trò** (②) để xem hướng dẫn các bộ phận khác. Dùng ô tìm kiếm (①), bấm **Tải Word** (③) để tải file .docx đúng phạm vi quyền của mình, hoặc bấm **In A4** (④) để in bài hiện tại."
+    },
+    {
+     "type": "image",
+     "src": "chung_08_trung_tam_hdsd.webp",
+     "caption": "Hình 2.8: Trang Trung tâm Hướng dẫn Sử dụng toàn màn hình trên Web",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Khi thao tác gặp một trong **8 lỗi nghiệp vụ phổ biến** (như khóa 24h, trùng ca, vượt SL đánh giá, sai đơn vị chân không, trùng mã phôi VF, thiếu KCS, thiếu đơn giá, hết hạn Drive), thông báo lỗi sẽ giữ hiển thị **12 giây** kèm nút **Xem cách xử lý**. Bấm vào đó để mở thẳng thẻ **Vì sao** (①), **Cách xử lý** và các **Bài liên quan** (②)."
+    },
+    {
+     "type": "image",
+     "src": "chung_09_xem_cach_xu_ly_loi.webp",
+     "caption": "Hình 2.9: Thẻ giải thích nguyên nhân và cách khắc phục khi bấm Xem cách xử lý",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "result",
+     "text": "Nhân viên tra cứu nhanh đúng việc mình cần làm chỉ trong vài giây, tải được bản Word hoặc in A4 bất kỳ lúc nào."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "**Hỗ trợ Offline cho Phân xưởng:** Sau khi tài khoản Phân xưởng đăng nhập khoảng 8 giây, hệ thống tự động tải sẵn các bài và ảnh của xưởng vào bộ nhớ tạm để vẫn mở xem được khi mất mạng Wi-Fi.",
+      "Nếu bấm **In A4** mà mạng đang chập chờn chưa tải đủ hình, hệ thống sẽ nhắc **\"Chưa tải đủ ảnh của bài để in. Kiểm tra mạng rồi thử lại.\"**."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "2.7",
+   "chapter": 2,
+   "title": "Quên mật khẩu (lấy lại qua mã OTP Email)",
+   "updated_at": "2026-12-14",
+   "screens": [],
+   "access": {
+    "public": true
+   },
+   "keywords": "quen mat khau forgot password otp email dat lai khoi phuc ma xac thuc",
+   "quick": [
+    "Ở màn hình Đăng nhập, bấm **Quên mật khẩu?**.",
+    "Nhập **Email tài khoản** → bấm **Gửi mã xác thực OTP**.",
+    "Mở email lấy **mã OTP 6 chữ số** (có hạn 10 phút).",
+    "Nhập mã OTP và **Mật khẩu mới** (≥ 6 ký tự) → bấm **Đặt lại mật khẩu**."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Tự đặt lại mật khẩu mới qua email mà không cần chờ Admin, đồng thời tự mở khóa nếu bị khóa tạm do nhập sai mật khẩu 10 lần."
+    },
+    {
+     "type": "path",
+     "text": "Màn hình Đăng nhập > Bấm **Quên mật khẩu?** (bên phải ô Mật khẩu)"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Bấm **Quên mật khẩu?**, nhập đúng **Email tài khoản đăng nhập** rồi bấm **Gửi mã xác thực OTP**."
+    },
+    {
+     "type": "step",
+     "text": "Mở hộp thư email của bạn (kiểm tra cả mục **Thư rác / Spam** nếu gửi lần đầu) để lấy **mã OTP gồm 6 chữ số** do **VICO QMS** gửi."
+    },
+    {
+     "type": "step",
+     "text": "Nhập **Mã OTP (6 chữ số)**, nhập **Mật khẩu mới** và **Xác nhận mật khẩu mới** (tối thiểu 6 ký tự), rồi bấm **Đặt lại mật khẩu**."
+    },
+    {
+     "type": "result",
+     "text": "Mật khẩu được cập nhật ngay, mọi phiên đăng nhập cũ trên thiết bị khác tự đăng xuất và bạn đăng nhập lại bằng mật khẩu mới."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý nhanh",
+     "items": [
+      "Mã OTP có hiệu lực **10 phút**, chỉ dùng **1 lần** và tối đa **5 lần nhập sai** (quá 5 lần mã tự hủy, cần bấm **Gửi lại mã**).",
+      "Mỗi lần gửi mã cách nhau tối thiểu **60 giây**; gửi mã mới sẽ tự hủy mã cũ.",
+      "Nếu tài khoản đang dùng email nội bộ chưa nhận được thư, hãy nhờ **Admin** đổi sang email thật hoặc bấm **Đặt lại MK**."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "3.0",
+   "chapter": 3,
+   "title": "Bảng tổng hợp phân quyền theo vai trò",
+   "updated_at": "2026-12-15",
+   "screens": [
+    "rbac_settings"
+   ],
+   "access": {
+    "roles": [
+     "ADMIN",
+     "GIAM_DOC_KY_THUAT",
+     "BAN_GIAM_DOC"
+    ]
+   },
+   "keywords": "",
+   "quick": [],
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Bảng dưới đây tổng hợp quyền thao tác mặc định của tất cả vai trò đối với từng phân hệ trong phần mềm **VICO QMS**. Ký hiệu **✓** nghĩa là **Được phép** (có chú thích phạm vi nếu chỉ áp dụng riêng phân xưởng); ký hiệu **✗** nghĩa là **Không được phép** (nút/menu sẽ ẩn trên màn hình)."
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Phân hệ / Tính năng",
+       "PX Đúc 1",
+       "PX HT / GCCK / NL1",
+       "Phòng KSCL",
+       "QT DL NCCN",
+       "Kỹ sư NCCN",
+       "GĐ Kỹ thuật",
+       "Ban GĐ",
+       "Admin"
+      ],
+      [
+       "Đăng nhập, Đăng xuất, Đổi MK (khác MK cũ, khóa 10 lần sai), PWA",
+       "**✓**",
+       "**✓**",
+       "**✓**",
+       "**✓**",
+       "**✓**",
+       "**✓**",
+       "**✓**",
+       "**✓**"
+      ],
+      [
+       "HDSD trên Web (?, ?tab=user_guide), Tải Word, Xem cách xử lý lỗi",
+       "✓ (Đúc 1)",
+       "✓ (3 PX)",
+       "✓ (KSCL)",
+       "✓ (QT DL)",
+       "✓ (KS NCCN)",
+       "✓ (Tất cả)",
+       "✓ (Tất cả)",
+       "✓ (Tất cả)"
+      ],
+      [
+       "Lập & sửa Báo cáo BM.04.02 (≤24h)",
+       "✓ (Đúc 1)",
+       "✗",
+       "✗",
+       "✗",
+       "✗",
+       "✗",
+       "✗",
+       "**✓**"
+      ],
+      [
+       "Lập & sửa Báo cáo BM.04.03 (≤24h)",
+       "✗",
+       "✓ (Xưởng mình)",
+       "✗",
+       "✗",
+       "✗",
+       "✗",
+       "✗",
+       "**✓**"
+      ],
+      [
+       "Mở khóa sửa Báo cáo đã quá 24h",
+       "✗",
+       "✗",
+       "✗",
+       "**✓**",
+       "✗",
+       "✗",
+       "✗",
+       "**✓**"
+      ],
+      [
+       "Xem Sổ Báo cáo, Xuất PNG, In A4, Gia hạn link Album (+30 ngày)",
+       "✓ (Đúc 1)",
+       "✓ (Xưởng mình)",
+       "✓ (Tất cả)",
+       "✓ (Tất cả)",
+       "✓ (Tất cả)",
+       "✓ (Tất cả)",
+       "✓ (Tất cả)",
+       "✓ (Tất cả)"
+      ],
+      [
+       "Thu hồi link Album Zalo đã gửi",
+       "✓ (Đúc 1)",
+       "✓ (Xưởng mình)",
+       "✗",
+       "✓ (Tất cả)",
+       "✗",
+       "✗",
+       "✗",
+       "✓ (Tất cả)"
+      ],
+      [
+       "Xem Kế hoạch & Bãi rót LFC, Biểu đồ 1 Hz",
+       "**✓**",
+       "✗",
+       "**✓**",
+       "**✓**",
+       "**✓**",
+       "**✓**",
+       "**✓**",
+       "**✓**"
+      ],
+      [
+       "Import KH đúc, Xếp thùng, Bấm giờ LFC (lfc_ops.operate)",
+       "**✓**",
+       "✗",
+       "✗",
+       "**✓**",
+       "**✓**",
+       "✗",
+       "✗",
+       "**✓**"
+      ],
+      [
+       "Xem Sổ & Phiếu Lương khoán phát sinh",
+       "✗",
+       "✓ (Xưởng mình)",
+       "✓ (Tất cả)",
+       "✓ (Tất cả)",
+       "✓ (Tất cả)",
+       "✓ (Tất cả)",
+       "✓ (Tất cả)",
+       "✓ (Tất cả)"
+      ],
+      [
+       "Kê khai Hàng hủy/Lỗi, Sửa đơn giá, Gửi phiếu",
+       "✗",
+       "✓ (Xưởng mình)",
+       "✗",
+       "✗",
+       "✗",
+       "✗",
+       "✗",
+       "**✓**"
+      ],
+      [
+       "KCS Xác nhận dòng & KSCL Thẩm tra/Trả lại (SoD)",
+       "✗",
+       "✗",
+       "**✓**",
+       "✗",
+       "✗",
+       "✗",
+       "✗",
+       "✓ (Khác người lập)"
+      ],
+      [
+       "GĐKT / BGĐ Phê duyệt cuối / Trả lại Phiếu lương (SoD)",
+       "✗",
+       "✗",
+       "✗",
+       "✗",
+       "✗",
+       "**✓**",
+       "**✓**",
+       "✗ (Mặc định tắt)"
+      ],
+      [
+       "Đề xuất Sản phẩm mới (CHO_DUYET)",
+       "**✓**",
+       "**✓**",
+       "✗",
+       "**✓**",
+       "✗",
+       "✗",
+       "✗",
+       "**✓**"
+      ],
+      [
+       "Xem Danh mục chuẩn, Vật liệu, Quang phổ",
+       "✗",
+       "✗",
+       "**✓**",
+       "**✓**",
+       "**✓**",
+       "**✓**",
+       "**✓**",
+       "**✓**"
+      ],
+      [
+       "Quản trị Danh mục, Duyệt SP, Import Excel LS, Xóa ảnh độc lập SP",
+       "✗",
+       "✗",
+       "✗",
+       "**✓**",
+       "✗",
+       "✗",
+       "✗",
+       "**✓**"
+      ],
+      [
+       "Xem Hồ sơ Kỹ thuật SP (ai_chat.access)",
+       "✗",
+       "✗",
+       "✗",
+       "**✓**",
+       "**✓**",
+       "**✓**",
+       "**✓**",
+       "**✓**"
+      ],
+      [
+       "Đồng bộ Drive & Tải ảnh hiện trường trong Hồ sơ SP (product_dossier.edit)",
+       "✗",
+       "✗",
+       "✗",
+       "**✓**",
+       "**✓**",
+       "**✓**",
+       "✗",
+       "**✓**"
+      ],
+      [
+       "Xem Bảng tổng hợp lỗi & Hồ sơ KPH (PDF/A4)",
+       "✓ (Ẩn tên KH)",
+       "✓ (Ẩn tên KH)",
+       "**✓**",
+       "**✓**",
+       "**✓**",
+       "**✓**",
+       "**✓**",
+       "**✓**"
+      ],
+      [
+       "Xem thông tin Khách hàng trên KPH & AI Brief (tech_meeting.view_complaints)",
+       "✗",
+       "✗",
+       "**✓**",
+       "**✓**",
+       "**✓**",
+       "**✓**",
+       "**✓**",
+       "**✓**"
+      ],
+      [
+       "Tab Khiếu nại KH, Điều hành Họp CN & KPH B1–B5",
+       "✗",
+       "✗",
+       "✗",
+       "✗",
+       "✓ (Chưa đóng B6)",
+       "**✓**",
+       "**✓**",
+       "**✓**"
+      ],
+      [
+       "Duyệt KPH Bước 6 (Nạp Bài học vào KB) & Sửa KPH đã đóng",
+       "✗",
+       "✗",
+       "✗",
+       "✗",
+       "✗",
+       "**✓**",
+       "**✓**",
+       "**✓**"
+      ],
+      [
+       "Tra cứu Kho Tri thức (tài liệu thường)",
+       "✗",
+       "✗",
+       "✓ (quyền dữ liệu, chưa có menu)",
+       "**✓**",
+       "**✓**",
+       "**✓**",
+       "**✓**",
+       "**✓**"
+      ],
+      [
+       "Xem Tài liệu độc quyền hạn chế",
+       "✗",
+       "✗",
+       "✗",
+       "**✓**",
+       "**✓**",
+       "**✓**",
+       "**✓**",
+       "**✓**"
+      ],
+      [
+       "Nạp tài liệu, Duyệt R&D, Sửa Ontology/Hồ sơ nền (kb.curate)",
+       "✗",
+       "✗",
+       "✗",
+       "**✓**",
+       "**✓**",
+       "**✓**",
+       "✗",
+       "**✓**"
+      ],
+      [
+       "Xem Dự án Cải tiến & Đọc Báo cáo Dự án",
+       "✗",
+       "✗",
+       "✗",
+       "**✓**",
+       "**✓**",
+       "**✓**",
+       "**✓**",
+       "**✓**"
+      ],
+      [
+       "Tạo/Sửa/Xóa Dự án, Task, Đợt thử & Báo cáo (Khóa sau HT với KS NCCN)",
+       "✗",
+       "✗",
+       "✗",
+       "✗",
+       "✓ (Chưa HT)",
+       "**✓**",
+       "✗",
+       "**✓**"
+      ],
+      [
+       "Phê duyệt Hoàn thành / Mở lại Dự án & Báo cáo Kaizen",
+       "✗",
+       "✗",
+       "✗",
+       "✗",
+       "✗",
+       "**✓**",
+       "**✓**",
+       "**✓**"
+      ],
+      [
+       "Xem Dashboard Điều hành toàn công ty",
+       "✗",
+       "✗",
+       "**✓**",
+       "**✓**",
+       "**✓**",
+       "**✓**",
+       "**✓**",
+       "**✓**"
+      ],
+      [
+       "Xem Tab Ngân sách AI & Chi phí API",
+       "✗",
+       "✗",
+       "✗",
+       "✗",
+       "✗",
+       "✗",
+       "✓ (Chỉ xem)",
+       "**✓**"
+      ],
+      [
+       "Quản trị RBAC (26 quyền), Tài khoản, Audit Log (Dữ liệu + Đăng nhập), Tích hợp",
+       "✗",
+       "✗",
+       "✗",
+       "✗",
+       "✗",
+       "✗",
+       "✗",
+       "**✓**"
+      ]
+     ]
+    },
+    {
+     "type": "note",
+     "title": "Nguyên tắc kiểm soát dữ liệu & Bảo mật cốt lõi (Cập nhật v2.1)",
+     "items": [
+      "**Cô lập phân xưởng & Ẩn thông tin khách hàng:** Tài khoản Phân xưởng bắt buộc gắn đúng xưởng, chỉ thấy/sửa dữ liệu xưởng mình và bị ẩn tên Khách hàng / link Drive trên Hồ sơ KPH, PDF KPH và Album Zalo công khai.",
+      "**Tách biệt nhiệm vụ (SoD) & Chữ ký cứng trên Lương khoán:** Không tài khoản nào được tự KCS xác nhận dòng mình tạo, tự KSCL thẩm tra phiếu mình lập/gửi, hoặc tự GĐKT duyệt phiếu mình từng thẩm tra. Tên ký lấy cứng từ tài khoản đăng nhập; Admin mặc định tắt quyền duyệt cuối lương khoán.",
+      "**Khóa tự động 24h & Khóa sau phê duyệt:** Báo cáo ngày tự khóa sau 24 giờ; Hồ sơ KPH sau Bước 6 và Dự án/Báo cáo Kaizen sau khi Hoàn thành bị khóa sửa/xóa với Kỹ sư NCCN.",
+      "**Quyền tiên quyết RBAC & Hạn link Album 30 ngày:** Tắt quyền Xem trong Ma trận RBAC tự vô hiệu các quyền Ghi/Duyệt phụ thuộc. Link Album ảnh Zalo có hạn 30 ngày và có thể Thu hồi ngay khi cần.",
+      "**Bảo mật Hợp đồng (Quy luật 6):** Hệ thống khóa cứng không cho gắn thư mục hoặc nạp tệp chứa từ khóa Hợp đồng / Báo giá vào Kho Tri thức và Album ảnh."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "4.0",
+   "chapter": 4,
+   "title": "Tài khoản Phân xưởng làm được gì",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "daily_report"
+   ],
+   "access": {
+    "roles": [
+     "PHAN_XUONG"
+    ]
+   },
+   "keywords": "",
+   "quick": [],
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Tài khoản **Phân xưởng** là tài khoản dùng chung tại máy tính/máy tính bảng của từng xưởng sản xuất, chia làm 2 nhóm nghiệp vụ riêng biệt theo dây chuyền:"
+    },
+    {
+     "type": "bullet",
+     "text": "**Nhóm 4A — Phân xưởng Đúc 1 (PX_DUC_1, tài khoản duc1@vico.vn):** Sử dụng phân hệ **Vận hành Bãi rót LFC**, **Báo cáo Ca sản xuất (BM.KTCN.04.02)** và **Sổ Báo cáo Chất lượng (BM.04.02)**."
+    },
+    {
+     "type": "bullet",
+     "text": "**Nhóm 4B — Phân xưởng sau đúc (PX_HOAN_THIEN, PX_GCCK, PX_NHIET_LUYEN_1):** Sử dụng **Báo cáo Ca sản xuất (BM.KTCN.04.03)**, **Sổ Báo cáo Chất lượng (BM.04.03)** và **Khoán & Hàng hủy/Lỗi**."
+    },
+    {
+     "type": "bullet",
+     "text": "**Nhóm 4C — Tính năng dùng chung:** Đề xuất Sản phẩm mới và xem Bảng tổng hợp lỗi / Hồ sơ KPH."
+    }
+   ]
+  },
+  {
+   "id": "4.1",
+   "chapter": 4,
+   "title": "Import Kế hoạch Đúc & Xếp số thùng Bơm 1 / Bơm 2 (LFC)",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "lfc_plan_packing"
+   ],
+   "access": {
+    "any_permission": [
+     "lfc_ops.operate",
+     "lfc_ops.view"
+    ],
+    "workshop_form": "BM.KTCN.04.02"
+   },
+   "keywords": "kế hoạch đúc xếp thùng hòm khuôn",
+   "quick": [
+    "Chọn đúng **Ngày** và **Ca**.",
+    "Bấm **Import KH Đúc (Excel)**, chọn file rồi **Xác nhận nạp Kế hoạch**.",
+    "Nhập số thùng vào ô **BƠM 1** hoặc **BƠM 2** (ví dụ 1-8).",
+    "Bấm **+ Bơm 1** hoặc **+ Bơm 2**."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Nạp file kế hoạch đúc Excel (BM.KHVT.01.11) và chia sẵn số thùng vào Bơm 1 hoặc Bơm 2 trước khi ra bãi rót."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Sản xuất & Báo cáo > Vận hành Bãi rót LFC > Tab Kế hoạch & Xếp thùng**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Kiểm tra **Ngày** và **Ca sản xuất** ở góc trên bên phải. Nếu chưa có kế hoạch, bấm nút **Import KH Đúc (Excel)** (①)."
+    },
+    {
+     "type": "image",
+     "src": "px_duc1_01_ke_hoach_xep_thung.webp",
+     "caption": "Hình 4.1: Màn hình Kế hoạch và Xếp thùng LFC của PX Đúc 1",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Bấm **Chọn file KH Duc.xlsx**, kiểm tra sheet ngày, đối chiếu các sản phẩm chưa khớp mã chuẩn rồi bấm **Xác nhận nạp Kế hoạch**."
+    },
+    {
+     "type": "image",
+     "src": "px_duc1_02_import_kh_duc.webp",
+     "caption": "Hình 4.2: Khung nạp file Excel Kế hoạch đúc BM.KHVT.01.11",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Tại từng thẻ sản phẩm trong kế hoạch, nhập số thùng vào ô **BƠM 1** hoặc **BƠM 2** (②) theo dạng số đơn (5), danh sách (1,2,3) hoặc dải (1-8), rồi bấm nút **+ Bơm 1** / **+ Bơm 2** (③). Nếu cần chuyển bơm hoặc xóa thùng chưa rót, bấm trực tiếp vào thẻ thùng đó."
+    },
+    {
+     "type": "step",
+     "text": "Nếu có mã hàng phát sinh ngoài kế hoạch, kéo xuống mục **Thêm sản phẩm ngoài kế hoạch** để xếp thùng nhanh."
+    },
+    {
+     "type": "heading",
+     "text": "Giải thích các trường thông tin"
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Tên trường",
+       "Bắt buộc",
+       "Ý nghĩa",
+       "Ví dụ"
+      ],
+      [
+       "Ngày / Ca áp dụng",
+       "Có",
+       "Ngày và ca sản xuất cần xếp thùng.",
+       "2026-12-14 · DUC1_CA_DEM"
+      ],
+      [
+       "Số thùng Bơm 1 / Bơm 2",
+       "Có",
+       "Số hiệu thùng từ 1 đến 9999; hỗ trợ danh sách hoặc dải (tối đa 60 thùng/lần).",
+       "1-4 hoặc 5,6,7"
+      ],
+      [
+       "Mẻ (tùy chọn)",
+       "Không",
+       "Mã mẻ nấu dự kiến cho nhóm thùng ngoài kế hoạch.",
+       "ME-01"
+      ]
+     ]
+    },
+    {
+     "type": "result",
+     "text": "Các thùng xuất hiện với trạng thái chờ rót trên khu **BƠM 1** và **BƠM 2** của sản phẩm và sẵn sàng hiển thị ngay trên màn hình **Bãi rót 1 chạm**."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Lỗi **\"Dải '...' vượt quá 60 thùng một lần nhập.\"** → Chia nhỏ dải số thùng dưới 60 thùng mỗi lần bấm thêm.",
+      "Lỗi **\"Số thùng bị trùng trong ca hiện tại\"** hoặc **\"trùng giữa Bơm 1 và Bơm 2\"** → Không dùng trùng số thùng đang chờ hoặc đang rót trong cùng ca; chỉ được xếp lại số thùng đó sau khi thùng trước đã rót xong.",
+      "Thùng đã bắt đầu rót hoặc đã rót xong (màu đỏ/xanh lá) sẽ bị khóa, không cho đổi bơm hay xóa."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "4.2",
+   "chapter": 4,
+   "title": "Thao tác Bãi rót 1 chạm (Mobile / Tablet ngoài xưởng) & Xem Chân không 1 Hz",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "lfc_plan_packing"
+   ],
+   "access": {
+    "any_permission": [
+     "lfc_ops.operate",
+     "lfc_ops.view"
+    ],
+    "workshop_form": "BM.KTCN.04.02"
+   },
+   "keywords": "bãi rót 1 chạm bấm giờ rót mất mạng offline chân không",
+   "quick": [
+    "Bấm **Cài đặt**, kiểm tra ngày, ca, nhiệt độ và mã mẻ.",
+    "Chạm 1 lần vào thùng **Chờ rót** để bắt đầu bấm giờ.",
+    "Rót xong: chạm lại thùng đó hoặc bấm **TẮT**.",
+    "Chạm vào thùng **Xong** nếu cần sửa số liệu."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Bấm giờ bắt đầu/kết thúc rót từng thùng bằng 1 chạm tay tại hiện trường, tự động ghép đường cong chân không 1 Hz và tự đổ dữ liệu sang Báo cáo BM.KTCN.04.02."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Sản xuất & Báo cáo > Vận hành Bãi rót LFC > Tab Bãi rót 1 chạm**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Bấm nút **Cài đặt** (③) để kiểm tra **Ngày báo cáo**, **Ca sản xuất**, nhập sẵn **Nhiệt độ rót mặc định (°C)** và **Mã mẻ nấu mặc định** nếu muốn tự điền nhanh."
+    },
+    {
+     "type": "image",
+     "src": "px_duc1_03_bai_rot_1_cham.webp",
+     "caption": "Hình 4.3: Giao diện Bãi rót 1 chạm LFC trên thiết bị di động",
+     "width": 618,
+     "height": 1320
+    },
+    {
+     "type": "step",
+     "text": "Tại khu vực **BƠM 1** hoặc **BƠM 2** (①), chạm **1 lần** vào ô thùng đang **Chờ rót** (②) để bắt đầu bấm giờ. Thanh ghim **Đang rót** ở trên cùng sẽ chạy đồng hồ trực tiếp."
+    },
+    {
+     "type": "step",
+     "text": "Khi rót xong, chạm lại vào ô thùng **Đang rót** hoặc bấm nút **TẮT** cỡ lớn trên thanh ghim. Hệ thống tự dừng đồng hồ, khớp dữ liệu chân không 1 Hz từ MiniPC/ThingsBoard và tự động ghi sang báo cáo **BM.KTCN.04.02**."
+    },
+    {
+     "type": "step",
+     "text": "Với thùng đã rót xong (màu xanh **Xong · ...s**), chạm vào thẻ thùng để sửa lại thời gian rót, nhiệt độ, mã mẻ, ghi chú bất thường hoặc bấm **Biểu đồ 1 Hz** để soi đường cong áp suất từng giây."
+    },
+    {
+     "type": "heading",
+     "text": "Giải thích các trường thông tin"
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Tên trường",
+       "Bắt buộc",
+       "Ý nghĩa",
+       "Ví dụ"
+      ],
+      [
+       "Nhiệt độ rót (°C)",
+       "Không",
+       "Nhiệt độ kim loại lỏng đo tại cốc rót.",
+       "1580"
+      ],
+      [
+       "Mã mẻ nấu",
+       "Không",
+       "Ký hiệu mẻ nấu gắn với thùng/chùm đúc.",
+       "ME-LFC-01"
+      ],
+      [
+       "Thời gian rót (giây)",
+       "Tự động",
+       "Hệ thống tự đếm từ lúc chạm Bắt đầu đến lúc chạm Tắt (có thể sửa tay > 0).",
+       "22.5"
+      ],
+      [
+       "Ghi chú bất thường",
+       "Không",
+       "Ghi nhận hiện tượng sụt áp, bục cát, cháy xỉ...",
+       "Tụt áp nhẹ cuối mẻ"
+      ]
+     ]
+    },
+    {
+     "type": "result",
+     "text": "Thùng chuyển sang trạng thái đã rót, đồng bộ tự động vào phiếu **BM.KTCN.04.02** của ca tương ứng."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "**Cảnh báo quá 3 phút:** Nếu thùng rót liên tục vượt quá **180 giây**, màn hình sẽ rung và hiện thanh cảnh báo đỏ để nhắc công nhân bấm **TẮT**.",
+      "**Chế độ Offline khi mất Wi-Fi:** Nếu mất mạng giữa ca, đồng hồ vẫn chạy và thao tác Tắt được lưu tạm vào hàng đợi trình duyệt (đồng bộ riêng từng sự kiện để 1 sự kiện lỗi không cản các sự kiện khác); khi có mạng lại sẽ hiện nút **N chờ đồng bộ** — bấm vào để gửi bù lên máy chủ. Nếu có lỗi xuất hiện, bấm **Xem cách xử lý** ngay trên thanh cảnh báo."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "4.3",
+   "chapter": 4,
+   "title": "Lập & Cập nhật Báo cáo Công nghệ Đúc (BM.KTCN.04.02)",
+   "updated_at": "2026-12-15",
+   "screens": [
+    "daily_report"
+   ],
+   "access": {
+    "any_permission": [
+     "reports.create_edit_own_24h"
+    ],
+    "workshop_form": "BM.KTCN.04.02"
+   },
+   "keywords": "nhập báo cáo đúc lưu áp suất mẻ 0402",
+   "quick": [
+    "Kiểm tra **Ngày**, **Ca** và nhập **Người lập báo cáo**.",
+    "Nạp sản phẩm bằng **Import KH đúc** hoặc **Đồng bộ ThingsBoard**.",
+    "Kiểm tra từng dòng; ô viền đỏ là vượt ngưỡng.",
+    "Bấm **Lưu báo cáo ca**."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Ghi nhận, kiểm tra và chốt báo cáo thông số nấu rót của Phân xưởng Đúc 1 trong vòng 24 giờ."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Sản xuất & Báo cáo > Báo cáo Ca sản xuất** (mở mặc định khi Đúc 1 đăng nhập)"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Kiểm tra **Ngày báo cáo**, **Ca sản xuất** (hệ thống tự nhận Ca đêm nếu mở từ 21:00 đến 08:59 sáng hôm sau) và nhập bắt buộc **Người lập báo cáo** (①)."
+    },
+    {
+     "type": "image",
+     "src": "px_duc1_04_bao_cao_0402.webp",
+     "caption": "Hình 4.4: Màn hình lập Báo cáo Công nghệ Đúc BM.KTCN.04.02",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Có thể nạp nhanh sản phẩm bằng **Import KH đúc (Alfaset/LFC)**, bấm **Đồng bộ ThingsBoard** (②) để kéo số liệu 1 Hz từ hệ thống đo, hoặc bấm **Thêm thùng rót chung** nếu nhiều mã hàng rót chung 1 thùng."
+    },
+    {
+     "type": "step",
+     "text": "Kiểm tra các dòng trong bảng **Chi tiết mẻ đúc** (③): Sản phẩm, Mã mẻ, SL đúc (VD: 22x4), Áp suất (Min/Max), Nhiệt (°C), KL (kg), TG (s), Giờ rót, Bơm, Ghi chú. Các ô vượt ngưỡng công nghệ sẽ tô viền đỏ cảnh báo."
+    },
+    {
+     "type": "step",
+     "text": "Để sửa yêu cầu công nghệ riêng cho dòng hoặc xóa dòng, bấm nút **⋯** cuối dòng. Để đính ảnh hiện trường, bấm biểu tượng máy ảnh trên dòng; để đổi sang ngày/ca khác trong 24h, vào **Thao tác khác > Đổi ca**."
+    },
+    {
+     "type": "step",
+     "text": "Bấm nút **Lưu báo cáo ca** (hoặc **Cập nhật báo cáo**) (④). Sau khi lưu, có thể bấm **Xuất ảnh Zalo** để tải file PNG gửi nhóm."
+    },
+    {
+     "type": "heading",
+     "text": "Giải thích các trường thông tin"
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Tên trường",
+       "Bắt buộc",
+       "Ý nghĩa",
+       "Ví dụ"
+      ],
+      [
+       "Người lập báo cáo *",
+       "Có",
+       "Họ tên người chịu trách nhiệm lập phiếu ca.",
+       "Lê Quốc Tuấn"
+      ],
+      [
+       "SL đúc",
+       "Có",
+       "Số lượng chùm/khuôn dạng 22x4, 4hx1 hoặc số nguyên > 0.",
+       "22x4"
+      ],
+      [
+       "Áp suất (Min / Max)",
+       "Không",
+       "Áp suất chân không thực tế (kg/cm²), trị tuyệt đối tối đa 1,033.",
+       "0.55 / 0.63"
+      ],
+      [
+       "Nhiệt (°C)",
+       "Không",
+       "Nhiệt độ rót thực tế (°C).",
+       "1580"
+      ],
+      [
+       "KL (kg) / TG (s)",
+       "Không",
+       "Khối lượng thép rót (kg) và Thời gian rót (giây > 0) để tự tính vận tốc kg/s.",
+       "480 kg / 36 s"
+      ]
+     ]
+    },
+    {
+     "type": "result",
+     "text": "Báo cáo được lưu với trạng thái **Đang mở sửa (<24h)**, tự động tính vận tốc rót và đánh dấu cảnh báo các dòng lệch chuẩn."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Lỗi **\"Áp suất chân không không thể vượt quá giới hạn vật lý 1,033 kg/cm².\"** → Nhập đúng đơn vị kg/cm² (VD 0.58), không nhập kPa hay 58 (có thể bấm **Xem cách xử lý** ngay trên thông báo lỗi).",
+      "Lỗi **\"Định dạng Số lượng đúc không hợp lệ\"** → Chỉ nhập dạng 22x4, 4hx1 hoặc số nguyên dương như 10.",
+      "Khi đổi ngày/ca mà mạng yếu chưa nạp xong phiếu, hệ thống sẽ hiện khung tạm khóa nhập liệu kèm nút **Thử lại** để tránh ghi đè nhầm dữ liệu.",
+      "Sau **24 giờ** kể từ lúc gửi, báo cáo tự động khóa. Nếu cần sửa lại, báo **Chuyên trách Dữ liệu NCCN** hoặc **Admin** mở khóa giúp.",
+      "Chỉ nhận **ảnh thật** (JPG, PNG, WEBP, GIF, BMP, HEIC), mỗi ảnh **tối đa 15 MB**. Tệp khác, ảnh rỗng (0 byte) hoặc quá lớn bị từ chối cả lượt tải; bỏ tệp đó ra rồi tải lại.",
+      "Bắt buộc nhập **tên người lập báo cáo**; để trống hoặc chỉ gõ dấu cách sẽ không lưu được."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "4.4",
+   "chapter": 4,
+   "title": "Tra cứu Sổ Báo cáo Chất lượng BM.04.02 (Riêng PX Đúc 1)",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "report_book"
+   ],
+   "access": {
+    "any_permission": [
+     "reports.view_own"
+    ],
+    "workshop_form": "BM.KTCN.04.02"
+   },
+   "keywords": "sổ báo cáo xem lại sửa phiếu in",
+   "quick": [
+    "Chọn khoảng ngày hoặc gõ ô **Tìm kiếm nhanh**.",
+    "Bấm **Xem** để đọc phiếu, **Sửa** nếu còn trong 24 giờ.",
+    "Bấm **⋯** để xuất ảnh hoặc in A4."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Xem lại lịch sử các ca đã báo cáo, lọc theo ngày/tìm kiếm, mở sửa (nếu còn trong 24h), xuất ảnh PNG hoặc in phiếu A4."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Sản xuất & Báo cáo > Sổ Báo cáo Chất lượng**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Chọn bộ lọc thời gian nhanh (**Hôm nay**, **Tuần này**, **Tháng này**, **Năm nay**), **Từ ngày / Đến ngày** hoặc gõ từ khóa vào ô **Tìm kiếm nhanh**."
+    },
+    {
+     "type": "image",
+     "src": "px_duc1_05_so_bao_cao_0402.webp",
+     "caption": "Hình 4.5: Sổ Báo cáo Công nghệ Đúc BM.04.02 của PX Đúc 1",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Chuyển giữa chế độ **Theo phiếu báo cáo** (①) và **Chi tiết từng SP** (②). Tại chế độ chi tiết dòng, bấm nút **1 Hz** để xem biểu đồ chân không."
+    },
+    {
+     "type": "step",
+     "text": "Bấm **Xem** (③) để mở phiếu chỉ đọc, bấm **Sửa** (nếu còn hạn 24h) để chỉnh sửa, hoặc bấm nút **⋯** chọn **Xuất ảnh PNG** / **In phiếu A4**."
+    },
+    {
+     "type": "result",
+     "text": "Tra cứu nhanh lịch sử các mẻ đúc của PX Đúc 1 và xuất được ảnh PNG hoặc bản in A4."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "PX Đúc 1 chỉ thấy sổ **BM.04.02** của riêng phân xưởng mình; không xem được báo cáo của các phân xưởng khác."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "4.5",
+   "chapter": 4,
+   "title": "Lập Báo cáo Đánh giá Chất lượng Ngày (BM.KTCN.04.03) & Xuất ảnh Zalo",
+   "updated_at": "2026-12-15",
+   "screens": [
+    "daily_report"
+   ],
+   "access": {
+    "any_permission": [
+     "reports.create_edit_own_24h"
+    ],
+    "workshop_form": "BM.KTCN.04.03"
+   },
+   "keywords": "nhập báo cáo chất lượng ảnh lỗi zalo 0403",
+   "quick": [
+    "Kiểm tra **Ngày**, **Ca** và nhập **Người lập báo cáo**.",
+    "Chọn sản phẩm, nhập **SL đánh giá**.",
+    "Không lỗi: tích **Đạt 100%**. Có lỗi: chọn **Xử lý** hoặc **Hủy**, nhập số lượng và tình trạng lỗi.",
+    "Gắn ảnh lỗi vào dòng.",
+    "Bấm **Lưu báo cáo ngày**, sau đó **Xuất ảnh gửi Zalo**."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Nhập số lượng đánh giá, sản phẩm đạt/xử lý/hỏng hằng ngày, đính kèm ảnh lỗi và xuất ảnh báo cáo 14 cột + link Album gửi nhóm Zalo."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Sản xuất & Báo cáo > Báo cáo Ca sản xuất** (mở mặc định khi 3 PX sau đúc đăng nhập)"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Kiểm tra **Ngày báo cáo**, **Ca sản xuất** và nhập **Người lập báo cáo** (①) ở khung trên cùng."
+    },
+    {
+     "type": "image",
+     "src": "px_ht_01_bao_cao_0403.webp",
+     "caption": "Hình 4.6: Giao diện lập Báo cáo Chất lượng BM.KTCN.04.03 và Khay ảnh",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Tại bảng **Chi tiết sản phẩm**, chọn **Sản phẩm**, nhập **SL đánh giá**. Nếu toàn bộ lô không có lỗi, tích chọn **Đạt 100%** (②). Nếu có lỗi, bỏ tích Đạt 100%, chọn loại **Xử lý** hoặc **Hủy**, nhập **SL**, chọn **Tình trạng lỗi** và ghi chú."
+    },
+    {
+     "type": "step",
+     "text": "Để đính kèm ảnh lỗi: bấm **+ Tải nhiều ảnh** hoặc dán trực tiếp từ Zalo bằng **Ctrl+V** vào **Khay ảnh tạm**, tích chọn ảnh rồi bấm **Gắn ảnh vào dòng đang chọn** (hoặc bấm **+ Ảnh** ngay trên từng dòng lỗi)."
+    },
+    {
+     "type": "step",
+     "text": "Bấm nút **Lưu báo cáo ngày** / **Cập nhật báo cáo** (④) (hoặc nhấn **Ctrl+S**)."
+    },
+    {
+     "type": "step",
+     "text": "Để gửi báo cáo lên nhóm Zalo lãnh đạo, bấm nút **Xuất ảnh gửi Zalo** (③ ở Hình 4.6). Trong popup hiện ra, bấm **1. Copy ảnh bảng vào Clipboard** (hoặc **Tải file PNG**) và **2. Copy tin nhắn + Link Album** (①) để dán thẳng vào Zalo. Link Album có hạn **30 ngày** (hiển thị **Link mở được đến DD/MM/YYYY.** và tự gia hạn thêm 30 ngày khi copy nếu còn dưới 7 ngày). Nếu gửi nhầm nhóm hoặc cần khóa link cũ, bấm 2 lần nút **Thu hồi link đã gửi** (②)."
+    },
+    {
+     "type": "image",
+     "src": "px_ht_02_xuat_anh_zalo.webp",
+     "caption": "Hình 4.7: Hộp thoại Xuất ảnh Báo cáo 14 cột, hạn Link Album 30 ngày và nút Thu hồi link",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "heading",
+     "text": "Giải thích các trường thông tin"
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Tên trường",
+       "Bắt buộc",
+       "Ý nghĩa",
+       "Ví dụ"
+      ],
+      [
+       "Người lập báo cáo *",
+       "Có",
+       "Họ tên người lập báo cáo ca.",
+       "Nguyễn Văn Minh"
+      ],
+      [
+       "SL đánh giá *",
+       "Có",
+       "Tổng số lượng sản phẩm kiểm tra trong ca (≥ 1).",
+       "60"
+      ],
+      [
+       "Đạt 100%",
+       "Không",
+       "Tích nếu cả lô đều đạt, không phát sinh lỗi xử lý hay hủy.",
+       "Không tích"
+      ],
+      [
+       "Xử lý / Hủy + SL",
+       "Có (nếu không Đạt 100%)",
+       "Phân loại lỗi sửa lại (Xử lý) hay phế phẩm (Hủy) và số lượng tương ứng.",
+       "Xử lý: 8; Hủy: 2"
+      ],
+      [
+       "Tình trạng lỗi *",
+       "Có (khi SL > 0)",
+       "Chọn đúng tên lỗi chuẩn trong danh mục.",
+       "Rỗ miệng gia công"
+      ]
+     ]
+    },
+    {
+     "type": "result",
+     "text": "Báo cáo BM.KTCN.04.03 được lưu kèm ảnh lỗi trong thư mục Drive sản phẩm và sinh mã chia sẻ Album công khai."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Lỗi **\"Tổng SL Hỏng vượt quá SL Đánh giá\"** hoặc **\"SL Xử lý + Tổng SL Hỏng vượt quá SL Đánh giá\"** → Kiểm tra lại số lượng đánh giá và số lượng lỗi trên các dòng.",
+      "Lỗi **\"Không thể tải tệp ảnh rỗng (0 byte)\"** → Tệp ảnh bị lỗi, chọn lại ảnh hợp lệ khác.",
+      "Nếu bấm **Xuất ảnh gửi Zalo** trên mạng HTTP nội bộ không hiện nút Copy 1 chạm, bấm **Tải file PNG** hoặc chuột phải vào ảnh chọn \"Sao chép hình ảnh\".",
+      "Chỉ nhận **ảnh thật** (JPG, PNG, WEBP, GIF, BMP, HEIC), mỗi ảnh **tối đa 15 MB**. Tệp khác, ảnh rỗng (0 byte) hoặc quá lớn bị từ chối cả lượt tải; bỏ tệp đó ra rồi tải lại.",
+      "Bắt buộc nhập **tên người lập báo cáo**; để trống hoặc chỉ gõ dấu cách sẽ không lưu được."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "4.6",
+   "chapter": 4,
+   "title": "Tra cứu Sổ Báo cáo Chất lượng BM.04.03",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "report_book"
+   ],
+   "access": {
+    "any_permission": [
+     "reports.view_own"
+    ],
+    "workshop_form": "BM.KTCN.04.03"
+   },
+   "keywords": "sổ báo cáo xem lại sửa phiếu in",
+   "quick": [
+    "Chọn khoảng ngày hoặc gõ ô **Tìm kiếm nhanh**.",
+    "Chọn **Theo phiếu báo cáo** hoặc **Chi tiết từng SP**.",
+    "Bấm **Xem**, **Sửa** (trong 24 giờ) hoặc **⋯** để xuất ảnh, in A4."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Xem lại toàn bộ lịch sử báo cáo BM.KTCN.04.03 của riêng phân xưởng mình, mở sửa (trong 24h) hoặc xuất ảnh/in A4."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Sản xuất & Báo cáo > Sổ Báo cáo Chất lượng**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Dùng thanh **Lọc nhanh** hoặc nhập **Từ ngày / Đến ngày**, ô **Tìm kiếm nhanh** để lọc phiếu cần xem."
+    },
+    {
+     "type": "image",
+     "src": "px_ht_04_so_bao_cao_0403.webp",
+     "caption": "Hình 4.8: Sổ Báo cáo Chất lượng BM.04.03 của phân xưởng",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Bấm chuyển giữa **Theo phiếu báo cáo** và **Chi tiết từng SP** để xem sâu đến từng mã hàng và từng dòng lỗi."
+    },
+    {
+     "type": "step",
+     "text": "Bấm **Xem** để xem phiếu, **Sửa** (chỉ hiện khi phiếu còn trong 24h hoặc vừa được NCCN/Admin mở khóa), hoặc mở menu **⋯** để **Xuất ảnh PNG** / **In phiếu A4**."
+    },
+    {
+     "type": "result",
+     "text": "Xem nhanh tỷ lệ Đạt ngay, Xử lý, Hỏng theo ngày và mở lại phiếu trong 24h khi cần điều chỉnh."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Khi phiếu hiện trạng thái **Đã khóa**, nút **Sửa** sẽ biến mất. Hãy liên hệ **Chuyên trách Dữ liệu NCCN** hoặc **Admin** mở khóa 24h nếu phát hiện sai sót cần sửa."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "4.7",
+   "chapter": 4,
+   "title": "Kê khai Hàng hủy bù công đoạn & Hàng lỗi xử lý phát sinh",
+   "updated_at": "2026-12-15",
+   "screens": [
+    "piecework_scrap"
+   ],
+   "access": {
+    "any_permission": [
+     "piecework.create_edit_own"
+    ],
+    "workshop_form": "BM.KTCN.04.03"
+   },
+   "keywords": "hàng hủy hàng lỗi phôi VF giờ công lương",
+   "quick": [
+    "Bấm **Kê khai hủy** / **Kê khai giờ công** ở gợi ý đầu trang, hoặc **Thêm dòng**.",
+    "Nhập nguyên nhân và thông số (mã phôi, kg, % công đoạn, giờ công).",
+    "Bấm **Lưu vào Sổ kê khai**.",
+    "Chờ KCS xác nhận hiện trường."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Kê khai từng phôi hủy (SCRAP) và công việc sửa hàng lỗi (REWORK) để KCS xác nhận hiện trường làm căn cứ tính bổ sung lương khoán."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Sản xuất & Báo cáo > Khoán & Hàng hủy/Lỗi** > Tab **Sổ hàng hủy bù công đoạn** / **Sổ hàng lỗi và xử lý phát sinh**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Nếu đã nhập Báo cáo Ca BM.04.03, bấm ngay nút **Kê khai hủy** hoặc **Kê khai giờ công** trên banner gợi ý ở đầu trang (①) để tự động điền sẵn sản phẩm, nguyên nhân và ảnh; hoặc bấm nút **Thêm dòng Hàng Hủy** (②) / **Thêm dòng Hàng Lỗi**."
+    },
+    {
+     "type": "image",
+     "src": "px_ht_05_so_hang_huy.webp",
+     "caption": "Hình 4.9: Sổ hàng hủy bù công đoạn và gợi ý từ Báo cáo Ca",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Trong hộp thoại kê khai, chọn **Sản phẩm**, nhập **Nguyên nhân chi tiết**, rồi nhập thông số: với Hàng hủy nhập **Mã số phôi (VF...)**, **Khối lượng (kg)**, **% Công đoạn** (50%, 70%, 80%...), **Nơi bàn giao**, **Đơn giá (đ/kg)** (nếu đã biết); với Hàng lỗi nhập **Số lượng chi tiết**, **Thời gian xử lý (giờ công)**, **Nơi bàn giao**."
+    },
+    {
+     "type": "image",
+     "src": "px_ht_06_modal_them_hang_huy.webp",
+     "caption": "Hình 4.10: Hộp thoại thêm dòng kê khai Hàng hủy bù công đoạn",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Bấm **Lưu vào Sổ kê khai**. Chuyển sang tab **Sổ hàng lỗi và xử lý phát sinh** để theo dõi và kê khai các dòng sửa hàng lỗi."
+    },
+    {
+     "type": "image",
+     "src": "px_ht_07_so_hang_loi.webp",
+     "caption": "Hình 4.11: Sổ hàng lỗi và xử lý phát sinh",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Nếu cần sửa nhanh đơn giá nhiều dòng hàng hủy trực tiếp trên bảng, sửa số tiền rồi bấm nút **Lưu đơn giá đã sửa** (hoặc nhấn **Ctrl+S**) trên thanh nổi phía dưới."
+    },
+    {
+     "type": "heading",
+     "text": "Giải thích các trường thông tin"
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Tên trường",
+       "Bắt buộc",
+       "Ý nghĩa",
+       "Ví dụ"
+      ],
+      [
+       "Ngày ghi nhận",
+       "Có",
+       "Ngày phát sinh phôi hủy hoặc giờ công xử lý.",
+       "14/12/2026"
+      ],
+      [
+       "Nguyên nhân chi tiết *",
+       "Có",
+       "Mô tả rõ lỗi để in lên phiếu trình duyệt.",
+       "Rỗ khí xuyên thành mặt bích"
+      ],
+      [
+       "Mã số phôi (VF...) *",
+       "Có (Hàng hủy)",
+       "Mã định danh duy nhất trên từng phôi hủy, không được trùng lặp.",
+       "VF-2612-001"
+      ],
+      [
+       "Khối lượng (kg) *",
+       "Có (Hàng hủy)",
+       "Khối lượng phôi thực tế (> 0).",
+       "42.5"
+      ],
+      [
+       "% Công đoạn *",
+       "Có (Hàng hủy)",
+       "Tỷ lệ hoàn thành công đoạn trước khi hủy (1% đến 100%).",
+       "80"
+      ],
+      [
+       "Nơi bàn giao *",
+       "Có",
+       "Nơi nhận phôi hủy hoặc nhận hàng sau xử lý.",
+       "Hồi liệu / PX Hoàn thiện"
+      ],
+      [
+       "Đơn giá (đ/kg)",
+       "Có khi trình",
+       "Đơn giá tính tiền bù (≥ 0); có thể nhập sau trước khi gửi KSCL.",
+       "22000"
+      ],
+      [
+       "SL chi tiết * & Giờ công *",
+       "Có (Hàng lỗi)",
+       "Số lượng SP (nguyên ≥ 1) và tổng giờ công xử lý (> 0).",
+       "6 SP · 3.5 giờ"
+      ]
+     ]
+    },
+    {
+     "type": "result",
+     "text": "Các dòng kê khai nằm ở trạng thái **Chờ KCS** để KCS kiểm tra thực tế và xác nhận."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Lỗi **\"Mã số phôi '...' đã được kê khai hủy trước đó...\"** → Mỗi mã phôi VF chỉ được kê khai 1 lần duy nhất trong toàn hệ thống.",
+      "Sau khi KCS đã bấm **Xác nhận**, phân xưởng **không được sửa** thông số kỹ thuật (khối lượng, % công đoạn, giờ công...) mà chỉ sửa được **Đơn giá** hoặc **Ghi chú**. Nếu cần sửa kỹ thuật, nhờ KCS bấm **Mở khóa KCS** trước.",
+      "Phân xưởng Đúc 1 không thuộc nhóm kê khai lương phát sinh nên không xem được Sổ và Phiếu."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "4.8",
+   "chapter": 4,
+   "title": "Gom Phiếu tổng hợp bổ sung lương khoán & Gửi trình duyệt",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "piecework_scrap"
+   ],
+   "access": {
+    "any_permission": [
+     "piecework.create_edit_own"
+    ],
+    "workshop_form": "BM.KTCN.04.03"
+   },
+   "keywords": "lương khoán gửi duyệt phiếu trả lại đơn giá",
+   "quick": [
+    "Tích các dòng KCS đã xác nhận, bấm **Lập Phiếu Trình duyệt**.",
+    "Nhập tiêu đề và người lập, bấm **Tạo Phiếu Tổng hợp**.",
+    "Mở phiếu, điền đủ **Đơn giá**.",
+    "Bấm **Gửi Phòng KSCL thẩm tra**."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Tổng hợp các dòng hàng hủy/hàng lỗi đã được KCS xác nhận thành Phiếu trình Phòng KSCL thẩm tra và Giám đốc Kỹ thuật phê duyệt."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Sản xuất & Báo cáo > Khoán & Hàng hủy/Lỗi** > Tab **Phiếu tổng hợp trình duyệt**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Sau khi KCS đã xác nhận các dòng kê khai, tích chọn các dòng sẵn sàng (hoặc để trống để gom tất cả dòng sẵn sàng) và bấm **Lập Phiếu Trình duyệt** (③ ở Hình 4.5) hoặc **Lập Phiếu Tổng hợp mới**."
+    },
+    {
+     "type": "step",
+     "text": "Nhập **Tiêu đề phiếu**, **Người lập biểu (Phân xưởng)**, **Ghi chú đính kèm** rồi bấm **Tạo Phiếu Tổng hợp** (phiếu ở trạng thái **Bản nháp tại xưởng**)."
+    },
+    {
+     "type": "step",
+     "text": "Bấm **Sửa & Trình** trên dòng phiếu để mở chi tiết phiếu, kiểm tra đủ **Đơn giá** cho các dòng hàng hủy, bổ sung/gỡ dòng nếu cần, rồi bấm **Gửi Phòng KSCL thẩm tra**."
+    },
+    {
+     "type": "image",
+     "src": "px_ht_08_phieu_luong_khoan.webp",
+     "caption": "Hình 4.12: Chi tiết Phiếu tổng hợp bổ sung lương khoán và nút gửi trình duyệt",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Nếu phiếu bị **Trả lại chỉnh sửa**, mở lại phiếu xem lý do trả lại, chỉnh sửa theo yêu cầu rồi bấm **Gửi Phòng KSCL thẩm tra** lại. Có thể bấm **Xuất Excel (.xlsx)** hoặc **Xem Bản in A4** bất kỳ lúc nào."
+    },
+    {
+     "type": "heading",
+     "text": "Giải thích các trường thông tin"
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Tên trường",
+       "Bắt buộc",
+       "Ý nghĩa",
+       "Ví dụ"
+      ],
+      [
+       "Tiêu đề phiếu *",
+       "Có",
+       "Tên gọi gợi nhớ kỳ tổng hợp lương khoán.",
+       "Phiếu bổ sung lương khoán đợt 1"
+      ],
+      [
+       "Từ ngày * / Đến ngày *",
+       "Có",
+       "Khoảng thời gian tổng hợp của phiếu.",
+       "09/12/2026 – 14/12/2026"
+      ],
+      [
+       "Người lập phiếu *",
+       "Có",
+       "Họ tên người lập biểu tại phân xưởng.",
+       "Nguyễn Văn Minh"
+      ]
+     ]
+    },
+    {
+     "type": "result",
+     "text": "Phiếu chuyển trạng thái **Chờ P.KSCL thẩm tra** và thông báo hiện trên chuông nhắc việc của Phòng KSCL."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Lỗi **\"Chưa có dòng nào đã được KCS xác nhận...\"** → Phải chờ KCS bấm Xác nhận hiện trường mới gom được vào phiếu.",
+      "Lỗi **\"Phôi '...': Chưa nhập Đơn giá (VNĐ/kg) trước khi trình duyệt.\"** → Điền đủ đơn giá cho mọi dòng Hàng hủy trước khi bấm gửi KSCL.",
+      "**Lưu ý quan trọng khi sửa phiếu bị Trả lại (RETURNED):** Nếu bạn sửa thông số kỹ thuật (khối lượng, % công đoạn, giờ công, mã phôi...), hệ thống tự mở khóa xác nhận KCS trên dòng đó — bạn phải nhờ KCS xác nhận lại mới gửi trình lại được."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "4.9",
+   "chapter": 4,
+   "title": "Đề xuất Sản phẩm mới khi gặp mã chưa có",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "daily_report"
+   ],
+   "access": {
+    "any_permission": [
+     "products.propose_new"
+    ]
+   },
+   "keywords": "mã mới chưa có sản phẩm",
+   "quick": [
+    "Ở **Báo cáo Ca sản xuất**, bấm **Thao tác khác > + Đề xuất SP mới**.",
+    "Nhập tên sản phẩm, mác thép và ghi chú.",
+    "Bấm **Gửi đề xuất**."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Gửi yêu cầu tạo mã sản phẩm mới lên bộ phận Chuyên trách Dữ liệu NCCN khi xưởng gia công/đúc mã hàng chưa có trong danh mục."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Sản xuất & Báo cáo > Báo cáo Ca sản xuất > Thao tác khác > + Đề xuất SP mới**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Trong màn hình **Báo cáo Ca sản xuất**, bấm nút **Thao tác khác** ở góc trên bên phải và chọn **+ Đề xuất SP mới**."
+    },
+    {
+     "type": "image",
+     "src": "px_ht_03_de_xuat_sp_moi.webp",
+     "caption": "Hình 4.13: Biểu mẫu Đề xuất Sản phẩm mới gửi bộ phận Dữ liệu NCCN",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Nhập **Tên sản phẩm mới** (bắt buộc), **Mác thép** (nếu biết) và **Ghi chú gửi NCCN** (khách hàng, số lượng lô đầu...)."
+    },
+    {
+     "type": "step",
+     "text": "Bấm nút **Gửi đề xuất**."
+    },
+    {
+     "type": "heading",
+     "text": "Giải thích các trường thông tin"
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Tên trường",
+       "Bắt buộc",
+       "Ý nghĩa",
+       "Ví dụ"
+      ],
+      [
+       "Tên sản phẩm mới *",
+       "Có",
+       "Tên chi tiết/bản vẽ sản phẩm đang làm tại xưởng.",
+       "ALKTOP 1650H"
+      ],
+      [
+       "Mác thép (nếu rõ)",
+       "Không",
+       "Mác vật liệu ghi trên phiếu/lệnh; để trống sẽ ghi 'Chờ NCCN xác nhận'.",
+       "SCW480"
+      ],
+      [
+       "Ghi chú gửi NCCN",
+       "Không",
+       "Thông tin khách hàng hoặc quy cách bổ sung.",
+       "Lô thử 20 phôi khách Win-Win"
+      ]
+     ]
+    },
+    {
+     "type": "result",
+     "text": "Hệ thống tạo mã tạm CHO_DUYET.xxxxxx và hiển thị ngay trong danh sách chờ duyệt của **Chuyên trách Dữ liệu NCCN**."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Sản phẩm mới đề xuất sẽ **chưa xuất hiện** trong danh sách chọn của phân xưởng cho đến khi NCCN phê duyệt và cấp mã chuẩn."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "4.10",
+   "chapter": 4,
+   "title": "Xem Bảng tổng hợp lỗi & Tiến độ Hồ sơ KPH",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "tech_meeting"
+   ],
+   "access": {
+    "any_permission": [
+     "tech_meeting.view"
+    ],
+    "roles": [
+     "PHAN_XUONG"
+    ]
+   },
+   "keywords": "lỗi kph",
+   "quick": [
+    "Mở **Họp CN & Hồ sơ KPH**.",
+    "Tab **Bảng tổng hợp lỗi**: lọc theo xưởng để xem tỷ lệ lỗi.",
+    "Tab **Hồ sơ KPH**: bấm **Xem chi tiết** hoặc tải PDF."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Theo dõi các điểm nóng lỗi của xưởng và biết kết quả chỉ đạo, biện pháp xử lý từ các cuộc Họp Công nghệ."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Điều hành & Tri thức > Họp CN & Hồ sơ KPH**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Bấm vào mục **Họp CN & Hồ sơ KPH** trên thanh điều hướng bên trái."
+    },
+    {
+     "type": "step",
+     "text": "Tại tab **Bảng tổng hợp lỗi**, lọc theo tên phân xưởng mình để xem tỷ lệ lỗi mới nhất và cờ cảnh báo."
+    },
+    {
+     "type": "step",
+     "text": "Chuyển sang tab **Hồ sơ KPH**, bấm **Xem chi tiết** trên hồ sơ cần đọc để xem nguyên nhân gốc, phương án xử lý lô hiện tại hoặc tải file PDF (Tải PDF / In A4)."
+    },
+    {
+     "type": "result",
+     "text": "Nắm rõ chỉ đạo kỹ thuật của Ban Giám đốc/NCCN đối với từng mã hàng lỗi tại xưởng."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Tài khoản Phân xưởng chỉ có quyền **xem**, không tạo/sửa/xóa Hồ sơ KPH, không thấy tab **Khiếu nại khách hàng** và không gọi được chức năng Copy Hồ sơ cho AI.",
+      "**Bảo mật khách hàng:** Tên Khách hàng (hiển thị —), đường dẫn Google Drive, ghi chú/mã PO nguồn khiếu nại khách hàng (kể cả trên file PDF xuất ra) và link album của xưởng khác đều tự động được ẩn với tài khoản Phân xưởng."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "5.0",
+   "chapter": 5,
+   "title": "Phòng KSCL làm được gì",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "piecework_scrap"
+   ],
+   "access": {
+    "roles": [
+     "PHONG_KSCL"
+    ]
+   },
+   "keywords": "",
+   "quick": [],
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Vai trò **Phòng KSCL (KCS)** (PHONG_KSCL, tài khoản mẫu kscl@vico.vn) thực hiện kiểm tra xác nhận hàng lỗi/hủy hằng ngày tại hiện trường, thẩm tra phiếu bổ sung lương khoán của 3 phân xưởng sau đúc trước khi trình Giám đốc Kỹ thuật, đồng thời giám sát Sổ Báo cáo Chất lượng, Dashboard và tra cứu Danh mục chuẩn / Vật liệu."
+    },
+    {
+     "type": "bullet",
+     "text": "**Được làm:** Xác nhận & Mở khóa KCS trên dòng kê khai; Thẩm tra Đạt hoặc Trả lại phiếu lương khoán; xem & xuất PNG/In A4 Sổ Báo cáo toàn công ty; xem Bãi rót LFC & biểu đồ 1 Hz; xem Dashboard Điều hành; tra cứu Danh mục chuẩn & Vật liệu (chỉ xem); xem Bảng lỗi & Hồ sơ KPH."
+    },
+    {
+     "type": "bullet",
+     "text": "**Không được làm:** Lập/sửa/mở khóa 24h báo cáo ngày; bấm giờ LFC; kê khai/xóa dòng hoặc duyệt cuối GĐKT trên phiếu lương; thêm/sửa/xóa Danh mục chuẩn; xem Hồ sơ Kỹ thuật SP (ai_chat.access); mở menu Kho Tri thức (chỉ có quyền tra cứu dữ liệu thường, không xem tài liệu độc quyền) hay vào Dự án Cải tiến; ghi nhận Khiếu nại KH hoặc duyệt KPH."
+    }
+   ]
+  },
+  {
+   "id": "5.1",
+   "chapter": 5,
+   "title": "KCS Xác nhận hiện trường hàng hủy / hàng lỗi hằng ngày",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "piecework_scrap"
+   ],
+   "access": {
+    "any_permission": [
+     "piecework.verify_kscl"
+    ]
+   },
+   "keywords": "xác nhận hiện trường mở khóa",
+   "quick": [
+    "Mở sổ hàng hủy hoặc hàng lỗi, lọc xưởng và ngày.",
+    "Đối chiếu phôi thực tế với mã phôi, khối lượng.",
+    "Bấm **Xác nhận** từng dòng, hoặc tích nhiều dòng rồi **KCS xác nhận**.",
+    "Xưởng nhập sai: **⋯ > Mở khóa KCS**."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Kiểm tra thực tế phôi hủy hoặc công việc sửa chữa tại xưởng và xác nhận vào sổ để phân xưởng đủ điều kiện gom Phiếu tổng hợp."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Sản xuất & Báo cáo > Khoán & Hàng hủy/Lỗi** (mở mặc định khi Phòng KSCL đăng nhập)"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Chọn tab **Sổ hàng hủy bù công đoạn** hoặc **Sổ hàng lỗi và xử lý phát sinh**. Lọc theo **Phân xưởng**, **Ngày**, **Sản phẩm** (mặc định tích sẵn Chưa gom phiếu)."
+    },
+    {
+     "type": "image",
+     "src": "kscl_01_xac_nhan_kcs.webp",
+     "caption": "Hình 5.1: Màn hình KCS xác nhận hiện trường cho các dòng kê khai hàng hủy/lỗi",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Kiểm tra phôi thực tế tại xưởng/bãi hồi liệu khớp với Mã số phôi (VF...), Khối lượng (kg), % Công đoạn (hoặc Số lượng, Thời gian xử lý)."
+    },
+    {
+     "type": "step",
+     "text": "Bấm nút **Xác nhận** ngay trên từng dòng (①) hoặc tích chọn nhiều dòng rồi bấm nút **KCS xác nhận (N phôi/dòng)**."
+    },
+    {
+     "type": "step",
+     "text": "Nếu phân xưởng lỡ nhập sai thông số kỹ thuật và cần mở lại để sửa, bấm menu **...** cuối dòng chọn **Mở khóa KCS**."
+    },
+    {
+     "type": "heading",
+     "text": "Giải thích các trường thông tin"
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Tên trường",
+       "Bắt buộc",
+       "Ý nghĩa",
+       "Ví dụ"
+      ],
+      [
+       "Mã số phôi (VF...) / SL",
+       "Có",
+       "Đối chiếu trực tiếp với phôi hỏng/lô hàng sửa ngoài xưởng.",
+       "VF-2612-004"
+      ],
+      [
+       "Khối lượng / % Công đoạn",
+       "Có",
+       "Phải > 0 kg và % Công đoạn từ 1% đến 100% mới xác nhận được.",
+       "41 kg · 80%"
+      ],
+      [
+       "Nơi bàn giao",
+       "Có",
+       "Nơi tiếp nhận phôi hủy hoặc hàng xử lý.",
+       "Hồi liệu"
+      ]
+     ]
+    },
+    {
+     "type": "result",
+     "text": "Trạng thái dòng chuyển từ **Chờ KCS** sang tên người xác nhận KCS (lấy cố định theo tài khoản đang đăng nhập) và khóa các thông số kỹ thuật để chống sửa sai lệch về sau."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "**Nguyên tắc tách biệt nhiệm vụ (SoD):** Hệ thống chặn (403) nếu một tài khoản cố tự KCS xác nhận dòng do chính tài khoản đó kê khai.",
+      "Lỗi **\"Dòng '...': Chưa nhập Nguyên nhân lỗi/hủy.\"** hoặc **\"Khối lượng (kg) phải > 0\"** → Yêu cầu phân xưởng bổ sung đủ thông tin trước khi KCS xác nhận.",
+      "Không thể **Mở khóa KCS** nếu dòng đó đã nằm trong phiếu đang chờ duyệt hoặc đã phê duyệt (PENDING_KSCL / PENDING_TECH_DIRECTOR / APPROVED)."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "5.2",
+   "chapter": 5,
+   "title": "Phòng KSCL Thẩm tra hoặc Trả lại Phiếu tổng hợp lương khoán",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "piecework_scrap"
+   ],
+   "access": {
+    "any_permission": [
+     "piecework.verify_kscl"
+    ]
+   },
+   "keywords": "thẩm tra trả lại lương khoán",
+   "quick": [
+    "Mở tab **Phiếu tổng hợp trình duyệt**.",
+    "Bấm **Xem** phiếu **Chờ P.KSCL thẩm tra**.",
+    "Đúng: bấm **KSCL Thẩm tra Đạt → Trình GĐKT**.",
+    "Sai: nhập lý do rồi bấm **Trả lại**."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Kiểm tra tính hợp lý của toàn bộ Phiếu bổ sung lương khoán do phân xưởng gửi lên (số lượng, đơn giá so với kỳ trước) trước khi trình GĐKT phê duyệt."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Sản xuất & Báo cáo > Khoán & Hàng hủy/Lỗi > Tab Phiếu tổng hợp trình duyệt**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Mở tab **Phiếu tổng hợp trình duyệt** (hoặc bấm trực tiếp từ **Chuông thông báo** trên thanh trên cùng)."
+    },
+    {
+     "type": "step",
+     "text": "Tìm các phiếu có trạng thái **Chờ P.KSCL thẩm tra**, bấm **Xem** để mở hộp thoại chi tiết phiếu."
+    },
+    {
+     "type": "image",
+     "src": "kscl_02_tham_tra_phieu.webp",
+     "caption": "Hình 5.2: Hộp thoại thẩm tra Phiếu tổng hợp lương khoán của Phòng KSCL",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Kiểm tra khối tổng hợp 6 giây/phiếu (chú ý ô **Giá TB kỳ này vs kỳ trước (%Δ)** có cảnh báo cam >10% hoặc đỏ >25%) và bảng chi tiết các dòng bên dưới. Tên ký **Người thẩm tra** (①) được hệ thống lấy cố định từ tài khoản đang đăng nhập (chỉ đọc, không sửa tay được)."
+    },
+    {
+     "type": "step",
+     "text": "Nếu số liệu chính xác, bấm **KSCL Thẩm tra Đạt → Trình GĐKT** (④). Nếu phát hiện sai sót, nhập rõ lý do vào ô **Ghi chú nhanh / Lý do trả lại...** (②) và bấm **Trả lại** (③) (tối thiểu 5 ký tự trên giao diện)."
+    },
+    {
+     "type": "step",
+     "text": "Nếu cần duyệt nhiều phiếu cùng lúc, tích chọn các phiếu **Chờ P.KSCL thẩm tra** ngoài bảng và dùng thanh thao tác hàng loạt bên dưới (**KSCL Thẩm tra Đạt → Trình GĐKT (N)** hoặc **Trả lại (N)**)."
+    },
+    {
+     "type": "heading",
+     "text": "Giải thích các trường thông tin"
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Tên trường",
+       "Bắt buộc",
+       "Ý nghĩa",
+       "Ví dụ"
+      ],
+      [
+       "Người thẩm tra (chỉ đọc)",
+       "Tự động",
+       "Lấy cố định theo họ tên tài khoản đang đăng nhập để chống giả mạo chữ ký.",
+       "Phòng Kiểm soát Chất lượng (KSCL / KCS)"
+      ],
+      [
+       "Lý do trả lại",
+       "Có (khi Trả lại)",
+       "Lý do chi tiết gửi phân xưởng chỉnh sửa (tối thiểu 5 ký tự).",
+       "Đơn giá phôi VF-002 cao hơn kỳ trước, đề nghị kiểm tra lại"
+      ]
+     ]
+    },
+    {
+     "type": "result",
+     "text": "Phiếu đạt chuyển sang **Chờ GĐKT phê duyệt**; phiếu trả lại chuyển về **Trả lại chỉnh sửa** và báo chuông nhắc việc cho phân xưởng."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "**Nguyên tắc tách biệt nhiệm vụ (SoD):** Một tài khoản không thể thẩm tra phiếu do chính tài khoản đó kê khai, chỉnh sửa hoặc gửi trình (403).",
+      "Lỗi **\"Vui lòng nhập lý do tối thiểu 5 ký tự\"** → Bắt buộc ghi rõ lý do khi trả lại phiếu.",
+      "Khi duyệt hàng loạt, chỉ được tích chọn các phiếu đang ở **cùng 1 trạng thái** (Chờ P.KSCL thẩm tra); toàn bộ lô được xử lý nguyên tử (nếu 1 phiếu lỗi sẽ không duyệt nửa chừng)."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "5.3",
+   "chapter": 5,
+   "title": "Xem Sổ Báo cáo Chất lượng toàn công ty, Bãi rót LFC & Dashboard",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "report_book",
+    "chairman_dashboard",
+    "lfc_plan_packing"
+   ],
+   "access": {
+    "any_permission": [
+     "reports.view_all"
+    ]
+   },
+   "keywords": "toàn công ty dashboard",
+   "quick": [
+    "Mở **Sổ Báo cáo Chất lượng**, chọn **BM.04.03** hoặc **BM.04.02**.",
+    "Lọc theo phân xưởng và thời gian.",
+    "Bấm **Xem** để xem phiếu, hoặc xuất ảnh / in A4."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Giám sát kết quả báo cáo hằng ngày của cả 4 phân xưởng và theo dõi biểu đồ tỷ lệ % Hỏng / % Xử lý trên Dashboard."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Sổ Báo cáo Chất lượng** | **Vận hành Bãi rót LFC** | **Dashboard Điều hành**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Vào **Sổ Báo cáo Chất lượng**: chọn tab **BM.04.03 · Đánh giá chất lượng** hoặc **BM.04.02 · Công nghệ đúc**, dùng bộ lọc **Phân xưởng** và thời gian để kiểm tra phiếu của mọi xưởng."
+    },
+    {
+     "type": "image",
+     "src": "kscl_03_so_bao_cao_toan_cty.webp",
+     "caption": "Hình 5.3: Sổ Báo cáo Chất lượng toàn công ty (đầy đủ 2 biểu mẫu)",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Bấm **Xem** để kiểm tra từng dòng lỗi/ảnh lỗi, bấm **Xuất ảnh PNG** hoặc **In phiếu A4** khi cần lưu hồ sơ."
+    },
+    {
+     "type": "step",
+     "text": "Vào **Dashboard Điều hành** để theo dõi hàng đợi chờ KSCL, biểu đồ xu hướng từng xưởng và bảng điểm nóng lỗi."
+    },
+    {
+     "type": "result",
+     "text": "Giám sát đầy đủ số liệu chất lượng toàn nhà máy theo thời gian thực."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Phòng KSCL chỉ xem, không có nút **Sửa**, **Lập báo cáo** hay **Mở khóa 24h**."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "5.4",
+   "chapter": 5,
+   "title": "Tra cứu Danh mục Chuẩn, Vật liệu & Đối sánh Quang phổ (Chỉ xem)",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "nccn_hub"
+   ],
+   "access": {
+    "any_permission": [
+     "catalog.view"
+    ]
+   },
+   "keywords": "mác thép quang phổ tra cứu",
+   "quick": [
+    "Mở **Danh mục Chuẩn NCCN**.",
+    "Tab **Vật liệu & Mác thép**: tra mác hoặc **Đối sánh Quang phổ Lò nấu**.",
+    "Các tab khác: tra tên chuẩn sản phẩm, khách hàng, loại lỗi."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Tra cứu mã sản phẩm chuẩn, khách hàng, loại lỗi và kiểm tra kết quả phân tích quang phổ lò nấu theo tiêu chuẩn vật liệu."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Cài tiến & Hệ thống > Danh mục Chuẩn NCCN**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Mở **Danh mục Chuẩn NCCN** (màn hình hiển thị huy hiệu **Chế độ Chỉ xem tra cứu**)."
+    },
+    {
+     "type": "step",
+     "text": "Chọn tab **Vật liệu & Mác thép**, có thể tra cứu mác nội bộ/quốc tế, mở chế độ **Đối sánh Quang phổ Lò nấu** (①) nhập % C, Si, Mn, Cr... để kiểm tra độ khớp mác thép, hoặc bấm **Export Excel** (②) để tải bảng vật liệu."
+    },
+    {
+     "type": "image",
+     "src": "kscl_04_danh_muc_vat_lieu.webp",
+     "caption": "Hình 5.4: Tra cứu Vật liệu và Đối sánh Quang phổ ở chế độ chỉ xem của Phòng KSCL",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Các tab khác (**Sản phẩm & Hồ sơ KT**, **Khách hàng**, **Loại lỗi chung**...) dùng để tra cứu đối chiếu tên chuẩn khi kiểm tra hiện trường."
+    },
+    {
+     "type": "heading",
+     "text": "Giải thích các trường thông tin"
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Tên trường",
+       "Bắt buộc",
+       "Ý nghĩa",
+       "Ví dụ"
+      ],
+      [
+       "Thành phần % nguyên tố (C, Si, Mn...)",
+       "Có (≥1 nguyên tố)",
+       "Hàm lượng % từ phiếu bắn quang phổ lò nấu.",
+       "C: 0.22, Si: 0.50, Mn: 0.85"
+      ],
+      [
+       "Dung sai mở rộng",
+       "Không",
+       "Chọn mức ±10%, ±15% (tiêu chuẩn) hoặc ±25%.",
+       "Tiêu chuẩn (±15%)"
+      ]
+     ]
+    },
+    {
+     "type": "result",
+     "text": "Hiển thị danh sách mác thép khớp theo tỷ lệ % độ khớp và xuất được file Excel khi cần."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Phòng KSCL **không** mở được Hồ sơ Kỹ thuật SP chi tiết và không thấy các nút Thêm/Sửa/Xóa/Import danh mục."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "5.5",
+   "chapter": 5,
+   "title": "Theo dõi Bảng tổng hợp lỗi & Hồ sơ KPH (Chỉ xem)",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "tech_meeting"
+   ],
+   "access": {
+    "any_permission": [
+     "tech_meeting.view"
+    ],
+    "roles": [
+     "PHONG_KSCL"
+    ]
+   },
+   "keywords": "",
+   "quick": [
+    "Mở **Họp CN & Hồ sơ KPH**.",
+    "Lọc ở tab **Bảng tổng hợp lỗi**.",
+    "Tab **Hồ sơ KPH**: bấm **Xem** hoặc tải PDF."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Tra cứu các điểm nóng lỗi và nắm bắt biện pháp khắc phục phòng ngừa (KPH) đang triển khai để phối hợp kiểm tra ngoài hiện trường."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Điều hành & Tri thức > Họp CN & Hồ sơ KPH**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Mở **Họp CN & Hồ sơ KPH**, dùng bộ lọc tại tab **Bảng tổng hợp lỗi** để xem tỷ lệ lỗi và trạng thái mở KPH của từng sản phẩm."
+    },
+    {
+     "type": "step",
+     "text": "Chuyển sang tab **Hồ sơ KPH**, bấm **Xem** trên hồ sơ cần đối chiếu, hoặc bấm **Tải PDF** / **In A4** để in biên bản tham chiếu khi kiểm tra sản xuất."
+    },
+    {
+     "type": "result",
+     "text": "Phòng KSCL nắm đầy đủ tiến độ 6 bước của mọi Hồ sơ KPH phục vụ kiểm tra chéo hiện trường."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Phòng KSCL không thấy tab **Khiếu nại khách hàng** và không có nút duyệt/chốt phương án KPH."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "6.0",
+   "chapter": 6,
+   "title": "Chuyên trách Dữ liệu NCCN làm được gì",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "nccn_hub"
+   ],
+   "access": {
+    "roles": [
+     "QT_DU_LIEU_NCCN"
+    ]
+   },
+   "keywords": "",
+   "quick": [],
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Vai trò **Chuyên trách Dữ liệu NCCN** (QT_DU_LIEU_NCCN, tài khoản mẫu dulieu.nccn@vico.vn) chịu trách nhiệm chuẩn hóa toàn bộ Danh mục gốc, duyệt đề xuất sản phẩm mới, sinh Mã SP và gắn thư mục Google Drive, quản trị Kho Mác vật liệu, nạp dữ liệu Excel lịch sử, mở khóa ngoại lệ 24h cho phân xưởng và biên tập Kho Tri Thức."
+    },
+    {
+     "type": "bullet",
+     "text": "**Được làm:** Quản trị 100% **Danh mục Chuẩn NCCN** (Sản phẩm, Vật liệu & đồng bộ Google Sheet, Khách hàng, Họ/Nhóm SP, Nhà máy/Xưởng/Ca, Loại lỗi, Nạp Excel lịch sử & ghép Alias); duyệt đề xuất SP mới; **Mở khóa 24h** báo cáo ngày; xem & đồng bộ Drive/tải ảnh trong **Hồ sơ Kỹ thuật SP**; biên tập **Kho Tri thức** & duyệt R&D; thao tác kế hoạch/xếp thùng LFC; xem Dashboard, Sổ báo cáo, Khoán, KPH & Dự án Cải tiến."
+    },
+    {
+     "type": "bullet",
+     "text": "**Không được làm:** Tự lập hoặc tự sửa nội dung báo cáo ngày; kê khai/xác nhận/duyệt phiếu lương khoán; điều hành Họp CN, chốt KPH hoặc duyệt Bước 6; tạo/sửa/xóa/duyệt Dự án Cải tiến; xem Ngân sách AI hoặc vào Quản trị Hệ thống."
+    }
+   ]
+  },
+  {
+   "id": "6.1",
+   "chapter": 6,
+   "title": "Quản trị Danh mục Sản phẩm & Duyệt Đề xuất Sản phẩm mới",
+   "updated_at": "2026-12-15",
+   "screens": [
+    "nccn_hub"
+   ],
+   "access": {
+    "any_permission": [
+     "catalog.manage"
+    ]
+   },
+   "keywords": "duyệt mã sản phẩm mới",
+   "quick": [
+    "Có đề xuất: bấm **Xem & Duyệt đề xuất**, chọn khách hàng và nhóm rồi **Duyệt & Sinh Mã chuẩn**.",
+    "Tạo mới: bấm **+ Tạo sản phẩm mới**, nhập thông tin và link Drive.",
+    "Kiểm tra mã tự sinh, bấm **Tạo Mã SP & Gắn Folder Drive**."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Duyệt đề xuất SP mới từ phân xưởng, tạo mới/chỉnh sửa Sản phẩm, tự động sinh Mã SP chuẩn và gắn liên kết thư mục Google Drive."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Cải tiến & Hệ thống > Danh mục Chuẩn NCCN > Tab Sản phẩm & Hồ sơ KT**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Nếu có đề xuất từ phân xưởng, bấm **Xem & Duyệt đề xuất** trên banner vàng (①), chọn **Khách hàng** và **Nhóm SP** đích rồi bấm **Duyệt & Sinh Mã chuẩn**."
+    },
+    {
+     "type": "image",
+     "src": "qt_nccn_01_danh_muc_sp.webp",
+     "caption": "Hình 6.1: Danh mục Sản phẩm và banner Đề xuất SP chờ duyệt",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Để tạo sản phẩm mới trực tiếp, bấm nút **+ Tạo sản phẩm mới** (③). Chọn **Khách hàng (YY)**, **Nhóm SP chuẩn (XX)**, **Họ sản phẩm**, nhập **Tên sản phẩm**, **Mác thép**, **Đơn trọng (kg)** và dán **Đường dẫn Folder Sản phẩm trên Google Drive** (bắt buộc)."
+    },
+    {
+     "type": "image",
+     "src": "qt_nccn_02_tao_sp_moi.webp",
+     "caption": "Hình 6.2: Biểu mẫu tạo Sản phẩm mới tự sinh mã chuẩn và gắn Google Drive",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Kiểm tra phần **Mã SP tự sinh** hiển thị ở góc trên phải của khung (VD: IS.WW02, BU.CH01.01) rồi bấm nút **Tạo Mã SP & Gắn Folder Drive**."
+    },
+    {
+     "type": "step",
+     "text": "Để Import/Export Excel danh mục sản phẩm hoặc ẩn/hiện cột, bấm nút **Công cụ dữ liệu** (②). Để tạm ngưng sản phẩm không còn sản xuất (thay cho xóa), bấm trực tiếp vào nhãn **Đang SX / Tạm ngưng** ở cột cuối."
+    },
+    {
+     "type": "heading",
+     "text": "Giải thích các trường thông tin"
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Tên trường",
+       "Bắt buộc",
+       "Ý nghĩa",
+       "Ví dụ"
+      ],
+      [
+       "Khách hàng (YY) *",
+       "Có",
+       "Chọn đúng mã khách hàng (VD: WW, CH, CR).",
+       "WW — Win-Win"
+      ],
+      [
+       "Nhóm SP chuẩn (XX) *",
+       "Có",
+       "Nhóm sản phẩm 1–2 chữ cái hoa theo Quy định 6.3.1.",
+       "IS — Ishizue"
+      ],
+      [
+       "Tên sản phẩm *",
+       "Có",
+       "Tên đầy đủ theo bản vẽ kỹ thuật.",
+       "ISHIZUE 457-1150"
+      ],
+      [
+       "Mác thép *",
+       "Có",
+       "Mác vật liệu chuẩn của sản phẩm.",
+       "SCW480"
+      ],
+      [
+       "Đường dẫn Folder Google Drive *",
+       "Có",
+       "Link thư mục gốc của sản phẩm trên Google Drive (tuyệt đối không dán link thư mục Hợp đồng).",
+       "https://drive.google.com/drive/folders/..."
+      ]
+     ]
+    },
+    {
+     "type": "result",
+     "text": "Sản phẩm đạt trạng thái APPROVED, tự sinh 6 mã tài liệu đi kèm (BVKT, BVCN, HDCN, HDNL...) và xuất hiện ngay trên danh sách nhập báo cáo của phân xưởng."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Lỗi **\"Không được phép gắn đường dẫn Hợp đồng / ĐH,HĐ bảo mật.\"** hoặc **\"Đường dẫn vừa dán là tệp tin, không phải thư mục\"** → Kiểm tra và dán đúng link thư mục gốc sản phẩm.",
+      "Lỗi **\"Không thể xóa Sản phẩm '...' vì đã phát sinh dữ liệu báo cáo...\"** → Không xóa mà bấm chuyển trạng thái sang **Tạm ngưng** để bảo toàn lịch sử.",
+      "**Mác thép** bắt buộc khi duyệt đề xuất sản phẩm; đề xuất chưa có mác thì gõ vào ô **Mác thép (bắt buộc)** cạnh nút duyệt.",
+      "Không gắn được thư mục Drive có tên chứa Hợp đồng, Báo giá, Đơn hàng, ĐH,HĐ, Contract hoặc Quotation."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "6.2",
+   "chapter": 6,
+   "title": "Xem Hồ sơ Kỹ thuật Sản phẩm (Product Dossier) & Đồng bộ Drive",
+   "updated_at": "2026-12-15",
+   "screens": [
+    "nccn_hub"
+   ],
+   "access": {
+    "any_permission": [
+     "ai_chat.access",
+     "product_dossier.edit"
+    ]
+   },
+   "keywords": "hồ sơ sản phẩm ảnh hiện trường xóa ảnh drive",
+   "quick": [
+    "Bấm vào **Mã SP** để mở hồ sơ.",
+    "Bấm **Đồng bộ Folder Drive** để lấy tệp mới.",
+    "Chuyển 4 tab con để tra cứu báo cáo, lỗi, nhật ký đúc và ảnh."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Xem toàn cảnh 360° về một mã sản phẩm gồm HDCN, báo cáo lỗi BM.04.03, nhật ký đúc BM.04.02, dự án cải tiến, ảnh lỗi hiện trường và sản phẩm tương đồng."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Danh mục Chuẩn NCCN > Tab Sản phẩm & Hồ sơ KT** > Bấm vào **Mã SP** hoặc nút **Mở Hồ sơ**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Bấm vào **Mã SP** (VD: AL.WW02) hoặc chọn **Mở Hồ sơ** trong menu dòng để vào trang **Hồ sơ Kỹ thuật Sản phẩm**."
+    },
+    {
+     "type": "image",
+     "src": "qt_nccn_03_ho_so_ky_thuat_sp.webp",
+     "caption": "Hình 6.3: Hồ sơ Kỹ thuật Sản phẩm với 4 tab công nghệ, lỗi, đúc và ảnh hiện trường",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Dùng ô **Chuyển nhanh SP** ở góc trên trái để đổi sang mã khác; bấm **Sửa thông tin SP** (①) nếu cần cập nhật tên/mác/link Drive; bấm **Đồng bộ Folder Drive** (②) để quét lại các tệp HDCN và Báo cáo chất lượng mới trên Drive vào Kho Tri thức."
+    },
+    {
+     "type": "step",
+     "text": "Chuyển qua 4 tab con (**Công nghệ & Báo cáo RCA**, **Báo cáo Lỗi 04.03**, **Nhật ký Đúc 04.02**, **Ảnh hiện trường Drive**) để tra cứu. Tại tab Ảnh hiện trường có thể bấm **+ Tải ảnh hiện trường** để lưu ảnh vào thư mục Ảnh lỗi (quyền product_dossier.edit). Khi bấm phóng to ảnh tải độc lập trong Lightbox, có thêm nút thùng rác **Xóa ảnh** (chỉ dành cho **Chuyên trách Dữ liệu NCCN** & **Admin**)."
+    },
+    {
+     "type": "result",
+     "text": "Hiển thị đầy đủ dữ liệu kỹ thuật và lịch sử lỗi của sản phẩm; thư mục Hợp đồng luôn bị khóa bảo mật tuyệt đối."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Màn hình Hồ sơ Kỹ thuật SP ẩn hoàn toàn với Phân xưởng và Phòng KSCL; với Ban Giám đốc ở chế độ chỉ xem (product_dossier.edit = ✗).",
+      "Lỗi **\"Ảnh này đang gắn với một phiếu báo cáo. Hãy xóa ảnh từ phiếu báo cáo đó.\"** → Chỉ xóa trực tiếp tại Hồ sơ SP các ảnh tải độc lập; ảnh thuộc báo cáo ngày phải xóa trên đúng phiếu báo cáo đó (trong hạn 24h).",
+      "Chỉ nhận **ảnh thật** (JPG, PNG, WEBP, GIF, BMP, HEIC), mỗi ảnh **tối đa 15 MB**. Tệp khác, ảnh rỗng (0 byte) hoặc quá lớn bị từ chối cả lượt tải; bỏ tệp đó ra rồi tải lại."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "6.3",
+   "chapter": 6,
+   "title": "Quản trị Vật liệu & Mác thép (Nội bộ, Quốc tế, Google Sheet & Quang phổ)",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "nccn_hub"
+   ],
+   "access": {
+    "any_permission": [
+     "catalog.manage"
+    ]
+   },
+   "keywords": "mác thép google sheet quang phổ",
+   "quick": [
+    "Mở tab **Vật liệu & Mác thép**, chọn chế độ xem.",
+    "Bấm **Đồng bộ Sheet** để lấy dữ liệu mới nhất.",
+    "Bấm **+ Thêm mác nội bộ** để thêm mới."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Quản lý danh mục mác thép nội bộ VICO, nhân bản từ kho mác quốc tế, đồng bộ từ Google Sheet NCCN và đối sánh phiếu quang phổ lò nấu."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Danh mục Chuẩn NCCN > Tab Vật liệu & Mác thép**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Chọn một trong 4 chế độ xem: **Mác Nội bộ NCCN**, **Tra cứu & Quy đổi Quốc tế**, **Đối sánh Quang phổ Lò nấu**, hoặc **So sánh Đối chiếu** (tối đa 6 mác cùng lúc)."
+    },
+    {
+     "type": "image",
+     "src": "qt_nccn_04_vat_lieu_quang_pho.webp",
+     "caption": "Hình 6.4: Chức năng Đối sánh Quang phổ Lò nấu và quản trị Mác vật liệu",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Để thêm mới mác nội bộ, bấm **+ Thêm mác nội bộ** (②), nhập tên mác, thành phần hóa học (có thể dán chuỗi rồi bấm **Tách nhanh TPHH**) và chỉ tiêu cơ tính rồi lưu."
+    },
+    {
+     "type": "step",
+     "text": "Để lấy dữ liệu mới nhất từ Google Sheet chuẩn của Phòng NCCN, bấm **Đồng bộ Sheet** (①) và xác nhận. Với mác chuẩn quốc tế, bấm **Nhân bản** để tạo bản sao nội bộ VICO rồi mới chỉnh sửa giới hạn lò."
+    },
+    {
+     "type": "heading",
+     "text": "Giải thích các trường thông tin"
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Tên trường",
+       "Bắt buộc",
+       "Ý nghĩa",
+       "Ví dụ"
+      ],
+      [
+       "Tên Mác Vật Liệu *",
+       "Có",
+       "Ký hiệu mác thép/gang nội bộ hoặc tiêu chuẩn.",
+       "SCW480"
+      ],
+      [
+       "Nhóm Vật Liệu *",
+       "Có",
+       "Nhóm phân loại (Thép đúc, Gang cầu, Gang hợp kim...).",
+       "Nhóm 6 — Thép đúc"
+      ],
+      [
+       "Min/Max nội bộ lò (%)",
+       "Không",
+       "Dải khống chế riêng tại lò nấu VICO cho từng nguyên tố.",
+       "C: 0.18 ÷ 0.22%"
+      ]
+     ]
+    },
+    {
+     "type": "result",
+     "text": "Kho vật liệu nội bộ được cập nhật thống nhất, phục vụ tra cứu và đối sánh quang phổ cho lò nấu."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Hệ thống không cho sửa hoặc xóa trực tiếp mác chuẩn quốc tế của Key to Steel; phải dùng tính năng **Nhân bản** sang mác nội bộ."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "6.4",
+   "chapter": 6,
+   "title": "Quản trị Khách hàng, Họ/Nhóm SP, Nhà máy/Xưởng/Ca & Loại lỗi chung",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "nccn_hub"
+   ],
+   "access": {
+    "any_permission": [
+     "catalog.manage"
+    ]
+   },
+   "keywords": "khách hàng xưởng ca loại lỗi nhóm",
+   "quick": [
+    "Chọn tab danh mục cần sửa.",
+    "Bấm **+ Thêm ...** hoặc **Import Excel**.",
+    "Kiểm tra mã trước khi lưu."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Thiết lập các danh mục chuẩn làm dữ liệu nền cho toàn bộ các báo cáo và phân hệ khác."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Danh mục Chuẩn NCCN** > Các tab **Khách hàng**, **Họ sản phẩm**, **Nhóm SP chuẩn**, **Nhà máy, Xưởng & Ca**, **Loại lỗi chung**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Chọn tab danh mục tương ứng cần quản trị. Với mỗi danh mục có thể bấm **+ Thêm ...** để tạo mới từng dòng hoặc dùng thanh **Import Excel** / **Export Excel**."
+    },
+    {
+     "type": "image",
+     "src": "qt_nccn_05_khach_hang_xuong_loi.webp",
+     "caption": "Hình 6.5: Quản trị danh mục Nhà máy, Phân xưởng và Ca làm việc",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Tại tab **Nhà máy, Xưởng & Ca**: bấm **+ Nhà máy** (①), **+ Ca làm việc** (②), hoặc **+ Thêm Phân xưởng** (③). Có thể bật/tắt nhanh cờ **Có báo cáo ngày** ngay trên bảng phân xưởng."
+    },
+    {
+     "type": "step",
+     "text": "Tại tab **Khách hàng**: phân biệt **Doanh nghiệp** (bắt buộc nhập mã viết tắt như WW, CH) và **Khách lẻ** (tự gợi ý mã 0... theo tên). Tại tab **Nhóm SP chuẩn**: nhập mã gồm đúng 1–2 chữ cái in hoa (VD: IS, AL, L, O)."
+    },
+    {
+     "type": "heading",
+     "text": "Giải thích các trường thông tin"
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Tên trường",
+       "Bắt buộc",
+       "Ý nghĩa",
+       "Ví dụ"
+      ],
+      [
+       "Mã danh mục *",
+       "Có",
+       "Mã viết tắt duy nhất (chữ hoa/số, không dấu cách).",
+       "PX_DUC_1 / WW / IS"
+      ],
+      [
+       "Tên hiển thị *",
+       "Có",
+       "Tên đầy đủ tiếng Việt dùng trên giao diện.",
+       "PX Đúc 1 (LFC & Alfaset)"
+      ],
+      [
+       "Tên gọi cũ Excel (Alias)",
+       "Không",
+       "Các tên viết lệch trong file Excel cũ, cách nhau bằng dấu phẩy.",
+       "Win - Win, Win win"
+      ]
+     ]
+    },
+    {
+     "type": "result",
+     "text": "Các danh mục chuẩn được cập nhật đồng bộ ngay lập tức cho tất cả các phân hệ."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Hệ thống **chặn xóa** (báo lỗi xung đột) nếu Nhà máy đã có phân xưởng, Phân xưởng/Ca đã có báo cáo, Khách hàng/Nhóm/Họ SP đã có sản phẩm hoặc Loại lỗi đã phát sinh trên báo cáo."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "6.5",
+   "chapter": 6,
+   "title": "Nạp Excel Lịch sử & Ghép Alias tự động",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "nccn_hub"
+   ],
+   "access": {
+    "any_permission": [
+     "catalog.manage"
+    ]
+   },
+   "keywords": "excel lịch sử alias nạp",
+   "quick": [
+    "Chọn phân xưởng, tải **File mẫu .xlsx** nếu cần.",
+    "Bấm **Tải lên & Xem trước bảng ghép Alias**.",
+    "Ghép tên lệch với mã chuẩn.",
+    "Bấm **Xác nhận Nạp CSDL Lịch sử**."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Import hàng loạt báo cáo tháng cũ (BM.KTCN.04.03 và BM.KTCN.04.02) nhiều sheet ngày và lưu nhớ tự động tên sản phẩm/lỗi viết lệch."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Danh mục Chuẩn NCCN > Tab Nạp Excel Lịch sử & Ghép Alias**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Chọn **Phân xưởng của file Excel tháng**. Nếu chưa có mẫu chuẩn, bấm **File mẫu .xlsx (04.03)** hoặc **File mẫu .xlsx (04.02 Đúc 1)** (①) để tải về."
+    },
+    {
+     "type": "image",
+     "src": "qt_nccn_06_import_excel_lich_su.webp",
+     "caption": "Hình 6.6: Giao diện Nạp Excel Lịch sử và Ghép Alias sản phẩm/loại lỗi",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Bấm **Tải lên & Xem trước bảng ghép Alias** (②) và chọn file .xlsx nhiều sheet ngày."
+    },
+    {
+     "type": "step",
+     "text": "Hệ thống liệt kê các tên sản phẩm hoặc tên lỗi viết lệch chưa khớp; chọn đúng Mã SP / Loại lỗi chuẩn tương ứng rồi bấm **Xác nhận Nạp CSDL Lịch sử**."
+    },
+    {
+     "type": "heading",
+     "text": "Giải thích các trường thông tin"
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Tên trường",
+       "Bắt buộc",
+       "Ý nghĩa",
+       "Ví dụ"
+      ],
+      [
+       "Phân xưởng của file Excel tháng *",
+       "Có",
+       "Phân xưởng tương ứng với sổ Excel cần nạp.",
+       "PX Hoàn thiện"
+      ],
+      [
+       "Ghép Mã SP / Loại lỗi chuẩn",
+       "Có (nếu lệch)",
+       "Chọn mã chuẩn tương ứng để hệ thống tự ghi nhớ Alias cho các lần sau.",
+       "ISHIZUE 457Dw1150 → IS.WW01"
+      ]
+     ]
+    },
+    {
+     "type": "result",
+     "text": "Toàn bộ các ngày trong file Excel được nạp vào Sổ Báo cáo Chất lượng và các Alias được lưu nhớ tự động."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Chỉ chọn file .xlsx đúng cấu trúc bảng mẫu; kiểm tra kỹ các dòng chưa khớp trước khi bấm xác nhận nạp."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "6.6",
+   "chapter": 6,
+   "title": "Mở khóa 24h cho Báo cáo ngày quá hạn sửa",
+   "updated_at": "2026-12-15",
+   "screens": [
+    "report_book"
+   ],
+   "access": {
+    "any_permission": [
+     "reports.unlock_override_24h"
+    ]
+   },
+   "keywords": "mở khóa quá hạn",
+   "quick": [
+    "Mở **Sổ Báo cáo Chất lượng**, tìm phiếu **Đã khóa**.",
+    "Bấm **⋯ > Mở khóa 24h**.",
+    "Nhập lý do (từ 5 ký tự) và xác nhận."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Cấp quyền mở khóa tạm thời (1 đến 72 giờ) cho phân xưởng sửa lại phiếu báo cáo ngày đã quá hạn 24 giờ."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Sản xuất & Báo cáo > Sổ Báo cáo Chất lượng**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Mở **Sổ Báo cáo Chất lượng**, lọc tìm phiếu báo cáo của phân xưởng cần mở khóa (các phiếu quá 24h có trạng thái **Đã khóa**)."
+    },
+    {
+     "type": "image",
+     "src": "qt_nccn_07_mo_khoa_24h.webp",
+     "caption": "Hình 6.7: Thao tác Mở khóa 24h trên Sổ Báo cáo Chất lượng",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Bấm nút **Mở khóa 24h** (①) trong menu **⋯** (hoặc trong màn hình chi tiết phiếu)."
+    },
+    {
+     "type": "step",
+     "text": "Nhập **Lý do mở khóa** (tối thiểu 5 ký tự) rồi bấm **Mở khóa 24h**."
+    },
+    {
+     "type": "heading",
+     "text": "Giải thích các trường thông tin"
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Tên trường",
+       "Bắt buộc",
+       "Ý nghĩa",
+       "Ví dụ"
+      ],
+      [
+       "Lý do mở khóa *",
+       "Có",
+       "Ghi rõ nguyên nhân cho phép sửa lại sau 24h (≥ 5 ký tự).",
+       "Xưởng bổ sung ảnh lỗi ca đêm bị thiếu"
+      ]
+     ]
+    },
+    {
+     "type": "result",
+     "text": "Phiếu được mở khóa trở lại trong 24h và mọi thao tác đều ghi vết vào **Nhật ký Kiểm toán (Audit Log)**."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Chuyên trách Dữ liệu NCCN mở khóa để phân xưởng tự vào sửa lại, bản thân NCCN không tự sửa trực tiếp nội dung phiếu.",
+      "Ngoài ra, Chuyên trách Dữ liệu NCCN cũng có quyền bấm **Thu hồi link đã gửi** (trong popup Xuất ảnh Zalo) đối với các báo cáo cần hủy link chia sẻ cũ.",
+      "**Lý do mở khóa** bắt buộc, tối thiểu 5 ký tự, được lưu vào Nhật ký kiểm toán."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "6.7",
+   "chapter": 6,
+   "title": "Biên tập Kho Tri Thức & Duyệt đối chiếu báo cáo R&D",
+   "updated_at": "2026-12-15",
+   "screens": [
+    "kaizen"
+   ],
+   "access": {
+    "any_permission": [
+     "kb.curate"
+    ]
+   },
+   "keywords": "tri thức tài liệu bài học duyệt",
+   "quick": [
+    "Bấm **Đồng bộ Drive**, **+ Ghi thẻ bài học** hoặc **Nạp tài liệu**.",
+    "Với báo cáo R&D: đối chiếu bản gốc và bản tóm tắt.",
+    "Tích đủ 2 cam kết, bấm **Xác nhận & Duyệt sử dụng**."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Nạp tài liệu đa định dạng, đồng bộ tài liệu từ Drive, ghi Thẻ bài học kinh nghiệm và duyệt đối chiếu song song các báo cáo R&D."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Điều hành & Tri thức > Kho Tri thức & AI > Tab Kho Tri Thức**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Bấm **Đồng bộ Drive** (①) để kéo tự động tài liệu HDCN và Báo cáo chất lượng; bấm **+ Ghi thẻ bài học** (②) để ghi kinh nghiệm thực chiến; hoặc bấm **Nạp tài liệu** (③) để tải lên file PDF, Word, Excel, Ảnh hoặc Ghi âm."
+    },
+    {
+     "type": "image",
+     "src": "qt_nccn_08_kho_tri_thuc.webp",
+     "caption": "Hình 6.8: Màn hình quản trị và biên tập Kho Tri Thức Công Nghệ",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Với tài liệu loại **Báo cáo R&D / Cải tiến (Bậc 3)**, hệ thống tự chuyển trạng thái Chờ duyệt và mở màn hình **Duyệt đối chiếu song song R&D**: đọc văn bản gốc bên trái, kiểm tra bản tóm tắt 5 mục bên phải."
+    },
+    {
+     "type": "step",
+     "text": "Tích đủ **2 cam kết đối chiếu** (không nhầm phương án thử sai với giải pháp đúng, và bộ thông số chốt chính xác) rồi bấm **Xác nhận & Duyệt sử dụng**. Để ngừng một tài liệu cũ, bấm **Ngừng HL**."
+    },
+    {
+     "type": "heading",
+     "text": "Giải thích các trường thông tin"
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Tên trường",
+       "Bắt buộc",
+       "Ý nghĩa",
+       "Ví dụ"
+      ],
+      [
+       "Loại nguồn tri thức *",
+       "Có",
+       "Phân bậc độ tin cậy từ Bậc 1 (HDCN) đến Bậc 5 (Sách).",
+       "Báo cáo R&D / Cải tiến (Bậc 3)"
+      ],
+      [
+       "Tài liệu độc quyền hạn chế xem",
+       "Không",
+       "Tích nếu là sách/tài liệu nội bộ chỉ NCCN & BGĐ được xem.",
+       "Không tích"
+      ]
+     ]
+    },
+    {
+     "type": "result",
+     "text": "Tài liệu đạt trạng thái **Sẵn sàng** (READY) và dùng được cho chức năng **Tìm lai (Vector)**."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "**Quy luật an toàn số 6:** Hệ thống chặn tuyệt đối nếu tên tệp tải lên chứa chữ Hợp đồng hoặc Báo giá.",
+      "Không thể duyệt READY cho báo cáo R&D nếu chưa tích đủ cả 2 hộp kiểm đối chiếu.",
+      "**Khóa bài học KPH đã duyệt:** Thẻ bài học của Hồ sơ KPH sau khi lãnh đạo duyệt (READY) không thể tự sửa hoặc bấm **Ngừng hiệu lực (OBSOLETE)** nếu tài khoản không có quyền duyệt bài học.",
+      "Tệp có tên chứa Hợp đồng, Báo giá, Đơn hàng, ĐH,HĐ, Contract hoặc Quotation (có dấu hay không dấu) bị từ chối."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "6.8",
+   "chapter": 6,
+   "title": "Phối hợp vận hành LFC & Tra cứu các phân hệ liên quan",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "lfc_plan_packing",
+    "kaizen_projects",
+    "chairman_dashboard",
+    "report_book",
+    "piecework_scrap",
+    "tech_meeting"
+   ],
+   "access": {
+    "roles": [
+     "QT_DU_LIEU_NCCN"
+    ]
+   },
+   "keywords": "",
+   "quick": [
+    "**Bãi rót LFC**: nạp kế hoạch và xếp thùng hỗ trợ PX Đúc 1.",
+    "**Dự án Cải tiến**: **Vector hóa Tri thức** báo cáo đã duyệt.",
+    "Các màn hình còn lại: xem để đối chiếu dữ liệu."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Hỗ trợ PX Đúc 1 nạp/xếp thùng kế hoạch LFC, đồng bộ Vector cho Báo cáo Kaizen đã hoàn thành và tra cứu số liệu chất lượng toàn công ty."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Vận hành Bãi rót LFC** | **Khoán & Hàng hủy/Lỗi** | **Họp CN & Hồ sơ KPH** | **Dự án Cải tiến** | **Dashboard Điều hành**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Tại **Vận hành Bãi rót LFC**: có quyền Import KH Đúc, xếp thùng Bơm 1/Bơm 2 và cập nhật thông số thùng rót hỗ trợ PX Đúc 1 (lfc_ops.operate)."
+    },
+    {
+     "type": "step",
+     "text": "Tại **Dự án Cải tiến > Quản lý Báo cáo Dự án**: xem báo cáo dự án và bấm **Vector hóa Tri thức** với các báo cáo đã được lãnh đạo duyệt Hoàn thành."
+    },
+    {
+     "type": "step",
+     "text": "Tại **Dashboard Điều hành**, **Sổ Báo cáo**, **Khoán & Hàng hủy/Lỗi** và **Họp CN & Hồ sơ KPH**: xem đầy đủ số liệu toàn công ty để đối chiếu dữ liệu chuẩn hóa."
+    },
+    {
+     "type": "result",
+     "text": "Phòng dữ liệu NCCN phối hợp nhịp nhàng với PX Đúc 1 và Kỹ sư NCCN mà không làm xáo trộn quyền lập/duyệt báo cáo ngày hoặc lương khoán."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Chuyên trách Dữ liệu NCCN **không** tự tạo/duyệt Dự án Kaizen, không chốt KPH và không duyệt Phiếu lương khoán."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "7.0",
+   "chapter": 7,
+   "title": "Kỹ sư NCCN / Thư ký họp làm được gì",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "tech_meeting"
+   ],
+   "access": {
+    "roles": [
+     "KY_SU_NCCN"
+    ]
+   },
+   "keywords": "",
+   "quick": [],
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Vai trò **Kỹ sư NCCN / Thư ký họp** (KY_SU_NCCN, tài khoản mẫu kysu.nccn@vico.vn) là đầu mối điều hành **Họp Công nghệ**, tiếp nhận **Khiếu nại khách hàng**, dẫn dắt **Hồ sơ KPH** từ Bước 1 đến Bước 5, quản lý **Dự án Cải tiến (Kaizen)** và biên tập **Kho Tri Thức / Từ điển Ontology**."
+    },
+    {
+     "type": "bullet",
+     "text": "**Được làm:** Xem Bảng tổng hợp lỗi, mở/sửa/xóa Khiếu nại KH, xử lý Hồ sơ KPH từ Bước 1 đến Bước 5; tạo/cập nhật/xóa Dự án Cải tiến, Task, Đợt thử mẫu & Báo cáo dự án; vector hóa báo cáo đã hoàn thành; biên tập Kho Tri thức, Ontology & Hồ sơ nền Nhà máy; xem & đồng bộ Drive trong Hồ sơ Kỹ thuật SP; thao tác kế hoạch/bãi rót LFC; xem Dashboard & Sổ báo cáo toàn công ty."
+    },
+    {
+     "type": "bullet",
+     "text": "**Không được làm:** Phê duyệt **Bước 6** nạp bài học KPH vào Kho Tri Thức; phê duyệt Hoàn thành Dự án & Báo cáo Cải tiến; duyệt Phiếu lương khoán; lập/sửa/mở khóa 24h báo cáo ngày; thêm/sửa/xóa Danh mục chuẩn & duyệt SP mới; xem Ngân sách AI hoặc vào Quản trị Hệ thống."
+    }
+   ]
+  },
+  {
+   "id": "7.1",
+   "chapter": 7,
+   "title": "Theo dõi Bảng tổng hợp lỗi trước Họp Công nghệ",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "tech_meeting"
+   ],
+   "access": {
+    "any_permission": [
+     "tech_meeting.manage"
+    ]
+   },
+   "keywords": "họp công nghệ cảnh báo",
+   "quick": [
+    "Mở tab **Bảng tổng hợp lỗi**, lọc thời gian, xưởng, sản phẩm.",
+    "Xem cột **Cờ Cảnh báo** để chọn lỗi cần họp.",
+    "Bấm **Lập Hồ sơ KPH** trên dòng lỗi."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Tổng hợp tự động các cụm Sản phẩm × Loại lỗi từ báo cáo BM.KTCN.04.03 theo thời gian, phát hiện điểm nóng để mở Hồ sơ KPH."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Điều hành & Tri thức > Họp CN & Hồ sơ KPH > Tab Bảng tổng hợp lỗi** (mở mặc định)"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Dùng các bộ lọc **Lọc nhanh**, **Tháng / Tuần**, **Phân xưởng**, **Sản phẩm**, **Loại lỗi** để khoanh vùng lỗi cần thảo luận trong cuộc họp công nghệ."
+    },
+    {
+     "type": "image",
+     "src": "ks_nccn_01_bang_tong_hop_loi.webp",
+     "caption": "Hình 7.1: Bảng tổng hợp lỗi và cờ cảnh báo trước Họp Công nghệ",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Quan sát cột **Cờ Cảnh báo tự động** (Mới phát sinh, Chưa cải thiện) và cột **Hồ sơ KPH**."
+    },
+    {
+     "type": "step",
+     "text": "Bấm nút **Lập Hồ sơ KPH** (①) trên dòng chưa có hồ sơ (hoặc **Mở Hồ sơ KPH** nếu đã mở) để chuyển ngay vào xử lý KPH 6 bước; hoặc bấm **Hồ sơ SP** để mở Hồ sơ Kỹ thuật SP."
+    },
+    {
+     "type": "result",
+     "text": "Hệ thống tự kế thừa sản phẩm, triệu chứng lỗi, số lượng bị ảnh hưởng và các dòng báo cáo liên quan vào Bước 1 của Hồ sơ KPH."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Với nguồn phát sinh nội bộ, hệ thống tự gộp vào KPH đang mở cùng (Sản phẩm, Loại lỗi) để tránh mở trùng nhiều hồ sơ cho 1 lỗi."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "7.2",
+   "chapter": 7,
+   "title": "Ghi nhận Khiếu nại khách hàng & Kế thừa sang Hồ sơ KPH",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "tech_meeting"
+   ],
+   "access": {
+    "all_permissions": [
+     "tech_meeting.manage",
+     "tech_meeting.view_complaints"
+    ]
+   },
+   "keywords": "khiếu nại khách hàng",
+   "quick": [
+    "Tab **Khiếu nại khách hàng**: bấm **Ghi nhận khiếu nại mới**.",
+    "Nhập sản phẩm, loại lỗi, số lượng, nội dung rồi lưu.",
+    "Bấm **Kế thừa lập KPH** để mở hồ sơ xử lý."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Lưu sổ các phản ánh chất lượng từ khách hàng (KN-YYYY-NNN) và chuyển thẳng sang quy trình xử lý KPH 6 bước."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Điều hành & Tri thức > Họp CN & Hồ sơ KPH > Tab Khiếu nại khách hàng**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Bấm nút **Ghi nhận khiếu nại mới** (①)."
+    },
+    {
+     "type": "image",
+     "src": "ks_nccn_02_khieu_nai_kh.webp",
+     "caption": "Hình 7.2: Quản lý Khiếu nại khách hàng và nút Kế thừa lập KPH",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Nhập **Ngày tiếp nhận**, chọn **Sản phẩm**, **Loại lỗi**, **SL khiếu nại (SP)** và **Nội dung phản ánh của khách hàng**, rồi bấm **Lưu khiếu nại**."
+    },
+    {
+     "type": "step",
+     "text": "Trên dòng khiếu nại vừa tạo, bấm nút **Kế thừa lập KPH** (②) để mở ngay Hồ sơ KPH mang theo đầy đủ nội dung phản ánh của khách."
+    },
+    {
+     "type": "heading",
+     "text": "Giải thích các trường thông tin"
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Tên trường",
+       "Bắt buộc",
+       "Ý nghĩa",
+       "Ví dụ"
+      ],
+      [
+       "Ngày tiếp nhận *",
+       "Có",
+       "Ngày nhận thông tin phản ánh từ khách hàng.",
+       "13/12/2026"
+      ],
+      [
+       "Sản phẩm *",
+       "Có",
+       "Chọn mã sản phẩm bị khách hàng khiếu nại.",
+       "AL.WW03 — ALKTOP 1342M"
+      ],
+      [
+       "Loại lỗi *",
+       "Có",
+       "Loại lỗi chính khách hàng phản ánh.",
+       "Rỗ miệng gia công"
+      ],
+      [
+       "SL khiếu nại (SP)",
+       "Không",
+       "Số lượng phôi/chi tiết khách hàng báo lỗi.",
+       "3"
+      ],
+      [
+       "Nội dung phản ánh *",
+       "Có",
+       "Mô tả chi tiết tình trạng và yêu cầu của khách hàng.",
+       "Phát hiện 3 phôi rỗ nhỏ mặt bích sau tiện tinh"
+      ]
+     ]
+    },
+    {
+     "type": "result",
+     "text": "Phiếu khiếu nại mang mã KN-YYYY-NNN được lưu sổ và liên kết trực tiếp với Hồ sơ KPH tương ứng."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Tab và thao tác **Khiếu nại khách hàng** yêu cầu đồng thời 2 quyền: điều hành Họp Công nghệ (**tech_meeting.manage**) và xem Khiếu nại khách hàng (**tech_meeting.view_complaints**)."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "7.3",
+   "chapter": 7,
+   "title": "Điều hành Hồ sơ KPH 6 Bước khép kín (Bước 1 → Bước 5)",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "tech_meeting"
+   ],
+   "access": {
+    "any_permission": [
+     "tech_meeting.manage"
+    ]
+   },
+   "keywords": "kph 6 bước phương án hdcn",
+   "quick": [
+    "Bấm **Mở Hồ sơ KPH mới** hoặc **Sửa** hồ sơ có sẵn.",
+    "Làm lần lượt Bước 1 đến Bước 5, mỗi bước bấm nút chuyển tiếp.",
+    "Bước 4 chưa hiệu quả: quay lại Bước 2 lập phương án mới.",
+    "Hết Bước 5: gửi bài học sang Bước 6 chờ duyệt."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Thực hiện đầy đủ quy trình điều tra nguyên nhân, tham vấn AI (không tốn phí), chốt phương án họp công nghệ, theo dõi hiệu quả qua các version v1/v2 và lập báo cáo trình duyệt bài học."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Điều hành & Tri thức > Họp CN & Hồ sơ KPH > Tab Hồ sơ KPH**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Tại Sổ **Hồ sơ KPH**, lọc theo **Bước triển khai** (1–7), **Nguồn phát sinh** hoặc bấm **Mở Hồ sơ KPH mới** (①). Bấm **Sửa** (②) trên dòng hồ sơ cần xử lý (VD: KPH-2026-001)."
+    },
+    {
+     "type": "image",
+     "src": "ks_nccn_03_so_ho_so_kph.webp",
+     "caption": "Hình 7.3: Sổ danh sách Hồ sơ KPH theo 6 bước triển khai",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "**Bước 1 — Mở Hồ sơ KPH:** Kiểm tra bối cảnh, mã mẻ/PO, số lượng ảnh hưởng rồi bấm **Xác nhận thông tin Bước 1 → Chuyển sang Bước 2**."
+    },
+    {
+     "type": "image",
+     "src": "ks_nccn_04_chi_tiet_kph_6_buoc.webp",
+     "caption": "Hình 7.4: Màn hình Chi tiết Hồ sơ KPH 6 bước khép kín",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "**Bước 2 — Bản Dự thảo NCCN:** Bấm **Copy Hồ sơ cho AI (Antigravity / Claude)** để dán sang trợ lý AI phân tích (0 tốn phí API), nhập 5 ô dự thảo (bản chất khuyết tật, nguyên nhân gốc, ghi chú đối chiếu, xử lý lô hiện tại, điều chỉnh công nghệ) rồi bấm **Lưu Bản Dự thảo NCCN → Chuyển sang Bước 3**."
+    },
+    {
+     "type": "step",
+     "text": "**Bước 3 — Chốt Phương án tại Họp Công nghệ:** Kiểm tra hoặc bấm **Đồng bộ lại từ Bước 2**, điền **Cấp phê duyệt tại cuộc họp**, **Người/Bộ phận phụ trách**, **Hạn hoàn thành**, **Biện pháp xử lý lô hiện tại**, tích **Nhắc Phòng NCCN ban hành lại HDCN** (nếu cần), rồi bấm **Phê duyệt & Chuyển sang Bước 4**. Có thể bấm **Copy Zalo** để gửi chỉ đạo lên nhóm."
+    },
+    {
+     "type": "step",
+     "text": "**Bước 4 — Triển khai & Kiểm tra:** Sau khi có kết quả lô sau, nhập ghi chú rồi bấm **✓ Đạt hiệu quả** (để sang Bước 5) hoặc **Chưa hiệu quả** (quay lại Bước 2 lập phương án mới v2, v3...). Nếu đã cập nhật HDCN mới, bấm **✓ Xác nhận đã ban hành lại HDCN mới**."
+    },
+    {
+     "type": "step",
+     "text": "**Bước 5 — Lập Báo cáo & Ghi Bài học:** Nhập **Nguyên nhân gốc đã kiểm chứng thực tế**, **Giải pháp khắc phục thành công**, % Lỗi trước/sau, rồi bấm **Lập Báo cáo PDF & Gửi Bài học sang Bước 6 chờ duyệt**. Dùng nút **Tải PDF** (①) để xuất biên bản chuẩn ISO."
+    },
+    {
+     "type": "heading",
+     "text": "Giải thích các trường thông tin"
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Tên trường",
+       "Bắt buộc",
+       "Ý nghĩa",
+       "Ví dụ"
+      ],
+      [
+       "Cấp phê duyệt tại cuộc họp *",
+       "Có (Bước 3)",
+       "Người hoặc hội đồng chốt phương án.",
+       "Chủ tịch & Hội đồng Công nghệ"
+      ],
+      [
+       "Biện pháp xử lý lô hiện tại *",
+       "Có (Bước 3)",
+       "Cách xử lý số hàng lỗi/tồn hiện tại.",
+       "Siêu âm PT 100%, hàn sửa đạt chuẩn"
+      ],
+      [
+       "Nguyên nhân gốc đã kiểm chứng *",
+       "Có (Bước 5)",
+       "Kết luận nguyên nhân gốc sau khi thử nghiệm thành công.",
+       "Mẫu xốp ẩm & chân không tụt < -0,50 kg/cm²"
+      ],
+      [
+       "Giải pháp khắc phục thành công *",
+       "Có (Bước 5)",
+       "Thông số chuẩn hóa thành công.",
+       "Sấy mẫu 28h @ 48°C, khóa CK -0,58 kg/cm²"
+      ]
+     ]
+    },
+    {
+     "type": "result",
+     "text": "Hệ thống tự sinh file PDF tổng kết lưu vào thư mục Drive của sản phẩm và chuyển Hồ sơ sang Bước 6 (PENDING_LESSON_APPROVAL) chờ Giám đốc Kỹ thuật / Ban Giám đốc phê duyệt."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "**Khóa sau khi đóng Bước 6:** Sau khi lãnh đạo phê duyệt Bước 6 (CLOSED_EFFECTIVE), Hồ sơ KPH và Thẻ bài học READY sẽ bị **khóa sửa/xóa** với Kỹ sư NCCN (chỉ cấp có quyền duyệt Bước 6 mới sửa hoặc xóa được).",
+      "Cấm đóng tắt Hồ sơ KPH bằng cách đổi tay trạng thái (400); bắt buộc có ít nhất 1 Phương án (Bước 3) và đi qua Bước 5 → Bước 6.",
+      "Kỹ sư NCCN dừng ở Bước 5; nút duyệt chính thức ở Bước 6 chỉ mở cho **Giám đốc Kỹ thuật**, **Ban Giám đốc** hoặc **Admin**."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "7.4",
+   "chapter": 7,
+   "title": "Quản lý Dự án Cải tiến (Kaizen), Công việc (Task) & Báo cáo Dự án",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "kaizen_projects"
+   ],
+   "access": {
+    "any_permission": [
+     "kaizen.manage"
+    ]
+   },
+   "keywords": "kaizen dự án task báo cáo",
+   "quick": [
+    "Bấm **+ Tạo Dự án mới**, sau đó **Bắt đầu triển khai**.",
+    "Mở thẻ dự án để thêm và đánh dấu công việc.",
+    "Tab **Quản lý Báo cáo Dự án**: lập báo cáo và gửi chờ duyệt."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Tạo và theo dõi tiến độ các dự án cải tiến công nghệ theo Kanban, quản lý task nhỏ, ghi nhận biểu đồ thử mẫu 0–90s và lập báo cáo trình duyệt."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Cải tiến & Hệ thống > Dự án Cải tiến**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Trên tab **Tổng hợp Dự án**, bấm nút **+ Tạo Dự án mới** (①) để lập dự án (nhập Tên dự án *, Phụ trách dự án *, liên kết Sản phẩm/Nhóm SP, tỷ lệ lỗi trước/mục tiêu). Bấm **Bắt đầu triển khai** để chuyển thẻ từ Tạo mới sang Đang triển khai."
+    },
+    {
+     "type": "image",
+     "src": "ks_nccn_05_du_an_kaizen_kanban.webp",
+     "caption": "Hình 7.5: Bảng Kanban Dự án Cải tiến (Tạo mới · Đang triển khai · Hoàn thành)",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Bấm vào một thẻ dự án để mở hộp thoại Chi tiết: thêm các **Công việc / Task nhỏ**, đánh dấu hoàn thành từng task, hoặc theo dõi các đợt thử mẫu (11S, 22S, Sập)."
+    },
+    {
+     "type": "step",
+     "text": "Chuyển sang tab **Quản lý Báo cáo Dự án**, bấm **Báo cáo Dự án** (①), chọn dự án, nhập tiêu đề, nội dung (hoặc đính kèm file PDF/Word/Excel/Ảnh) rồi bấm **Lưu Báo cáo (Chờ duyệt)**. Bấm **Đọc** (②) để xem nội dung trực tiếp."
+    },
+    {
+     "type": "image",
+     "src": "ks_nccn_06_bao_cao_du_an_kaizen.webp",
+     "caption": "Hình 7.6: Quản lý Báo cáo Dự án Cải tiến và trình duyệt",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Sau khi Giám đốc Kỹ thuật / BGĐ duyệt báo cáo sang **Hoàn thành**, bấm **Vector hóa Tri thức** để đẩy nội dung báo cáo vào Kho Tri Thức."
+    },
+    {
+     "type": "heading",
+     "text": "Giải thích các trường thông tin"
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Tên trường",
+       "Bắt buộc",
+       "Ý nghĩa",
+       "Ví dụ"
+      ],
+      [
+       "Tên dự án *",
+       "Có",
+       "Tên chương trình/dự án cải tiến.",
+       "Cải tiến sơn sấy ALKTOP 1130H"
+      ],
+      [
+       "Phụ trách dự án *",
+       "Có",
+       "Người chịu trách nhiệm chính (mặc định theo tài khoản).",
+       "Kỹ sư Công nghệ NCCN"
+      ],
+      [
+       "Thuộc Dự án * & Tiêu đề báo cáo *",
+       "Có (Báo cáo)",
+       "Dự án liên kết và tên báo cáo thử nghiệm.",
+       "Báo cáo thử nghiệm đợt 1"
+      ]
+     ]
+    },
+    {
+     "type": "result",
+     "text": "Dự án, các task thực hiện và báo cáo được quản lý tập trung; báo cáo sau khi duyệt được Vector hóa làm tri thức dùng chung."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "**Khóa sau khi Hoàn thành:** Sau khi Dự án hoặc Báo cáo Dự án được phê duyệt **Hoàn thành** (COMPLETED), Kỹ sư NCCN **không còn sửa/xóa được** Dự án, Công việc (Task), Đợt thử mẫu hay Báo cáo đã duyệt đó; nếu cần điều chỉnh phải nhờ Giám đốc Kỹ thuật / Ban Giám đốc mở lại.",
+      "Nút **Vector hóa Tri thức** phụ thuộc quyền biên tập Kho Tri thức (kb.curate) và chỉ thực hiện được sau khi báo cáo đã chuyển trạng thái **Hoàn thành**.",
+      "Cấm đính kèm tệp có tên chứa từ khóa Hợp đồng hoặc Báo giá (Quy luật an toàn số 6)."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "7.5",
+   "chapter": 7,
+   "title": "Quản lý Hồ sơ Nền Nhà Máy (Tầng 1) & Từ điển Ontology",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "kaizen"
+   ],
+   "access": {
+    "any_permission": [
+     "kb.curate"
+    ]
+   },
+   "keywords": "ontology từ lóng thuật ngữ hồ sơ nền",
+   "quick": [
+    "Mở tab **Hồ Sơ Nền Nhà Máy & Ontology**.",
+    "Sửa 4 phần hồ sơ nền rồi bấm lưu.",
+    "Bấm **+ Thêm luật Ontology** để thêm từ lóng xưởng."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Cập nhật năng lực thiết bị nền của nhà máy và bổ sung các từ lóng xưởng/quy tắc luyện kim để chuẩn hóa dữ liệu tri thức ngành đúc."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Điều hành & Tri thức > Kho Tri thức & AI > Tab Hồ Sơ Nền Nhà Máy & Ontology**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Mở tab **Hồ Sơ Nền Nhà Máy & Ontology**. Bấm **Hồ Sơ Nền Nhà máy (Tầng 1)** (①) để xem hoặc chỉnh sửa 4 phần năng lực thiết bị/chốt KSCL của nhà máy và bấm **Lưu Hồ Sơ Nền Nhà Máy (Tầng 1)**."
+    },
+    {
+     "type": "image",
+     "src": "ks_nccn_07_ontology_ho_so_nen.webp",
+     "caption": "Hình 7.7: Quản trị Hồ Sơ Nền Nhà Máy (Tầng 1) và Từ điển Ontology ngành đúc",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Để bổ sung luật thuật ngữ mới, bấm nút **+ Thêm luật Ontology** (②), điền Mã chuẩn *, Tên kỹ thuật chuẩn *, Các từ lóng xưởng *, Thông số cần kiểm tra * và bấm **Lưu vào Ma Trận Ontology**."
+    },
+    {
+     "type": "heading",
+     "text": "Giải thích các trường thông tin"
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Tên trường",
+       "Bắt buộc",
+       "Ý nghĩa",
+       "Ví dụ"
+      ],
+      [
+       "Mã chuẩn (Concept Code) *",
+       "Có",
+       "Mã định danh duy nhất cho khái niệm lỗi/công nghệ.",
+       "RO_KHI_EPS"
+      ],
+      [
+       "Tên kỹ thuật chuẩn *",
+       "Có",
+       "Thuật ngữ kỹ thuật chuẩn của phòng NCCN.",
+       "Rỗ khí nhiệt phân mẫu xốp EPS"
+      ],
+      [
+       "Các từ lóng xưởng *",
+       "Có",
+       "Các cách gọi quen miệng tại xưởng, cách nhau dấu phẩy.",
+       "rỗ đen, tổ ong, rỗ mặt bích"
+      ],
+      [
+       "Thông số cần kiểm tra *",
+       "Có",
+       "Các thông số công nghệ liên quan, cách nhau dấu phẩy.",
+       "độ ẩm mẫu xốp, chân không, Baume sơn"
+      ]
+     ]
+    },
+    {
+     "type": "result",
+     "text": "Từ điển Ontology và Hồ sơ Nền Nhà Máy được lưu dùng chung cho tìm kiếm lai và đối chiếu sự cố."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Nếu nhập trùng Mã chuẩn, hệ thống sẽ tự cập nhật đè lên luật Ontology có sẵn đó."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "7.6",
+   "chapter": 7,
+   "title": "Tra cứu Hồ sơ Kỹ thuật SP, Kho Tri Thức, Vật liệu & Vận hành LFC",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "nccn_hub",
+    "kaizen",
+    "lfc_plan_packing",
+    "chairman_dashboard",
+    "report_book",
+    "piecework_scrap"
+   ],
+   "access": {
+    "roles": [
+     "KY_SU_NCCN"
+    ]
+   },
+   "keywords": "",
+   "quick": [
+    "**Danh mục Chuẩn NCCN**: bấm **Mã SP** để xem hồ sơ kỹ thuật.",
+    "**Kho Tri thức & AI**: tìm và nạp tài liệu.",
+    "**Bãi rót LFC**: xem biểu đồ chân không 1 Hz."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Tổng hợp thông số công nghệ từng mã hàng, nạp/duyệt đối chiếu R&D trong Kho Tri Thức, tra cứu quang phổ và phối hợp lập kế hoạch đúc LFC."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Kho Tri thức & AI** | **Danh mục Chuẩn NCCN** | **Vận hành Bãi rót LFC** | **Dashboard / Sổ Báo cáo / Lương khoán**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Mở **Danh mục Chuẩn NCCN > Sản phẩm & Hồ sơ KT**, bấm vào **Mã SP** để xem **Hồ sơ Kỹ thuật SP**, chạy **Đồng bộ Folder Drive** hoặc tải ảnh hiện trường vào thư mục Ảnh lỗi."
+    },
+    {
+     "type": "step",
+     "text": "Trong **Kho Tri thức & AI > Tab Kho Tri Thức**: sử dụng **Tìm lai (Vector)**, **Nạp tài liệu**, **+ Ghi thẻ bài học**, và duyệt đối chiếu song song báo cáo R&D."
+    },
+    {
+     "type": "step",
+     "text": "Tại **Vận hành Bãi rót LFC**: hỗ trợ Import kế hoạch đúc BM.KHVT.01.11, xếp thùng Bơm 1/2 và theo dõi biểu đồ chân không 1 Hz để phân tích sự cố đúc."
+    },
+    {
+     "type": "result",
+     "text": "Kỹ sư NCCN có đầy đủ dữ liệu thực tế từ hiện trường để phân tích nguyên nhân gốc và ban hành lại HDCN chính xác."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Kỹ sư NCCN không sửa/xóa Danh mục gốc (do **Chuyên trách Dữ liệu NCCN** phụ trách) và không xem tab **Ngân Sách AI**."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "8.0",
+   "chapter": 8,
+   "title": "Giám đốc Kỹ thuật làm được gì",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "chairman_dashboard"
+   ],
+   "access": {
+    "roles": [
+     "GIAM_DOC_KY_THUAT"
+    ]
+   },
+   "keywords": "",
+   "quick": [],
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Vai trò **Giám đốc Kỹ thuật** (GIAM_DOC_KY_THUAT, tài khoản mẫu gd.kythuat@vico.vn) chịu trách nhiệm phê duyệt cuối cùng **Phiếu bổ sung lương khoán** (chuyển Kế toán), phê duyệt **Thẻ bài học KPH (Bước 6)** vào Kho Tri Thức, phê duyệt **Dự án & Báo cáo Cải tiến (Kaizen)**, đồng thời chỉ đạo **Họp Công nghệ** và giám sát chất lượng toàn nhà máy."
+    },
+    {
+     "type": "bullet",
+     "text": "**Được làm:** Xem Dashboard & Hàng đợi Chờ Duyệt; Phê duyệt/Trả lại Phiếu lương khoán (đơn lẻ & hàng loạt); điều hành Họp CN, chốt KPH & **Duyệt Bước 6** vào Kho Tri Thức; tạo/sửa/xóa và **Phê duyệt Hoàn thành** Dự án & Báo cáo Kaizen; biên tập Kho Tri thức & duyệt R&D; xem Hồ sơ Kỹ thuật SP, Sổ báo cáo, Danh mục chuẩn & Bãi rót LFC (chỉ xem)."
+    },
+    {
+     "type": "bullet",
+     "text": "**Không được làm:** Lập/sửa/mở khóa 24h báo cáo ngày; kê khai phiếu lương hoặc xác nhận KCS; bấm giờ bãi rót LFC; thêm/sửa/xóa Danh mục chuẩn; xem tab Ngân sách AI & Chi phí API; vào Quản trị Hệ thống."
+    }
+   ]
+  },
+  {
+   "id": "8.1",
+   "chapter": 8,
+   "title": "Giám sát Dashboard Điều hành & Hàng đợi Chờ Duyệt",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "chairman_dashboard"
+   ],
+   "access": {
+    "all_permissions": [
+     "dashboard.view_all_workshops",
+     "piecework.approve_tech_director"
+    ]
+   },
+   "keywords": "chờ duyệt dashboard",
+   "quick": [
+    "Xem khối **Hàng đợi Chờ Duyệt** đầu trang.",
+    "Bấm vào thẻ để nhảy tới việc cần duyệt.",
+    "Kéo xuống xem xu hướng từng xưởng và **Điểm nóng**."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Nắm ngay số lượng việc đang chờ phê duyệt của cá nhân Giám đốc Kỹ thuật và theo dõi xu hướng % Hỏng / % Xử lý của từng xưởng."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Điều hành & Tri thức > Dashboard Điều hành** (mở mặc định khi đăng nhập)"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Ngay đầu trang **Dashboard Điều hành**, kiểm tra khối **Hàng đợi Chờ Duyệt (N việc)** (①) gồm các thẻ bấm trực tiếp: Phiếu lương khoán, KPH chờ duyệt Bước 3, KPH chờ duyệt Bước 6, Kaizen chờ duyệt."
+    },
+    {
+     "type": "image",
+     "src": "gdkt_01_dashboard_hang_doi.webp",
+     "caption": "Hình 8.1: Dashboard Điều hành với khối Hàng đợi Chờ Duyệt của Giám đốc Kỹ thuật",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Bấm trực tiếp vào bất kỳ thẻ nào để nhảy thẳng tới danh sách hoặc hồ sơ đang chờ duyệt."
+    },
+    {
+     "type": "step",
+     "text": "Kéo xuống dưới để xem biểu đồ xu hướng độc lập từng phân xưởng (ngưỡng mục tiêu: **% Hỏng ≤ 2,0%**, **% Xử lý ≤ 10,0%**) và bảng **Điểm nóng**."
+    },
+    {
+     "type": "result",
+     "text": "Truy cập 1 chạm tới toàn bộ hồ sơ, phiếu lương và dự án đang chờ Giám đốc Kỹ thuật xử lý."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Dashboard tách biệt hoàn toàn số liệu từng phân xưởng, không cộng gộp để tránh che lấp lỗi của từng công đoạn."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "8.2",
+   "chapter": 8,
+   "title": "Phê duyệt cuối hoặc Trả lại Phiếu bổ sung lương khoán",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "piecework_scrap"
+   ],
+   "access": {
+    "any_permission": [
+     "piecework.approve_tech_director"
+    ]
+   },
+   "keywords": "duyệt lương khoán trả lại",
+   "quick": [
+    "Mở phiếu **Chờ GĐKT phê duyệt**.",
+    "Kiểm tra biến động đơn giá và ý kiến KSCL.",
+    "Đồng ý: bấm **Duyệt & Mở phiếu kế tiếp**.",
+    "Chưa đạt: nhập lý do rồi bấm **Trả lại**."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Kiểm tra kết quả thẩm tra của Phòng KSCL và ra quyết định phê duyệt chính thức (APPROVED) hoặc trả lại để phân xưởng/KSCL rà soát."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Sản xuất & Báo cáo > Khoán & Hàng hủy/Lỗi > Tab Phiếu tổng hợp trình duyệt** (hoặc từ **Chuông thông báo**)"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Mở tab **Phiếu tổng hợp trình duyệt**, tìm các phiếu ở trạng thái **Chờ GĐKT phê duyệt** và bấm **Xem**."
+    },
+    {
+     "type": "image",
+     "src": "gdkt_02_duyet_phieu_luong.webp",
+     "caption": "Hình 8.2: Hộp thoại Giám đốc Kỹ thuật phê duyệt cuối Phiếu bổ sung lương khoán",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Kiểm tra khối 6 giây/phiếu (chú ý biến động đơn giá trung bình kỳ này vs kỳ trước), ý kiến thẩm tra của Phòng KSCL và bảng chi tiết hàng hủy/lỗi. Tên ký **Người duyệt** (①) được hệ thống lấy cố định từ tài khoản đang đăng nhập (chỉ đọc, không sửa tay được)."
+    },
+    {
+     "type": "step",
+     "text": "Nếu đồng ý, bấm nút **Duyệt & Mở phiếu kế tiếp** (④) (hoặc tích chọn nhiều phiếu ngoài bảng để bấm **Phê duyệt hàng loạt (N)**)."
+    },
+    {
+     "type": "step",
+     "text": "Nếu chưa đạt, nhập rõ lý do vào ô **Ghi chú nhanh / Lý do trả lại...** (②) rồi bấm nút **Trả lại** (③) (tối thiểu 5 ký tự trên giao diện)."
+    },
+    {
+     "type": "step",
+     "text": "Sau khi phê duyệt, bấm **Xuất Excel (.xlsx)** hoặc **Xem Bản in A4** để in ký chuyển Kế toán."
+    },
+    {
+     "type": "heading",
+     "text": "Giải thích các trường thông tin"
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Tên trường",
+       "Bắt buộc",
+       "Ý nghĩa",
+       "Ví dụ"
+      ],
+      [
+       "Người duyệt (chỉ đọc)",
+       "Tự động",
+       "Lấy cố định theo họ tên tài khoản đang đăng nhập để đảm bảo tính xác thực chữ ký.",
+       "Giám đốc Kỹ thuật VICO"
+      ],
+      [
+       "Ghi chú nhanh / Lý do trả lại",
+       "Có (khi Trả lại)",
+       "Lý do yêu cầu sửa lại (≥ 5 ký tự).",
+       "Đề nghị bổ sung ảnh phôi VF-001"
+      ]
+     ]
+    },
+    {
+     "type": "result",
+     "text": "Phiếu được duyệt chuyển sang **Đã phê duyệt (GĐKT)** và **khóa sổ vĩnh viễn**; phiếu trả lại quay về phân xưởng (và xóa dấu thẩm tra KSCL để làm lại quy trình)."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "**Nguyên tắc tách biệt nhiệm vụ (SoD):** Hệ thống chặn (403) nếu một tài khoản phê duyệt phiếu mà chính tài khoản đó đã lập, gửi, KCS xác nhận hoặc KSCL thẩm tra trước đó.",
+      "Sau khi bấm duyệt APPROVED, phiếu không thể sửa, xóa hoặc mở lại dưới mọi hình thức."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "8.3",
+   "chapter": 8,
+   "title": "Phê duyệt Thẻ bài học KPH (Bước 6) vào Kho Tri Thức",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "tech_meeting"
+   ],
+   "access": {
+    "any_permission": [
+     "tech_meeting.approve_lesson"
+    ]
+   },
+   "keywords": "duyệt bài học bước 6",
+   "quick": [
+    "Mở hồ sơ KPH đang ở **Bước 6**.",
+    "Đọc lại tiêu đề và nội dung bài học.",
+    "Bấm **Phê duyệt & Chuyển chính thức vào Kho Tri Thức**."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Kiểm duyệt cuối cùng bài học kinh nghiệm từ Hồ sơ KPH đã xử lý thành công để đưa chính thức vào Kho Tri Thức dùng chung."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Điều hành & Tri thức > Họp CN & Hồ sơ KPH > Tab Hồ sơ KPH** (hoặc **Hàng đợi Chờ Duyệt > KPH chờ duyệt Bước 6**)"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Mở Hồ sơ KPH đang ở **Bước 6 · Trình duyệt Bài học KB**."
+    },
+    {
+     "type": "step",
+     "text": "Kéo xuống phần **Bước 6 — Ghi Bài học Kinh nghiệm & Trình duyệt vào Kho Tri Thức**, kiểm tra Tiêu đề Thẻ bài học lưu vào Kho Tri Thức * và nội dung triệu chứng, nguyên nhân gốc, biện pháp thành công."
+    },
+    {
+     "type": "image",
+     "src": "gdkt_03_duyet_kph_buoc6.webp",
+     "caption": "Hình 8.3: Phê duyệt Thẻ bài học KPH Bước 6 đưa chính thức vào Kho Tri Thức",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Bấm nút **✓ Phê duyệt & Chuyển chính thức vào Kho Tri Thức** (①)."
+    },
+    {
+     "type": "heading",
+     "text": "Giải thích các trường thông tin"
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Tên trường",
+       "Bắt buộc",
+       "Ý nghĩa",
+       "Ví dụ"
+      ],
+      [
+       "Tiêu đề Thẻ bài học lưu vào Kho Tri Thức *",
+       "Có",
+       "Tên thẻ bài học giúp kỹ sư tra cứu nhanh sau này.",
+       "Bài học KPH KPH-2026-002 — Xử lý rỗ khí ISHIZUE"
+      ]
+     ]
+    },
+    {
+     "type": "result",
+     "text": "Thẻ bài học chuyển sang trạng thái Sẵn sàng (READY) trong Kho Tri Thức, Hồ sơ KPH đóng hoàn tất 6/6 bước (CLOSED_EFFECTIVE) và file PDF chính thức được lưu lại trên Drive."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Quyền duyệt Bước 6 và quyền chỉnh sửa/xóa hồ sơ sau khi đã đóng (CLOSED_EFFECTIVE) chỉ cấp cho **Giám đốc Kỹ thuật**, **Ban Giám đốc** và **Admin**."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "8.4",
+   "chapter": 8,
+   "title": "Phê duyệt Hoàn thành Dự án Cải tiến & Báo cáo Dự án (Kaizen)",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "kaizen_projects"
+   ],
+   "access": {
+    "any_permission": [
+     "kaizen.approve"
+    ]
+   },
+   "keywords": "nghiệm thu dự án",
+   "quick": [
+    "Bấm **Phê duyệt Hoàn thành** trên thẻ dự án.",
+    "Tab **Quản lý Báo cáo Dự án**: bấm **Đọc**.",
+    "Mở **⋮ > Duyệt Hoàn thành** nếu đạt."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Nghiệm thu các Dự án Cải tiến công nghệ và phê duyệt các Báo cáo thử nghiệm do Kỹ sư NCCN trình lên."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Cải tiến & Hệ thống > Dự án Cải tiến**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Trên tab **Tổng hợp Dự án**, bấm nút **Phê duyệt Hoàn thành** (①) trên thẻ dự án đang ở cột **Đang triển khai** (hoặc trong hộp thoại Chi tiết dự án)."
+    },
+    {
+     "type": "image",
+     "src": "gdkt_04_duyet_kaizen.webp",
+     "caption": "Hình 8.4: Phê duyệt Hoàn thành Dự án Cải tiến trên bảng Kanban",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Nhập ghi chú nghiệm thu (tùy chọn) và bấm xác nhận để chuyển dự án sang cột **Hoàn thành**."
+    },
+    {
+     "type": "step",
+     "text": "Chuyển sang tab **Quản lý Báo cáo Dự án**, bấm **Đọc** để xem báo cáo đang ở trạng thái **Chờ duyệt**, rồi mở menu **⋮** chọn **Duyệt Hoàn thành**. Sau khi duyệt, báo cáo mới có thể **Vector hóa Tri thức**."
+    },
+    {
+     "type": "result",
+     "text": "Dự án và Báo cáo chuyển trạng thái **Hoàn thành** (COMPLETED), ghi nhận người duyệt và ngày hoàn thành."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Dự án hoặc Báo cáo chưa chuyển **Hoàn thành** thì chưa thể đưa chính thức vào Kho Tri Thức (READY).",
+      "Sau khi duyệt **Hoàn thành**, Dự án/Task/Báo cáo bị khóa sửa với Kỹ sư NCCN; chỉ người có quyền phê duyệt (GĐKT / BGĐ / Admin) mới sửa hoặc mở lại được (khi mở lại dự án từ Hoàn thành, hệ thống tự xóa dấu người duyệt cũ)."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "8.5",
+   "chapter": 8,
+   "title": "Chỉ đạo Họp Công nghệ (KPH B1–B5), Kho Tri thức & Tra cứu toàn nhà máy",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "tech_meeting",
+    "kaizen",
+    "nccn_hub",
+    "report_book",
+    "lfc_plan_packing"
+   ],
+   "access": {
+    "roles": [
+     "GIAM_DOC_KY_THUAT"
+    ]
+   },
+   "keywords": "",
+   "quick": [
+    "**Họp CN & Hồ sơ KPH**: duyệt phương án Bước 3, kiểm tra Bước 4.",
+    "**Kho Tri thức & AI**: nạp, duyệt tài liệu.",
+    "Các màn hình còn lại: tra cứu ở chế độ chỉ xem."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Tham gia chốt phương án công nghệ tại cuộc họp (Bước 3 KPH), biên tập/duyệt tài liệu Kho Tri thức và xem toàn bộ Hồ sơ SP, Sổ báo cáo, Bãi rót LFC."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Họp CN & Hồ sơ KPH** | **Kho Tri thức & AI** | **Danh mục Chuẩn NCCN** | **Sổ Báo cáo** | **Vận hành Bãi rót LFC**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Tại **Họp CN & Hồ sơ KPH**: có thể trực tiếp phê duyệt Phương án tại **Bước 3** hoặc chuyển trạng thái kiểm tra **Bước 4** khi chủ trì cuộc họp."
+    },
+    {
+     "type": "step",
+     "text": "Tại **Kho Tri thức & AI**: nạp tài liệu, ghi thẻ bài học, duyệt đối chiếu song song R&D và cập nhật Hồ sơ nền/Ontology."
+    },
+    {
+     "type": "step",
+     "text": "Tra cứu **Hồ sơ Kỹ thuật SP** (Danh mục Chuẩn NCCN > Bấm Mã SP), xem **Sổ Báo cáo**, **Sổ Hàng hủy/Lỗi** và đường cong chân không 1 Hz tại **Vận hành Bãi rót LFC** ở chế độ chỉ xem."
+    },
+    {
+     "type": "result",
+     "text": "Giám đốc Kỹ thuật bao quát toàn bộ chuỗi dữ liệu kỹ thuật và công nghệ của nhà máy."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Các nghiệp vụ thao tác trực tiếp như lập/mở khóa báo cáo ngày, bấm giờ LFC, quản trị Danh mục gốc và **Ngân Sách AI** không thuộc phạm vi quyền của Giám đốc Kỹ thuật."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "9.0",
+   "chapter": 9,
+   "title": "Ban Giám đốc làm được gì",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "chairman_dashboard"
+   ],
+   "access": {
+    "roles": [
+     "BAN_GIAM_DOC"
+    ]
+   },
+   "keywords": "",
+   "quick": [],
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Vai trò **Chủ tịch / Ban Giám đốc** (BAN_GIAM_DOC, tài khoản mẫu chutich@vico.vn) là cấp điều hành cao nhất: theo dõi **Dashboard Điều hành toàn nhà máy**, giám sát **Chi phí & Ngân sách AI**, phê duyệt cuối **Phiếu lương khoán**, chỉ đạo **Họp Công nghệ**, duyệt **Bước 6 KPH** và nghiệm thu **Dự án Cải tiến**."
+    },
+    {
+     "type": "bullet",
+     "text": "**Được làm:** Xem Dashboard Điều hành toàn công ty; **Xem tab Ngân sách AI & Kiểm Chuẩn** (chế độ chỉ xem chi phí); Phê duyệt cuối/Trả lại Phiếu lương khoán (áp dụng SoD & tên ký cứng theo tài khoản); điều hành Họp CN, chốt Phương án KPH & **Duyệt Bước 6** vào Kho Tri Thức; **Phê duyệt Hoàn thành** Dự án & Báo cáo Kaizen; xem Kho Tri thức (gồm tài liệu độc quyền), Hồ sơ Kỹ thuật SP (chỉ xem), Sổ báo cáo, Danh mục chuẩn & Bãi rót LFC (chỉ xem); xem HDSD trên web của **Tất cả vai trò**."
+    },
+    {
+     "type": "bullet",
+     "text": "**Không được làm:** Lập/sửa/mở khóa 24h báo cáo ngày; thao tác Bãi rót LFC; kê khai phiếu lương hoặc xác nhận KCS; thêm/sửa/xóa Danh mục chuẩn; **Đồng bộ Drive hoặc tải ảnh hiện trường trong Hồ sơ Kỹ thuật SP** (product_dossier.edit = ✗); nạp/sửa/duyệt R&D trong Kho Tri Thức; tạo/sửa/xóa Dự án & Task Kaizen; lưu thay đổi API Key hoặc vào Quản trị Hệ thống."
+    }
+   ]
+  },
+  {
+   "id": "9.1",
+   "chapter": 9,
+   "title": "Theo dõi Dashboard Điều hành Toàn Nhà Máy",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "chairman_dashboard"
+   ],
+   "access": {
+    "any_permission": [
+     "dashboard.view_all_workshops"
+    ]
+   },
+   "keywords": "dashboard tỷ lệ hỏng xử lý",
+   "quick": [
+    "Chọn **7**, **30** hoặc **90 ngày**.",
+    "Xem **Hàng đợi Chờ Duyệt** và 4 thẻ điều hành.",
+    "Biểu đồ đỏ: hỏng trên 2%. Vàng: xử lý trên 10%.",
+    "Bấm **Mã SP** ở bảng **Điểm nóng** để xem hồ sơ."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Giám sát độc lập tỷ lệ % Hỏng và % Xử lý của từng phân xưởng, theo dõi bất thường ca đêm Đúc 1, nhắc ban hành HDCN và các điểm nóng lỗi."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Điều hành & Tri thức > Dashboard Điều hành** (mở mặc định khi Ban Giám đốc đăng nhập)"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Chọn khoảng thời gian phân tích ở góc trên phải: **7 ngày** (①), **30 ngày** (②) hoặc **90 ngày**."
+    },
+    {
+     "type": "image",
+     "src": "bgd_01_dashboard_toan_nha_may.webp",
+     "caption": "Hình 9.1: Dashboard Điều hành Toàn Nhà Máy của Chủ tịch / Ban Giám đốc",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Theo dõi **Hàng đợi Chờ Duyệt** (phiếu lương khoán, KPH Bước 3/Bước 6, Kaizen chờ duyệt) và 4 thẻ điều hành đầu trang gồm cả thẻ **Ngân sách AI & Tri thức** (③)."
+    },
+    {
+     "type": "step",
+     "text": "Kiểm tra biểu đồ xu hướng từng phân xưởng độc lập bên dưới: màu đỏ cảnh báo vượt ngưỡng **% Hỏng > 2,0%**, màu vàng cảnh báo **% Xử lý > 10,0%**. Bấm **Xem bảng số liệu theo ngày** để xem số liệu từng ngày."
+    },
+    {
+     "type": "step",
+     "text": "Xem bảng **Điểm nóng** và 2 cột nhắc việc bên phải (**Nhắc cập nhật lại HDCN** và **Bất thường ca đêm Đúc 1**); bấm thẳng vào **Mã SP** để mở **Hồ sơ Kỹ thuật SP**."
+    },
+    {
+     "type": "result",
+     "text": "Nắm toàn cảnh chất lượng từng công đoạn mà không bị trộn lẫn giữa các phân xưởng."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Ban Giám đốc có thể truy cập trực tiếp link Album ảnh Zalo từ tin nhắn báo cáo ca trên điện thoại mà không cần đăng nhập."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "9.2",
+   "chapter": 9,
+   "title": "Giám sát Chi phí & Ngân sách AI hàng tháng",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "kaizen"
+   ],
+   "access": {
+    "roles": [
+     "BAN_GIAM_DOC",
+     "ADMIN"
+    ]
+   },
+   "keywords": "chi phí ai token",
+   "quick": [
+    "Mở tab **Ngân Sách AI & Kiểm Chuẩn**.",
+    "Xem 5 thẻ: chi phí, chế độ, vector, kiểm chuẩn, nhật ký.",
+    "Bấm **Cấu hình API & Ngân sách** để xem giới hạn."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Kiểm tra mức tiêu thụ USD, ngưỡng cảnh báo Cost Guard và nhật ký gọi API AI trong tháng của hệ thống."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Điều hành & Tri thức > Kho Tri thức & AI > Tab Ngân Sách AI & Kiểm Chuẩn** (hoặc bấm thẻ **Ngân sách AI & Tri thức** trên Dashboard)"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Mở tab **Ngân Sách AI (... USD) & Kiểm Chuẩn**."
+    },
+    {
+     "type": "image",
+     "src": "bgd_02_ngan_sach_ai.webp",
+     "caption": "Hình 9.2: Màn hình theo dõi Chi phí và Ngân sách AI của Ban Giám đốc",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Xem 5 thẻ KPI: **Chi phí kỳ**, **Chế độ Cost Guard** (Hoạt động bình thường, Cảnh báo ngân sách, Tiết kiệm (Chỉ dùng Flash), Đã khóa trần ngân sách), **Không gian Vector**, **Kiểm chuẩn Golden Set**, **Nhật ký tác vụ AI**."
+    },
+    {
+     "type": "step",
+     "text": "Bấm **Cấu hình API & Ngân sách** (①) nếu muốn xem thông số giới hạn đang cài đặt, hoặc chuyển bảng sang **Nhật ký Khấu trừ Token AI** để xem từng lượt gọi."
+    },
+    {
+     "type": "result",
+     "text": "Kiểm soát minh bạch chi phí vận hành AI theo đúng hạn mức tháng."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Ban Giám đốc chỉ có quyền **xem chi phí**; việc thay đổi API Key hoặc hạn mức ngân sách USD thuộc quyền **Admin Hệ thống**."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "9.3",
+   "chapter": 9,
+   "title": "Phê duyệt Phiếu lương khoán, Họp CN / KPH Bước 6 & Dự án Kaizen",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "piecework_scrap",
+    "tech_meeting",
+    "kaizen_projects"
+   ],
+   "access": {
+    "roles": [
+     "BAN_GIAM_DOC"
+    ],
+    "any_permission": [
+     "piecework.approve_tech_director",
+     "tech_meeting.approve_lesson",
+     "kaizen.approve"
+    ]
+   },
+   "keywords": "",
+   "quick": [
+    "**Khoán & Hàng hủy/Lỗi**: duyệt hoặc trả lại phiếu chờ duyệt.",
+    "**Họp CN & Hồ sơ KPH**: chốt Bước 3, duyệt Bước 6.",
+    "**Dự án Cải tiến**: duyệt hoàn thành dự án và báo cáo."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Thực hiện quyền phê duyệt cấp lãnh đạo đối với lương khoán phát sinh, chỉ đạo Họp Công nghệ, duyệt Bài học KPH và nghiệm thu Dự án Cải tiến."
+    },
+    {
+     "type": "path",
+     "text": "**Khoán & Hàng hủy/Lỗi** | **Họp CN & Hồ sơ KPH** | **Dự án Cải tiến**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Phê duyệt/Trả lại **Phiếu bổ sung lương khoán** đang ở trạng thái **Chờ GĐKT phê duyệt** (thao tác giống Mục 8.2)."
+    },
+    {
+     "type": "step",
+     "text": "Trong **Họp CN & Hồ sơ KPH**: có thể chốt Phương án Bước 3 và bấm **✓ Phê duyệt & Chuyển chính thức vào Kho Tri Thức** ở Bước 6 (giống Mục 8.3)."
+    },
+    {
+     "type": "step",
+     "text": "Trong **Dự án Cải tiến**: bấm **Phê duyệt Hoàn thành** trên Dự án đang triển khai hoặc **Duyệt Hoàn thành** trên Báo cáo Dự án chờ duyệt (giống Mục 8.4)."
+    },
+    {
+     "type": "result",
+     "text": "Các hồ sơ trọng yếu được lãnh đạo phê duyệt thông suốt, lưu vết đầy đủ người duyệt và thời gian."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Ban Giám đốc **không** tự tạo hoặc sửa/xóa Dự án Kaizen hay Task nhỏ; phần thực thi do Kỹ sư NCCN phụ trách."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "9.4",
+   "chapter": 9,
+   "title": "Tra cứu Hồ sơ Kỹ thuật SP, Kho Tri thức (Tài liệu độc quyền), Sổ Báo cáo & LFC",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "kaizen",
+    "nccn_hub",
+    "report_book",
+    "lfc_plan_packing"
+   ],
+   "access": {
+    "roles": [
+     "BAN_GIAM_DOC"
+    ]
+   },
+   "keywords": "",
+   "quick": [
+    "**Kho Tri thức & AI**: tìm tài liệu, kể cả tài liệu hạn chế.",
+    "**Danh mục Chuẩn NCCN**: bấm **Mã SP** để xem hồ sơ.",
+    "**Sổ Báo cáo**, **Bãi rót LFC**: chỉ xem."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Xem trực tiếp tài liệu kỹ thuật sản phẩm, sách chuyên ngành nội bộ, Sổ Báo cáo chất lượng và biểu đồ chân không LFC."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Kho Tri thức & AI** | **Danh mục Chuẩn NCCN** | **Sổ Báo cáo Chất lượng** | **Vận hành Bãi rót LFC**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Trong **Kho Tri thức & AI**: tra cứu bằng **Tìm lai (Vector)** và đọc được cả nhóm **Tài liệu độc quyền hạn chế xem** (REFERENCE_BOOK) dành riêng cho NCCN & Ban Giám đốc."
+    },
+    {
+     "type": "step",
+     "text": "Trong **Danh mục Chuẩn NCCN**: bấm vào bất kỳ **Mã SP** nào (hoặc bấm trực tiếp từ bảng **Điểm nóng** trên Dashboard) để xem **Hồ sơ Kỹ thuật SP** và danh mục **Vật liệu & Mác thép** (chế độ chỉ xem)."
+    },
+    {
+     "type": "step",
+     "text": "Xem **Sổ Báo cáo Chất lượng** toàn công ty và **Vận hành Bãi rót LFC** (chỉ xem biểu đồ 1 Hz và tiến độ rót)."
+    },
+    {
+     "type": "result",
+     "text": "Ban Giám đốc tiếp cận mọi nguồn tri thức và hồ sơ kỹ thuật gốc bất kỳ lúc nào."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Chủ tịch / Ban Giám đốc xem được tài liệu độc quyền và Hồ sơ Kỹ thuật SP ở chế độ **chỉ xem**: không hiển thị nút **Đồng bộ Folder Drive**, **+ Tải ảnh hiện trường** (product_dossier.edit = ✗) hay các nút biên tập Kho Tri thức."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "10.0",
+   "chapter": 10,
+   "title": "Admin Hệ thống làm được gì",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "rbac_settings"
+   ],
+   "access": {
+    "roles": [
+     "ADMIN"
+    ]
+   },
+   "keywords": "",
+   "quick": [],
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Vai trò **Admin Hệ thống** (ADMIN, tài khoản mẫu admin@vico.vn) là vai trò **duy nhất** quản trị phân quyền RBAC (**26 quyền**), tài khoản người dùng, Nhật ký Kiểm toán (Dữ liệu & Đăng nhập) và Tích hợp hệ thống (Google Drive, AI, MiniPC, ThingsBoard). Theo nguyên tắc kiểm soát nội bộ mới, mặc định Admin nắm **25/26 quyền** — **tắt mặc định quyền phê duyệt cuối lương khoán** (piecework.approve_tech_director = ✗)."
+    },
+    {
+     "type": "bullet",
+     "text": "**Được làm:** 25/26 quyền mặc định trên toàn hệ thống; bật/tắt Ma trận RBAC 26 quyền và khôi phục mặc định; tạo/sửa/khóa/mở khóa/đặt lại mật khẩu tài khoản (tự mở khóa khi nhân viên sai MK 10 lần); xem Audit Log (cả **Thay đổi dữ liệu** và **Đăng nhập**); xem HDSD trên web của **Tất cả vai trò**; cấu hình OAuth/Token Google Drive, API Key & Ngân sách AI, MiniPC LFC và ThingsBoard IoT."
+    },
+    {
+     "type": "bullet",
+     "text": "**Giới hạn tự bảo vệ & Kiểm soát nội bộ:** Admin **không thể** tự tắt quyền Quản trị Hệ thống của chính vai trò ADMIN, không thể tự khóa hoặc tự đổi vai trò tài khoản đang đăng nhập. Quyền duyệt cuối lương khoán mặc định **tắt** (không nhận chuông nhắc duyệt lương) để giữ độc lập tài chính cho Giám đốc Kỹ thuật / Ban Giám đốc."
+    }
+   ]
+  },
+  {
+   "id": "10.1",
+   "chapter": 10,
+   "title": "Cấu hình Ma trận Phân quyền RBAC (26 Quyền & Quyền tiên quyết)",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "rbac_settings"
+   ],
+   "access": {
+    "any_permission": [
+     "system_settings.manage_rbac"
+    ]
+   },
+   "keywords": "phân quyền rbac",
+   "quick": [
+    "Mở **Quản trị Hệ thống > Phân quyền & Tài khoản**.",
+    "Bấm ô **Bật** hoặc **Ẩn/Khóa** để đổi quyền ngay.",
+    "Cần trả về chuẩn: bấm **Khôi phục mặc định**."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Bật hoặc tắt linh hoạt từng quyền cụ thể cho từng vai trò khi cơ cấu vận hành thay đổi."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Cải tiến & Hệ thống > Quản trị Hệ thống > Tab Phân quyền & Tài khoản**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Vào **Quản trị Hệ thống**, quan sát bảng **Ma trận phân quyền RBAC** (hàng là **26 quyền** theo phân hệ, cột là 7 vai trò — bao gồm 2 quyền mới Xem Khiếu nại KH / tên KH trên KPH và Tải ảnh & đồng bộ Drive Hồ sơ SP, cùng dòng phê duyệt cuối lương khoán ② đang ở trạng thái **Ẩn/Khóa** mặc định với ADMIN)."
+    },
+    {
+     "type": "image",
+     "src": "admin_01_ma_tran_rbac.webp",
+     "caption": "Hình 10.1: Ma trận phân quyền RBAC động giữa 26 quyền và 7 vai trò (ADMIN tắt mặc định duyệt lương khoán)",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Bấm trực tiếp vào ô **Bật** / **Ẩn/Khóa** tại giao điểm của quyền và vai trò để thay đổi ngay lập tức (ô **Quản trị Hệ thống** của ADMIN được khóa cứng biểu tượng ổ khóa để chống mất quyền)."
+    },
+    {
+     "type": "step",
+     "text": "Nếu muốn đưa toàn bộ bảng quyền về thiết lập chuẩn ban đầu, bấm nút **Khôi phục mặc định** (①) ở góc trên phải và nhập lý do (≥ 5 ký tự). Hệ thống tự động lưu ảnh chụp toàn bộ bảng quyền cũ vào Audit Log trước khi đặt lại."
+    },
+    {
+     "type": "heading",
+     "text": "Giải thích các trường thông tin"
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Tên trường",
+       "Bắt buộc",
+       "Ý nghĩa",
+       "Ví dụ"
+      ],
+      [
+       "Lý do khôi phục mặc định *",
+       "Có (khi Reset)",
+       "Ghi chú nguyên nhân đặt lại ma trận quyền (≥ 5 ký tự).",
+       "Đưa phân quyền về chuẩn ban đầu"
+      ]
+     ]
+    },
+    {
+     "type": "result",
+     "text": "Phân quyền mới có hiệu lực ngay lập tức và được ghi vào Nhật ký Kiểm toán."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "**14 Quy tắc quyền tiên quyết (Prerequisites):** Khi bạn tắt một quyền **Xem** (VD: tắt Xem Danh mục chuẩn, Xem Bãi rót LFC hoặc Xem Hồ sơ Kỹ thuật SP), hệ thống tự động vô hiệu toàn bộ quyền **Ghi / Vận hành / Duyệt** phụ thuộc dù ô ghi vẫn đang bật.",
+      "Tránh tự ý tắt các quyền cốt lõi như reports.view_own của Phân xưởng hoặc bật quyền Quản trị cho tài khoản xưởng."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "10.2",
+   "chapter": 10,
+   "title": "Quản lý Tài khoản, Đặt lại Mật khẩu & Xem Nhật ký Kiểm toán (Dữ liệu / Đăng nhập)",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "rbac_settings"
+   ],
+   "access": {
+    "any_permission": [
+     "system_settings.manage_rbac"
+    ]
+   },
+   "keywords": "tài khoản đặt lại mật khẩu khóa audit",
+   "quick": [
+    "Nhập email, tên, vai trò, phân xưởng rồi bấm **+ Cấp quyền Tài khoản**.",
+    "Dùng **Sửa**, **Đặt lại MK**, **Khóa / Mở khóa** trên từng dòng.",
+    "Xem **Nhật ký Kiểm toán** ở cuối trang."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Tạo tài khoản nhân viên mới, gán phân xưởng bắt buộc, cấp/đặt lại mật khẩu (kiêm mở khóa khi bị khóa tạm do nhập sai 10 lần), khóa/mở khóa tài khoản nghỉ việc và theo dõi Nhật ký Kiểm toán."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Quản trị Hệ thống > Tab Phân quyền & Tài khoản** (kéo xuống phần **Quản lý Tài khoản** & **Nhật ký Kiểm toán**)"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Tại khung tạo tài khoản, nhập **Email tài khoản** (đúng định dạng email), **Tên hiển thị**, chọn **Vai trò**, **Phân xưởng** (bắt buộc chọn đúng xưởng nếu vai trò là PHAN_XUONG — hiện chữ -- Chọn phân xưởng (bắt buộc) --), nhập **Mật khẩu ban đầu (tối thiểu 6 ký tự)** hoặc bấm **Sinh MK**, rồi bấm **+ Cấp quyền Tài khoản** (①)."
+    },
+    {
+     "type": "image",
+     "src": "admin_02_quan_ly_tai_khoan.webp",
+     "caption": "Hình 10.2: Quản lý Tài khoản người dùng với các nút Sửa, Đặt lại MK và Khóa",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Trên danh sách tài khoản bên dưới: bấm **Sửa** (②) để đổi tên/vai trò/xưởng; bấm **Đặt lại MK** / **Cấp MK** (③) để đổi mật khẩu mới (hành động này tự động **đăng xuất mọi thiết bị cũ** và **xóa khóa tạm 10 lần nhập sai** ngay lập tức); bấm **Khóa** / **Mở khóa** (④) kèm lý do ≥ 5 ký tự."
+    },
+    {
+     "type": "step",
+     "text": "Kéo xuống cuối trang tới mục **Nhật ký Kiểm toán (Audit Log)**: bấm chuyển giữa 2 chế độ **Thay đổi dữ liệu** (① — mặc định, ghi mọi thao tác sửa/xóa/duyệt/mở khóa) và **Đăng nhập** (② — ghi LOGIN_SUCCESS, LOGIN_FAILED, LOGIN_UNLOCKED kèm địa chỉ IP và phương thức đăng nhập)."
+    },
+    {
+     "type": "image",
+     "src": "admin_05_nhat_ky_dang_nhap.webp",
+     "caption": "Hình 10.3: Nhật ký Kiểm toán (Audit Log) tách riêng chế độ Thay đổi dữ liệu và Đăng nhập",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "heading",
+     "text": "Giải thích các trường thông tin"
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Tên trường",
+       "Bắt buộc",
+       "Ý nghĩa",
+       "Ví dụ"
+      ],
+      [
+       "Email tài khoản *",
+       "Có",
+       "Email đúng định dạng và duy nhất dùng đăng nhập nội bộ hoặc Google SSO.",
+       "kythuat02@vico.vn"
+      ],
+      [
+       "Tên hiển thị *",
+       "Có",
+       "Họ tên hoặc tên tổ/phân xưởng hiển thị trên giao diện.",
+       "Nguyễn Văn An"
+      ],
+      [
+       "Vai trò *",
+       "Có",
+       "Chọn 1 trong 7 vai trò chuẩn.",
+       "PHAN_XUONG"
+      ],
+      [
+       "Phân xưởng",
+       "Bắt buộc nếu PX",
+       "Gắn phân xưởng cố định cho tài khoản PHAN_XUONG (không cho để trống).",
+       "PX Hoàn thiện"
+      ],
+      [
+       "Mật khẩu ban đầu",
+       "Không (nếu SSO)",
+       "Dài 6–128 ký tự; bỏ trống nếu chỉ cho phép đăng nhập bằng Google SSO.",
+       "Mật khẩu ban đầu"
+      ]
+     ]
+    },
+    {
+     "type": "result",
+     "text": "Tài khoản được tạo/cập nhật ngay và có thể đăng nhập vào hệ thống; mọi sự kiện dữ liệu và đăng nhập đều lưu vết đầy đủ."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Lỗi **\"Email '...' không đúng định dạng.\"** hoặc **\"Tài khoản vai trò Phân xưởng bắt buộc phải gán một phân xưởng.\"** → Nhập đúng định dạng email và chọn đúng phân xưởng cho tài khoản xưởng.",
+      "Lỗi **\"Email '...' đã tồn tại.\"** → Mỗi tài khoản dùng một email riêng biệt.",
+      "Lỗi **\"Không thể tự khóa tài khoản của chính mình.\"** → Admin không được khóa chính tài khoản đang thao tác."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "10.3",
+   "chapter": 10,
+   "title": "Cấu hình Tích hợp Google Drive & Model AI",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "rbac_settings"
+   ],
+   "access": {
+    "any_permission": [
+     "system_settings.manage_rbac"
+    ]
+   },
+   "keywords": "google drive token gemini openai",
+   "quick": [
+    "Tab **Tích hợp Hệ thống**: bấm **Kiểm tra kết nối** Google Drive.",
+    "Hết hạn: bấm **Kết nối / Gia hạn qua Google**.",
+    "Nhập khóa AI, ngưỡng chi phí, **Kiểm tra API Key** rồi lưu."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Kết nối hoặc gia hạn OAuth Google Drive khi hết hạn và cài đặt API Key Gemini/OpenAI, Model OCR/Embedding cùng trần ngân sách AI hằng tháng."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Quản trị Hệ thống > Tab Tích hợp Hệ thống (Drive, AI & MiniPC LFC)**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Mở tab **Tích hợp Hệ thống**. Tại thẻ **Kết nối Google Drive (Token OAuth)**, bấm **Kiểm tra kết nối** (①). Nếu báo hết hạn (invalid_grant), bấm **Kết nối / Gia hạn qua Google** để đăng nhập 1 chạm (hoặc tải/dán file google_oauth_token.json rồi bấm **Lưu Token Google Drive**)."
+    },
+    {
+     "type": "image",
+     "src": "admin_03_tich_hop_drive_ai.webp",
+     "caption": "Hình 10.4: Cấu hình kết nối Google Drive OAuth và Model AI / Ngân sách",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Tại thẻ **Cấu hình Model AI (OCR & Embedding)**, nhập **Google Gemini API Key** / **OpenAI API Key**, chọn model OCR/Embedding, đặt **Ngưỡng cảnh báo (USD)**, **Ngưỡng ép Flash (USD)** và **Trần cứng tháng (USD)** (≥ 1 USD)."
+    },
+    {
+     "type": "step",
+     "text": "Bấm **Kiểm tra API Key** (②) để xác thực kết nối tới Gemini/OpenAI rồi bấm **Lưu cấu hình Model AI**."
+    },
+    {
+     "type": "heading",
+     "text": "Giải thích các trường thông tin"
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Tên trường",
+       "Bắt buộc",
+       "Ý nghĩa",
+       "Ví dụ"
+      ],
+      [
+       "Ngưỡng cảnh báo / Ép Flash (USD)",
+       "Có",
+       "Mức chi tiêu tháng để cảnh báo hoặc tự chuyển sang model Flash tiết kiệm (≥ 0).",
+       "10 / 20 USD"
+      ],
+      [
+       "Trần cứng tháng (USD)",
+       "Có",
+       "Giới hạn tối đa mỗi tháng (≥ 1 USD); vượt ngưỡng này hệ thống tự khóa gọi AI tốn phí.",
+       "30 USD"
+      ]
+     ]
+    },
+    {
+     "type": "result",
+     "text": "Google Drive đồng bộ thông suốt các folder sản phẩm và AI hoạt động trong giới hạn ngân sách an toàn."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Lỗi **\"Token Google Drive đã hết hạn hoặc bị thu hồi (invalid_grant)\"** → Bấm **Kết nối / Gia hạn qua Google** và chọn đồng ý cấp quyền đầy đủ.",
+      "Lỗi **\"Đây là tệp client_credentials.json, không phải tệp token\"** → Không nạp nhầm file credentials vào ô Token JSON.",
+      "**Email gửi OTP Quên mật khẩu:** Khai báo `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` trong file `.env` trên máy chủ (VD: Gmail App Password cổng 587). Nếu để trống `SMTP_HOST`, mã OTP tự in ra log backend để thử nghiệm."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "10.4",
+   "chapter": 10,
+   "title": "Cấu hình MiniPC Đo Chân Không LFC & ThingsBoard IoT",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "rbac_settings"
+   ],
+   "access": {
+    "any_permission": [
+     "system_settings.manage_rbac"
+    ]
+   },
+   "keywords": "minipc thingsboard iot chân không",
+   "quick": [
+    "Nhập địa chỉ MiniPC, bấm **Kiểm tra MiniPC** rồi lưu.",
+    "Nhập thông tin ThingsBoard, bật đồng bộ.",
+    "Bấm **Kiểm tra ThingsBoard** rồi lưu."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Kết nối máy tính biên tại xưởng Đúc 1 (đẩy thanh ghi PLC D200–D203 và nhận chuỗi 1 Hz) và hệ thống ThingsBoard IoT."
+    },
+    {
+     "type": "path",
+     "text": "Menu **Quản trị Hệ thống > Tab Tích hợp Hệ thống** (kéo xuống 2 thẻ cuối)"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Tại thẻ **Kết nối MiniPC Đo Chân Không LFC**, nhập **MiniPC Base URL**, **Device ID**, **Timeout (0,5–15 giây)**, bấm **Sinh khóa** cho X-Edge-Api-Key (hoặc giữ khóa đang chạy), kiểm tra danh mục bơm **BƠM 1 / BƠM 2** rồi bấm **Kiểm tra MiniPC (/api/health)** (①) và **Lưu cấu hình MiniPC Edge**."
+    },
+    {
+     "type": "image",
+     "src": "admin_04_tich_hop_minipc_thingsboard.webp",
+     "caption": "Hình 10.5: Cấu hình kết nối MiniPC LFC và ThingsBoard IoT",
+     "width": 1440,
+     "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Tại thẻ **Kết nối ThingsBoard IoT**, nhập **ThingsBoard Server URL**, **Device Name**, **Device UUID**, tài khoản/token đọc Telemetry và chọn **Đơn vị áp suất HMI gửi lên** (Tự động nhận diện khuyên dùng)."
+    },
+    {
+     "type": "step",
+     "text": "Tích bật **Bật đồng bộ ThingsBoard**, bấm **Kiểm tra ThingsBoard** (②) và **Lưu cấu hình ThingsBoard**."
+    },
+    {
+     "type": "heading",
+     "text": "Giải thích các trường thông tin"
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Tên trường",
+       "Bắt buộc",
+       "Ý nghĩa",
+       "Ví dụ"
+      ],
+      [
+       "Timeout (giây)",
+       "Có",
+       "Thời gian chờ kết nối tới MiniPC, từ 0.5 đến 15 giây.",
+       "2.5"
+      ],
+      [
+       "X-Edge-Api-Key",
+       "Có",
+       "Khóa xác thực giữa MiniPC Edge và QMS Backend.",
+       "vico_edge_..."
+      ],
+      [
+       "Đơn vị áp suất HMI",
+       "Có",
+       "Đơn vị giá trị chân không gửi lên ThingsBoard (auto, Raw PLC kPa×10, kPa, kg/cm²).",
+       "Tự động nhận diện"
+      ]
+     ]
+    },
+    {
+     "type": "result",
+     "text": "Bãi rót LFC và Báo cáo Đúc 1 đồng bộ được dữ liệu chân không 1 Hz tự động từ thiết bị đo thực tế."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Khi sửa X-Edge-Api-Key trên QMS, nhớ cập nhật khóa tương ứng trên phần mềm AnalogRecoder tại MiniPC Đúc 1."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "10.5",
+   "chapter": 10,
+   "title": "Hỗ trợ nghiệp vụ & Xử lý khẩn cấp trên toàn 10 phân hệ",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "rbac_settings",
+    "daily_report"
+   ],
+   "access": {
+    "roles": [
+     "ADMIN"
+    ]
+   },
+   "keywords": "",
+   "quick": [
+    "Admin dùng được mọi chức năng ở Chương 4 đến 9.",
+    "Lập báo cáo thay xưởng: chọn đúng **Phân xưởng** ở đầu màn hình."
+   ],
+   "blocks": [
+    {
+     "type": "purpose",
+     "text": "Cho phép Admin hỗ trợ các phòng ban xử lý sự cố vận hành (lập/mở khóa báo cáo ngày, mở khóa KCS, chốt KPH/Kaizen hoặc quản trị Danh mục) khi nhân sự phụ trách vắng mặt."
+    },
+    {
+     "type": "path",
+     "text": "Tất cả 10 phân hệ trên **Menu điều hướng bên trái**"
+    },
+    {
+     "type": "heading",
+     "text": "Các bước thực hiện"
+    },
+    {
+     "type": "step",
+     "text": "Vì sở hữu **25/26** quyền trong Ma trận RBAC mặc định (chỉ tắt mặc định quyền duyệt cuối lương khoán piecework.approve_tech_director), Admin nhìn thấy và thao tác được gần như toàn bộ tính năng đã hướng dẫn từ Chương 4 đến Chương 9."
+    },
+    {
+     "type": "step",
+     "text": "Nếu cần lập/sửa báo cáo ca thay cho một phân xưởng, chọn đúng **Phân xưởng** ở thanh ngữ cảnh đầu màn hình **Báo cáo Ca sản xuất** (nếu tài khoản Admin chưa gắn cố định xưởng). Lưu ý: dù có nhiều quyền, Admin vẫn phải tuân thủ quy tắc **tách biệt nhiệm vụ (SoD)** trên Lương khoán (không tự KCS xác nhận hoặc tự thẩm tra phiếu do chính mình lập)."
+    },
+    {
+     "type": "result",
+     "text": "Đảm bảo hệ thống vận hành liên tục không bị gián đoạn trong mọi tình huống."
+    },
+    {
+     "type": "note",
+     "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
+     "items": [
+      "Mọi thao tác can thiệp nhạy cảm (Mở khóa 24h, Trả lại phiếu, Đổi quyền RBAC, Đặt lại MK, Lưu tích hợp...) đều tự động lưu dấu vết vào **Nhật ký Kiểm toán (Audit Log)**."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "11.1",
+   "chapter": 11,
+   "title": "Luồng Báo cáo Ca sản xuất & Vận hành Bãi rót LFC",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "daily_report",
+    "lfc_plan_packing"
+   ],
+   "access": {
+    "any_permission": [
+     "reports.create_edit_own_24h",
+     "reports.view_all"
+    ]
+   },
+   "keywords": "",
+   "quick": [],
+   "blocks": [
+    {
+     "type": "image",
+     "src": "flow_01_bao_cao_ca_va_lfc.webp",
+     "caption": "Hình 11.1: Sơ đồ phối hợp Báo cáo Ca sản xuất (BM.04.02 / BM.04.03) và Bãi rót LFC",
+     "width": 1440,
+     "height": 810
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Bước",
+       "Vai trò thực hiện",
+       "Công việc & Trạng thái"
+      ],
+      [
+       "1",
+       "PX Đúc 1 / Kỹ sư NCCN / QT DL NCCN",
+       "Import Kế hoạch đúc BM.KHVT.01.11 và xếp số thùng vào Bơm 1 / Bơm 2."
+      ],
+      [
+       "2",
+       "PX Đúc 1",
+       "Bấm giờ Bãi rót 1 chạm tại hiện trường; hệ thống tự khớp chân không 1 Hz và đổ dữ liệu sang BM.KTCN.04.02."
+      ],
+      [
+       "3",
+       "Tất cả 4 Phân xưởng",
+       "Kiểm tra/Nhập báo cáo ca (04.02 hoặc 04.03), tải ảnh lỗi, xuất PNG/Zalo (Link Album hạn **30 ngày**, ẩn tên KH với khách, có nút **Thu hồi link đã gửi**). Tự sửa được trong **24 giờ** (SUBMITTED)."
+      ],
+      [
+       "4",
+       "Hệ thống / QT DL NCCN / Admin",
+       "Sau 24 giờ phiếu tự khóa. Nếu cần sửa lại, **QT Dữ liệu NCCN** hoặc **Admin** bấm **Mở khóa 24h** (1–72h, ghi Audit Log)."
+      ],
+      [
+       "5",
+       "KSCL · NCCN · GĐKT · BGĐ",
+       "Xem Sổ báo cáo toàn công ty, in A4, theo dõi biểu đồ tách bạch **% Hỏng** & **% Xử lý** trên Dashboard."
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "11.2",
+   "chapter": 11,
+   "title": "Luồng Lương khoán phát sinh (Hàng hủy / Hàng lỗi)",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "piecework_scrap"
+   ],
+   "access": {
+    "any_permission": [
+     "piecework.view"
+    ],
+    "workshop_form": "BM.KTCN.04.03"
+   },
+   "keywords": "",
+   "quick": [],
+   "blocks": [
+    {
+     "type": "image",
+     "src": "flow_02_luong_khoan_piecework.webp",
+     "caption": "Hình 11.2: Sơ đồ quy trình duyệt Phiếu bổ sung lương khoán (PX → KCS → KSCL → GĐKT/BGĐ)",
+     "width": 1440,
+     "height": 810
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Bước",
+       "Vai trò thực hiện",
+       "Công việc & Quy tắc chuyển trạng thái"
+      ],
+      [
+       "1",
+       "PX Hoàn thiện / GCCK / NL1",
+       "Kê khai dòng Hàng hủy (SCRAP) hoặc Hàng lỗi (REWORK) mới, hoặc kế thừa từ BM.KTCN.04.03 (trạng thái Chờ KCS)."
+      ],
+      [
+       "2",
+       "Phòng KSCL (KCS)",
+       "Kiểm tra phôi thực tế ngoài xưởng và bấm **Xác nhận** (khóa thông số kỹ thuật dòng)."
+      ],
+      [
+       "3",
+       "PX Hoàn thiện / GCCK / NL1",
+       "Gom các dòng đã KCS XN vào Phiếu (DRAFT), điền đủ **Đơn giá**, bấm **Gửi Phòng KSCL thẩm tra** (PENDING_KSCL)."
+      ],
+      [
+       "4",
+       "Phòng KSCL",
+       "Thẩm tra kỳ: bấm **KSCL Thẩm tra Đạt → Trình GĐKT** (PENDING_TECH_DIRECTOR) hoặc **Trả lại** (RETURNED, bắt buộc lý do ≥ 5 ký tự)."
+      ],
+      [
+       "5",
+       "Giám đốc Kỹ thuật / Ban GĐ",
+       "Bấm **Duyệt** (APPROVED — khóa sổ vĩnh viễn để xuất Excel/In A4 chuyển Kế toán) hoặc **Trả lại** (RETURNED). Tên ký lấy cứng theo tài khoản và áp dụng **Tách biệt nhiệm vụ (SoD)** qua từng bước."
+      ],
+      [
+       "*",
+       "Lưu ý khi bị Trả lại (RETURNED)",
+       "Chỉ duy nhất luồng này có trạng thái Trả lại. Nếu xưởng sửa thông số kỹ thuật trên phiếu trả lại, KCS bị tự động mở khóa và KCS phải xác nhận lại."
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "11.3",
+   "chapter": 11,
+   "title": "Luồng Họp Công nghệ & Hồ sơ KPH 6 bước khép kín",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "tech_meeting"
+   ],
+   "access": {
+    "any_permission": [
+     "tech_meeting.view"
+    ]
+   },
+   "keywords": "",
+   "quick": [],
+   "blocks": [
+    {
+     "type": "image",
+     "src": "flow_03_hop_cn_kph_6_buoc.webp",
+     "caption": "Hình 11.3: Sơ đồ xử lý Hồ sơ KPH 6 bước khép kín và nạp Kho Tri Thức",
+     "width": 1440,
+     "height": 810
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Bước",
+       "Vai trò thực hiện",
+       "Công việc & Trạng thái"
+      ],
+      [
+       "Bước 1",
+       "Kỹ sư NCCN / GĐKT / BGĐ",
+       "Mở Hồ sơ KPH (OPEN) từ Bảng tổng hợp lỗi hoặc Sổ Khiếu nại khách hàng (KN-...), xác nhận bối cảnh sang Bước 2."
+      ],
+      [
+       "Bước 2",
+       "Kỹ sư NCCN",
+       "Copy Hồ sơ cho AI phân tích, tham chiếu Drive và lưu Bản dự thảo 5 mục (DRAFT_READY)."
+      ],
+      [
+       "Bước 3",
+       "Họp CN (NCCN / GĐKT / BGĐ)",
+       "Chốt Phương án v1, người phụ trách, hạn hoàn thành, cờ nhắc ban hành lại HDCN và Copy chỉ đạo gửi Zalo (MONITORING)."
+      ],
+      [
+       "Bước 4",
+       "Kỹ sư NCCN / Lãnh đạo",
+       "Đánh giá kết quả lô sau: **Đạt hiệu quả** (EFFECTIVE → Bước 5) hoặc **Chưa hiệu quả** (NOT_EFFECTIVE → quay lại Bước 2 lập v2)."
+      ],
+      [
+       "Bước 5",
+       "Kỹ sư NCCN",
+       "Nhập % lỗi trước/sau, lập Báo cáo PDF lưu Drive và tạo Thẻ bài học ở trạng thái chờ duyệt (PENDING_LESSON_APPROVAL)."
+      ],
+      [
+       "Bước 6",
+       "Giám đốc Kỹ thuật / Ban GĐ",
+       "Phê duyệt Thẻ bài học (READY) đưa vào Kho Tri Thức và đóng hoàn tất Hồ sơ KPH (CLOSED_EFFECTIVE — tự khóa sửa/xóa với Kỹ sư NCCN)."
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "11.4",
+   "chapter": 11,
+   "title": "Luồng Đề xuất Sản phẩm mới & Dự án Cải tiến (Kaizen)",
+   "updated_at": "2026-12-14",
+   "screens": [
+    "kaizen_projects"
+   ],
+   "access": {
+    "any_permission": [
+     "kaizen.view",
+     "products.propose_new"
+    ]
+   },
+   "keywords": "",
+   "quick": [],
+   "blocks": [
+    {
+     "type": "image",
+     "src": "flow_04_san_pham_moi_va_kaizen.webp",
+     "caption": "Hình 11.4: Sơ đồ Đề xuất/Duyệt Sản phẩm mới và Dự án Cải tiến → Kho Tri Thức",
+     "width": 1440,
+     "height": 810
+    }
+   ]
+  },
+  {
+   "id": "12.0",
+   "chapter": 12,
+   "title": "Câu hỏi thường gặp",
+   "updated_at": "2026-12-14",
+   "screens": [],
+   "access": {},
+   "keywords": "faq hỏi đáp",
+   "quick": [],
+   "blocks": [
+    {
+     "type": "heading",
+     "text": "1. Phân xưởng quên gửi hoặc nhập sai Báo cáo Ca đã quá 24 giờ thì phải làm sao?"
+    },
+    {
+     "type": "text",
+     "text": "Sau 24 giờ kể từ lúc gửi, hệ thống tự động khóa phiếu để đảm bảo kỷ luật dữ liệu. Bạn hãy nhắn cho **Chuyên trách Dữ liệu NCCN** hoặc **Admin** vào **Sổ Báo cáo Chất lượng** bấm nút **Mở khóa 24h** cho phiếu đó. Sau khi mở khóa, nút **Sửa** tại phân xưởng sẽ sáng lại để bạn cập nhật."
+    },
+    {
+     "type": "heading",
+     "text": "2. Vì sao PX Đúc 1 không thấy mục Khoán & Hàng hủy/Lỗi, còn PX Hoàn thiện lại không thấy Bãi rót LFC?"
+    },
+    {
+     "type": "text",
+     "text": "Hệ thống phân tách đúng theo thực tế dây chuyền: PX Đúc 1 vận hành Bãi rót LFC và biểu mẫu nấu rót BM.KTCN.04.02; 3 phân xưởng sau đúc (Hoàn thiện, GCCK, Nhiệt luyện 1) dùng biểu mẫu đánh giá chất lượng BM.KTCN.04.03 và kê khai bổ sung lương khoán."
+    },
+    {
+     "type": "heading",
+     "text": "3. Vì sao nút \"1. Copy ảnh bảng vào Clipboard\" không xuất hiện khi bấm Xuất ảnh gửi Zalo?"
+    },
+    {
+     "type": "text",
+     "text": "Tính năng copy ảnh trực tiếp vào bộ nhớ tạm chỉ được trình duyệt cho phép khi mở web qua kết nối bảo mật **HTTPS** (hoặc localhost). Nếu đang mở bằng địa chỉ IP mạng LAN (http://192.168...), hãy bấm **Tải file PNG** hoặc chuột phải vào ảnh chọn \"Sao chép hình ảnh\" rồi dán (Ctrl+V) vào Zalo."
+    },
+    {
+     "type": "heading",
+     "text": "4. Ngoài bãi rót PX Đúc 1 bị rớt mạng Wi-Fi khi đang bấm giờ thì có mất dữ liệu rót không?"
+    },
+    {
+     "type": "text",
+     "text": "Không mất. Màn hình **Bãi rót 1 chạm** tự chuyển sang chế độ **Offline**, đồng hồ vẫn chạy bình thường và thao tác Tắt được lưu tạm trong trình duyệt. Khi có Wi-Fi trở lại, bấm nút **N chờ đồng bộ** ở góc trên để đẩy toàn bộ dữ liệu lên máy chủ."
+    },
+    {
+     "type": "heading",
+     "text": "5. Khi kê khai Hàng hủy, phân xưởng chưa biết Đơn giá thì có lưu trước được không?"
+    },
+    {
+     "type": "text",
+     "text": "Có. Bạn có thể lưu dòng Hàng hủy vào sổ trước để KCS kiểm tra xác nhận hiện trường ngay trong ca. Tuy nhiên, trước khi bấm **Gửi Phòng KSCL thẩm tra** trên Phiếu tổng hợp, bắt buộc phải điền đủ **Đơn giá (đ/kg)** cho tất cả dòng Hàng hủy."
+    },
+    {
+     "type": "heading",
+     "text": "6. Phiếu lương khoán bị KSCL hoặc GĐKT trả lại (RETURNED), phân xưởng sửa xong có phải chờ KCS xác nhận lại không?"
+    },
+    {
+     "type": "text",
+     "text": "Tùy nội dung bạn sửa: Nếu chỉ sửa **Đơn giá** hoặc **Ghi chú**, xác nhận KCS được giữ nguyên và bạn gửi trình lại ngay. Nếu bạn sửa **thông số kỹ thuật** (Khối lượng, % Công đoạn, Mã số phôi, Số lượng, Giờ công...), hệ thống tự mở khóa xác nhận KCS và bạn phải nhờ KCS bấm **Xác nhận** lại."
+    },
+    {
+     "type": "heading",
+     "text": "7. Phân xưởng gặp mã sản phẩm mới chưa có trong danh sách chọn thì xử lý thế nào?"
+    },
+    {
+     "type": "text",
+     "text": "Trong màn hình **Báo cáo Ca sản xuất**, bấm **Thao tác khác > + Đề xuất SP mới**, nhập tên sản phẩm và gửi. Sau đó báo **Chuyên trách Dữ liệu NCCN** vào tab **Sản phẩm & Hồ sơ KT** duyệt và cấp mã chuẩn."
+    },
+    {
+     "type": "heading",
+     "text": "8. Vì sao không xóa được một Sản phẩm, Khách hàng hay Loại lỗi cũ?"
+    },
+    {
+     "type": "text",
+     "text": "Để bảo toàn lịch sử báo cáo, KPH và thống kê lương, hệ thống chặn xóa mọi danh mục đã phát sinh dữ liệu liên quan. Riêng với Sản phẩm không còn sản xuất nữa, hãy bấm chuyển trạng thái từ **Đang SX** sang **Tạm ngưng**."
+    },
+    {
+     "type": "heading",
+     "text": "9. Tại sao khi nạp file hoặc gắn link Google Drive lại báo lỗi \"Quy luật an toàn số 6\" / \"Hợp đồng\"?"
+    },
+    {
+     "type": "text",
+     "text": "Quy định bảo mật của VICO nghiêm cấm tuyệt đối việc đưa Hợp đồng, Đơn hàng hoặc Báo giá thương mại vào Kho Tri Thức và Album ảnh. Hãy kiểm tra lại để gắn đúng thư mục gốc Sản phẩm hoặc nạp file từ thư mục HDCN / Báo cáo chất lượng."
+    },
+    {
+     "type": "heading",
+     "text": "10. Nhân viên quên mật khẩu đăng nhập thì tự lấy lại như thế nào?"
+    },
+    {
+     "type": "text",
+     "text": "Bấm nút **Quên mật khẩu?** ngay trên màn hình Đăng nhập, nhập email tài khoản để nhận **mã OTP 6 chữ số** (hiệu lực 10 phút) và tự đặt lại mật khẩu mới (xem bài **2.7**). Nếu tài khoản chưa gắn email thật nhận được thư, hãy báo **Admin Hệ thống** cập nhật email hoặc bấm **Đặt lại MK**."
+    },
+    {
+     "type": "heading",
+     "text": "11. Nhập sai mật khẩu nhiều lần bị khóa tài khoản tạm thời phải làm sao?"
+    },
+    {
+     "type": "text",
+     "text": "Để chống dò mật khẩu, nếu nhập sai quá **10 lần trong 10 phút**, tài khoản sẽ tự khóa đăng nhập trong **10 phút**. Bạn chỉ cần đợi hết 10 phút rồi nhập lại đúng mật khẩu, hoặc báo **Admin Hệ thống** bấm **Đặt lại MK** để mở khóa ngay lập tức."
+    },
+    {
+     "type": "heading",
+     "text": "12. Link Album ảnh Zalo gửi quá 30 ngày không mở được hoặc muốn hủy link gửi nhầm thì làm thế nào?"
+    },
+    {
+     "type": "text",
+     "text": "Link công khai trên Zalo có hiệu lực **30 ngày** (khách xem Zalo không thấy tên Khách hàng). Khi quá 30 ngày, nhân viên có tài khoản chỉ cần **đăng nhập VICO QMS** là xem bình thường, hoặc phân xưởng mở lại popup **Xuất ảnh gửi Zalo** bấm copy link để gia hạn thêm 30 ngày. Nếu lỡ gửi nhầm nhóm, phân xưởng / QT Dữ liệu NCCN / Admin bấm 2 lần nút **Thu hồi link đã gửi** để vô hiệu ngay link cũ."
+    },
+    {
+     "type": "heading",
+     "text": "13. Làm thế nào để tra cứu Hướng dẫn Sử dụng ngay trong phần mềm (kể cả khi mất mạng ở xưởng)?"
+    },
+    {
+     "type": "text",
+     "text": "Bấm biểu tượng **?** trên thanh trên cùng để mở nhanh hướng dẫn đúng màn hình đang làm việc, hoặc vào **Menu tài khoản > Hướng dẫn sử dụng** để mở toàn trang, tìm kiếm không dấu, in A4 hoặc bấm **Tải Word**. Với tài khoản Phân xưởng, hệ thống tự động tải sẵn bài và ảnh của xưởng sau 8 giây đăng nhập để dùng được cả khi mất Wi-Fi."
+    }
+   ]
+  },
+  {
+   "id": "13.1",
+   "chapter": 13,
+   "title": "Bảng thuật ngữ & Chữ viết tắt",
+   "updated_at": "2026-12-14",
+   "screens": [],
+   "access": {},
+   "keywords": "viết tắt thuật ngữ",
+   "quick": [],
+   "blocks": [
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Thuật ngữ / Ký hiệu",
+       "Ý nghĩa đầy đủ"
+      ],
+      [
+       "**BM.KTCN.04.02**",
+       "Biểu mẫu Báo cáo Công nghệ Đúc hằng ngày (áp dụng cho PX Đúc 1)."
+      ],
+      [
+       "**BM.KTCN.04.03**",
+       "Biểu mẫu Báo cáo Đánh giá Chất lượng sản phẩm hằng ngày (áp dụng cho PX Nhiệt luyện 1, GCCK, Hoàn thiện)."
+      ],
+      [
+       "**BM.KHVT.01.11**",
+       "Biểu mẫu Kế hoạch Đúc Excel nạp vào phân hệ Vận hành Bãi rót LFC & Báo cáo Đúc 1."
+      ],
+      [
+       "**LFC (Lost Foam Casting)**",
+       "Công nghệ đúc mẫu xốp tự tiêu dưới áp suất chân không."
+      ],
+      [
+       "**Alfaset**",
+       "Công nghệ làm khuôn cát nhựa đóng rắn bằng ester (không dùng chân không)."
+      ],
+      [
+       "**HDCN / HDNL**",
+       "Hướng dẫn Công nghệ / Hướng dẫn Nhiệt luyện của sản phẩm."
+      ],
+      [
+       "**KPH / HĐKP**",
+       "Hồ sơ Không phù hợp / Hành động Khắc phục phòng ngừa (quy trình 6 bước khép kín)."
+      ],
+      [
+       "**KSCL / KCS**",
+       "Phòng Kiểm soát Chất lượng / Nhân viên kiểm tra chất lượng hiện trường."
+      ],
+      [
+       "**NCCN**",
+       "Phòng Nghiên cứu Công nghệ."
+      ],
+      [
+       "**SCRAP / REWORK**",
+       "Hàng hủy bù công đoạn (tính theo khối lượng × % công đoạn × đơn giá) / Hàng lỗi phải xử lý sửa chữa (tính theo giờ công)."
+      ],
+      [
+       "**VF... (Mã số phôi)**",
+       "Mã số định danh duy nhất gắn trên từng phôi đúc khi kê khai hủy."
+      ],
+      [
+       "**RBAC**",
+       "Cơ chế phân quyền động theo vai trò (Role-Based Access Control) gồm **26 quyền** và 14 quy tắc quyền tiên quyết."
+      ],
+      [
+       "**SoD (Tách biệt nhiệm vụ)**",
+       "Nguyên tắc kiểm soát trên Lương khoán: người kê khai không tự xác nhận KCS, người lập/gửi không tự KSCL thẩm tra, người thẩm tra không tự GĐKT duyệt."
+      ],
+      [
+       "**1 Hz**",
+       "Tần suất ghi áp suất chân không 1 mẫu mỗi giây từ MiniPC Edge / ThingsBoard."
+      ],
+      [
+       "**PWA**",
+       "Ứng dụng web có thể cài đặt lên màn hình chính điện thoại, máy tính bảng và PC."
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "13.2",
+   "chapter": 13,
+   "title": "Danh sách Thông báo lỗi Hệ thống & Cách khắc phục",
+   "updated_at": "2026-12-14",
+   "screens": [],
+   "access": {},
+   "keywords": "báo lỗi thông báo",
+   "quick": [],
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Ghi chú: 8 lỗi đánh dấu **[Có nút Xem cách xử lý]** sẽ giữ thông báo **12 giây** và có nút bấm mở thẳng thẻ hướng dẫn khắc phục ngay trên giao diện."
+    },
+    {
+     "type": "table",
+     "rows": [
+      [
+       "Thông báo lỗi trên màn hình",
+       "Nguyên nhân",
+       "Cách khắc phục"
+      ],
+      [
+       "Email hoặc mật khẩu không đúng.",
+       "Sai email hoặc mật khẩu.",
+       "Kiểm tra lại email, tắt CapsLock; nếu quên báo Admin đặt lại MK."
+      ],
+      [
+       "Đã nhập sai mật khẩu 10 lần. Vui lòng thử lại sau 10 phút hoặc nhờ Admin đặt lại mật khẩu.",
+       "Nhập sai MK 10 lần trong 10 phút (429).",
+       "Chờ hết 10 phút hoặc nhờ Admin bấm **Đặt lại MK** để mở khóa ngay."
+      ],
+      [
+       "Mật khẩu mới phải khác mật khẩu hiện tại.",
+       "Đổi mật khẩu trùng mật khẩu cũ.",
+       "Nhập mật khẩu mới khác mật khẩu đang dùng (≥ 6 ký tự)."
+      ],
+      [
+       "Mật khẩu đã thay đổi hoặc phiên đã cũ. Vui lòng đăng nhập lại.",
+       "MK vừa đổi/đặt lại từ máy khác hoặc phiên vượt quá 30 ngày.",
+       "Đăng nhập lại bằng mật khẩu mới."
+      ],
+      [
+       "Bạn cần đổi mật khẩu trước khi tiếp tục sử dụng hệ thống.",
+       "Tài khoản bị đánh dấu bắt buộc đổi MK lần đầu (403).",
+       "Hoàn tất hộp thoại Đổi mật khẩu đang hiển thị trên màn hình."
+      ],
+      [
+       "Tài khoản đã bị khóa. Vui lòng liên hệ Quản trị viên.",
+       "Tài khoản đang bị khóa (is_active=false).",
+       "Liên hệ Admin mở khóa tài khoản trong Quản trị Hệ thống."
+      ],
+      [
+       "Báo cáo đã tự động khóa sau 24h kể từ lúc gửi... **[Có nút Xem cách xử lý]**",
+       "Phiếu đã quá 24 giờ kể từ lúc gửi (REPORT_LOCKED_24H).",
+       "Nhờ Chuyên trách Dữ liệu NCCN hoặc Admin bấm **Mở khóa 24h**."
+      ],
+      [
+       "Báo cáo ca '...' ngày ... đã tồn tại (ID=...). **[Có nút Xem cách xử lý]**",
+       "Trùng phiếu cho cùng phân xưởng + ngày + ca (REPORT_SHIFT_EXISTS).",
+       "Vào **Sổ Báo cáo Chất lượng** mở phiếu có sẵn để sửa hoặc đổi ca."
+      ],
+      [
+       "Tổng SL Hỏng (hoặc Xử lý + Hỏng) vượt quá SL Đánh giá. **[Có nút Xem cách xử lý]**",
+       "Tổng số lỗi lớn hơn SL đánh giá (DEFECT_QTY_EXCEEDS).",
+       "Kiểm tra và chỉnh lại SL đánh giá hoặc SL lỗi trên từng dòng."
+      ],
+      [
+       "Không thể tải tệp ảnh rỗng (0 byte) — vui lòng chọn ảnh hợp lệ.",
+       "File ảnh bị lỗi dung lượng 0 byte.",
+       "Chọn lại ảnh gốc khác hợp lệ."
+      ],
+      [
+       "Áp suất chân không không thể vượt quá giới hạn vật lý 1,033 kg/cm². **[Có nút Xem cách xử lý]**",
+       "Nhập sai đơn vị (nhập kPa hoặc số > 1,033 — VACUUM_PRESSURE_RANGE).",
+       "Nhập đúng trị số theo kg/cm² (VD: 0.58)."
+      ],
+      [
+       "Dải '...' vượt quá 60 thùng một lần nhập.",
+       "Nhập dải số thùng quá lớn trong 1 lần.",
+       "Chia nhỏ dải thùng ≤ 60 thùng mỗi lần xếp."
+      ],
+      [
+       "Mã số phôi '...' đã được kê khai hủy trước đó... **[Có nút Xem cách xử lý]**",
+       "Trùng Mã số phôi VF... đã kê khai (PIECEWORK_DUPLICATE_SERIAL).",
+       "Kiểm tra lại mã phôi thực tế, không kê khai trùng lặp."
+      ],
+      [
+       "Còn N dòng chưa có xác nhận KCS... **[Có nút Xem cách xử lý]**",
+       "Có dòng chưa KCS xác nhận hoặc vừa bị reset (PIECEWORK_KCS_REQUIRED).",
+       "Nhờ KCS bấm **Xác nhận** lại các dòng đó trước khi trình phiếu."
+      ],
+      [
+       "Phôi '...': Chưa nhập Đơn giá (VNĐ/kg)... **[Có nút Xem cách xử lý]**",
+       "Thiếu Đơn giá trên dòng Hàng hủy (PIECEWORK_UNIT_PRICE_REQUIRED).",
+       "Điền đủ Đơn giá cho mọi dòng Hàng hủy trước khi gửi KSCL."
+      ],
+      [
+       "...không thể tự xác nhận KCS / không được thẩm tra / phê duyệt cuối.",
+       "Vi phạm tách biệt nhiệm vụ SoD trên Lương khoán (403).",
+       "Dùng tài khoản đúng vai trò độc lập thực hiện bước xác nhận/duyệt."
+      ],
+      [
+       "Link Album đã hết hạn... / Link Album không tồn tại hoặc đã thu hồi.",
+       "Link Zalo quá hạn 30 ngày (410) hoặc đã bị Thu hồi (404).",
+       "Đăng nhập VICO QMS để xem hoặc nhờ phân xưởng gửi lại link mới."
+      ],
+      [
+       "Hồ sơ KPH-... đã được duyệt đóng... / ...đã được duyệt Hoàn thành...",
+       "Kỹ sư NCCN sửa/xóa KPH sau Bước 6 hoặc Kaizen sau Hoàn thành (403).",
+       "Liên hệ Giám đốc Kỹ thuật hoặc Ban Giám đốc nếu cần điều chỉnh/mở lại."
+      ],
+      [
+       "Ảnh này đang gắn với một phiếu báo cáo...",
+       "Xóa ảnh báo cáo ngày từ Hồ sơ SP (409).",
+       "Mở đúng phiếu báo cáo ngày (trong 24h) để xóa ảnh đó."
+      ],
+      [
+       "Tài khoản vai trò Phân xưởng bắt buộc phải gán một phân xưởng.",
+       "Tạo/sửa TK PHAN_XUONG quên chọn phân xưởng (400).",
+       "Chọn đúng phân xưởng trong ô **Phân xưởng** rồi lưu lại."
+      ],
+      [
+       "Vui lòng nhập lý do tối thiểu 5 ký tự...",
+       "Lý do trả lại/mở khóa/khóa TK quá ngắn.",
+       "Nhập rõ lý do tối thiểu 5 ký tự."
+      ],
+      [
+       "Không được phép gắn đường dẫn Hợp đồng / ĐH,HĐ bảo mật.",
+       "Dán nhầm link thư mục Hợp đồng hoặc nạp file báo giá.",
+       "Chỉ gắn link thư mục gốc sản phẩm và nạp file từ HDCN / Báo cáo chất lượng."
+      ],
+      [
+       "Token Google Drive đã hết hạn hoặc bị thu hồi (invalid_grant)... **[Có nút Xem cách xử lý]**",
+       "Token OAuth Google Drive hết hạn (DRIVE_TOKEN_EXPIRED).",
+       "Báo Admin vào **Quản trị Hệ thống > Tích hợp Hệ thống** gia hạn Google Drive."
+      ],
+      [
+       "Bạn vừa yêu cầu mã OTP. Vui lòng đợi ... giây trước khi gửi lại.",
+       "Bấm gửi lại mã OTP trong vòng 60 giây chống spam.",
+       "Chờ hết đồng hồ đếm ngược 60 giây rồi bấm **Gửi lại mã**."
+      ],
+      [
+       "Mã OTP không chính xác (còn ... lần thử) / mã đã bị hủy.",
+       "Nhập sai mã 6 chữ số (sai quá 5 lần mã tự hủy).",
+       "Kiểm tra lại đúng 6 số trong email mới nhất; nếu đã hủy, bấm **Gửi lại mã**."
+      ],
+      [
+       "Mã OTP đã hết hạn. Vui lòng bấm Gửi lại mã...",
+       "Mã OTP quá thời hạn 10 phút hoặc đã sử dụng rồi.",
+       "Bấm **Gửi lại mã** để nhận mã OTP 6 chữ số mới."
+      ],
+      [
+       "Không thể gửi email mã xác thực lúc này.",
+       "Máy chủ chưa kết nối được SMTP gửi thư.",
+       "Thử lại sau vài phút hoặc báo **Admin** kiểm tra cấu hình SMTP / đặt lại MK."
+      ]
+     ]
+    }
+   ]
+  }
+ ]
+}

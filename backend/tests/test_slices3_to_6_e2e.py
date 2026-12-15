@@ -223,7 +223,7 @@ def test_slice3_bm0402_pour_group_cluster_math_vacuum_violation_and_png(
         client.post(
             f"/api/reports/bm0402/{old_id}/unlock",
             headers=nccn_headers,
-            json={"hours": 12},
+            json={"hours": 12, "reason": "Bổ sung số liệu ca trước"},
         ).status_code
         == 200
     )

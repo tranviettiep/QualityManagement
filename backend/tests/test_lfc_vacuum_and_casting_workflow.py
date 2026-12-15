@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
 
-from app.services import thingsboard_service, vacuum_service
+from app.services import lfc_ops_service, thingsboard_service, vacuum_service
 from tests.conftest import login_headers
 
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -1138,5 +1138,156 @@ def test_lfc_bulk_assign_and_pump_switch_guard(client_and_sandbox) -> None:
         json={"pump_code": 1},
     )
     assert r_switch_poured.status_code == 409
+
+
+def test_lfc_offline_batch_sync_returns_failed_event_ids(
+    client_and_sandbox, monkeypatch
+) -> None:
+    client, _ = client_and_sandbox
+    duc1_hdr = login_headers(client, "duc1@vico.vn")
+
+    prods = client.get("/api/products/workshop-active", headers=duc1_hdr).json()
+    prod = prods[0]
+
+    # Tạo 2 thùng sẵn sàng rót
+    assign_resp = client.post(
+        "/api/lfc/flasks/bulk-assign",
+        headers=duc1_hdr,
+        json={
+            "report_date": "2026-12-07",
+            "shift_code": "DUC1_CA_DEM",
+            "product_id": prod["id"],
+            "product_name_snapshot": prod["name"],
+            "pcs_per_cluster": 1,
+            "weight_per_cluster_kg": 400.0,
+            "pump_code": 1,
+            "flask_nos": [11, 12],
+        },
+    )
+    assert assign_resp.status_code == 201, assign_resp.text
+    flasks = assign_resp.json()
+    c1_id = flasks[0]["clusters"][0]["id"]
+    c2_id = flasks[1]["clusters"][0]["id"]
+
+    # Bắt đầu rót trước c1 với client_event_id = "evt-dup-1"
+    start_resp = client.post(
+        f"/api/lfc/clusters/{c1_id}/pour-start",
+        headers=duc1_hdr,
+        json={"pump_code": 1, "parallel_flasks": 1, "client_event_id": "evt-dup-1"},
+    )
+    assert start_resp.status_code == 200, start_resp.text
+
+    def _boom_patch(*args, **kwargs):
+        raise RuntimeError("Simulated DB/unexpected error")
+
+    monkeypatch.setattr(lfc_ops_service, "patch_cluster", _boom_patch)
+
+    sync_resp = client.post(
+        "/api/lfc/events/batch-sync",
+        headers=duc1_hdr,
+        json={
+            "events": [
+                {
+                    "event_type": "POUR_START",
+                    "cluster_id": c1_id,
+                    "client_event_id": "evt-dup-1",
+                    "pump_code": 1,
+                    "parallel_flasks": 1,
+                },
+                {
+                    "event_type": "POUR_START",
+                    "cluster_id": c2_id,
+                    "client_event_id": "evt-ok-2",
+                    "pump_code": 1,
+                    "parallel_flasks": 1,
+                },
+                {
+                    "event_type": "UNSUPPORTED_OP",
+                    "cluster_id": c2_id,
+                    "client_event_id": "evt-bad-type",
+                },
+                {
+                    "event_type": "POUR_START",
+                    "cluster_id": 999999,
+                    "client_event_id": "evt-missing-404",
+                    "pump_code": 1,
+                    "parallel_flasks": 1,
+                },
+                {
+                    "event_type": "CLUSTER_PATCH",
+                    "cluster_id": c2_id,
+                    "client_event_id": "evt-unexpected-exc",
+                    "pour_time_s": 25.0,
+                },
+            ]
+        },
+    )
+    assert sync_resp.status_code == 200, sync_resp.text
+    body = sync_resp.json()
+    assert body["processed"] == 1
+    assert body["skipped_duplicates"] == 1
+    assert body["failed_event_ids"] == [
+        "evt-bad-type",
+        "evt-missing-404",
+        "evt-unexpected-exc",
+    ]
+    assert len(body["errors"]) == 3
+
+    # Kiểm tra event hợp lệ evt-ok-2 thực sự đã được lưu trên c2
+    flasks_after = client.get(
+        "/api/lfc/flasks?report_date=2026-12-07&shift_code=DUC1_CA_DEM",
+        headers=duc1_hdr,
+    ).json()
+    f2_after = next(f for f in flasks_after if f["id"] == flasks[1]["id"])
+    assert f2_after["status"] == "POURING"
+    assert f2_after["clusters"][0]["status"] == "POURING"
+
+    # Gửi lại evt-ok-2 -> phải bị bỏ qua do đã lưu client_event_id thành công
+    retry_resp = client.post(
+        "/api/lfc/events/batch-sync",
+        headers=duc1_hdr,
+        json={
+            "events": [
+                {
+                    "event_type": "POUR_START",
+                    "cluster_id": c2_id,
+                    "client_event_id": "evt-ok-2",
+                    "pump_code": 1,
+                    "parallel_flasks": 1,
+                }
+            ]
+        },
+    )
+    assert retry_resp.status_code == 200
+    assert retry_resp.json()["skipped_duplicates"] == 1
+    assert retry_resp.json()["processed"] == 0
+    assert retry_resp.json()["failed_event_ids"] == []
+
+
+def test_lfc_and_vacuum_get_endpoints_block_non_duc1_workshops(client_and_sandbox) -> None:
+    client, _ = client_and_sandbox
+    endpoints = [
+        "/api/lfc/plans",
+        "/api/lfc/flasks",
+        "/api/vacuum/batches",
+        "/api/vacuum/edge-status",
+    ]
+
+    for blocked_email in ("hoanthien@vico.vn", "gcck@vico.vn"):
+        hdr = login_headers(client, blocked_email)
+        for ep in endpoints:
+            resp = client.get(ep, headers=hdr)
+            assert resp.status_code == 403, f"{blocked_email} {ep}: {resp.status_code} {resp.text}"
+
+    for allowed_email in (
+        "duc1@vico.vn",
+        "admin@vico.vn",
+        "kscl@vico.vn",
+        "kysu.nccn@vico.vn",
+    ):
+        hdr = login_headers(client, allowed_email)
+        for ep in endpoints:
+            resp = client.get(ep, headers=hdr)
+            assert resp.status_code == 200, f"{allowed_email} {ep}: {resp.status_code} {resp.text}"
 
 

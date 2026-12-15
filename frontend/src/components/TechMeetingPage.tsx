@@ -28,6 +28,7 @@ import {
 import { CustomerComplaintsTab } from './CustomerComplaintsTab';
 import { KphBookAndDetailView } from './KphBookAndDetailView';
 import { QuickDatePresetBar } from './QuickDatePresetBar';
+import { useToast } from './ui/ToastProvider';
 
 interface Props {
   session: AuthSession;
@@ -138,7 +139,10 @@ export const TechMeetingPage: React.FC<Props> = ({
   onJumpToProductDossier,
 }) => {
   const canManage = Boolean(session.permissions['tech_meeting.manage']);
+  const canUseComplaints =
+    canManage && Boolean(session.permissions['tech_meeting.view_complaints']);
   const canViewDossier = Boolean(session.permissions['ai_chat.access']);
+  const { toast } = useToast();
 
   const [viewMode, setViewMode] = useState<'aggregation' | 'complaints' | 'tickets'>(() =>
     externalFocusTicketId ? 'tickets' : 'aggregation',
@@ -210,7 +214,26 @@ export const TechMeetingPage: React.FC<Props> = ({
   const [focusedTicketId, setFocusedTicketId] = useState<number | null>(
     externalFocusTicketId || null,
   );
-  const [toast, setToast] = useState<string | null>(null);
+  const [isMobile, setIsMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 767px)').matches
+      : false,
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const sync = () => setIsMobile(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  useEffect(() => {
+    if (!canUseComplaints && viewMode === 'complaints') {
+      setViewMode('aggregation');
+    }
+  }, [canUseComplaints, viewMode]);
 
   // Đồng bộ khi bấm "Mở xử lý →" từ Chuông thông báo trên Topbar
   useEffect(() => {
@@ -327,7 +350,9 @@ export const TechMeetingPage: React.FC<Props> = ({
     const [agg, tks, comps] = await Promise.all([
       apiFetch<AggregationBucketItem[]>(buildAggregationUrl()),
       apiFetch<DefectTicketItem[]>('/api/tech-meeting/tickets'),
-      apiFetch<CustomerComplaintItem[]>('/api/tech-meeting/complaints'),
+      canUseComplaints
+        ? apiFetch<CustomerComplaintItem[]>('/api/tech-meeting/complaints')
+        : Promise.resolve([] as CustomerComplaintItem[]),
     ]);
     setBuckets(agg);
     setTickets(tks);
@@ -522,7 +547,7 @@ export const TechMeetingPage: React.FC<Props> = ({
       setFocusedTicketId(tk.id);
       setViewMode('tickets');
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
@@ -538,27 +563,15 @@ export const TechMeetingPage: React.FC<Props> = ({
       await loadAll(tk.id);
       setFocusedTicketId(tk.id);
       setViewMode('tickets');
-      setToast(`Đã kế thừa thông tin khiếu nại sang Hồ sơ KPH ${tk.code}!`);
+      toast.success(`Đã kế thừa thông tin khiếu nại sang Hồ sơ KPH ${tk.code}!`);
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
   return (
     <div className="space-y-5">
-      {toast && (
-        <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 px-4 py-3 rounded-lg flex items-center justify-between text-xs font-medium">
-          <span className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            {toast}
-          </span>
-          <button onClick={() => setToast(null)} className="underline">
-            Đóng
-          </button>
-        </div>
-      )}
-
-      {/* Tiêu đề trang & 3 Tab gạch chân chuẩn XBuddy */}
+      {/* Tiêu đề trang & Tab gạch chân */}
       <div className="space-y-4">
         <h1 className="text-[22px] leading-7 font-bold tracking-[-0.015em] text-[#101828]">
           KPH và HĐKP
@@ -567,7 +580,9 @@ export const TechMeetingPage: React.FC<Props> = ({
         <div className="flex items-center gap-6 border-b border-[#EAECF0] overflow-x-auto no-scrollbar">
           {[
             { id: 'aggregation', label: `Bảng tổng hợp lỗi (${sortedBuckets.length})` },
-            { id: 'complaints', label: `Khiếu nại khách hàng (${complaints.length})` },
+            ...(canUseComplaints
+              ? [{ id: 'complaints', label: `Khiếu nại khách hàng (${complaints.length})` }]
+              : []),
             { id: 'tickets', label: `Hồ sơ KPH (${tickets.length})` },
           ].map((t) => (
             <button
@@ -673,7 +688,7 @@ export const TechMeetingPage: React.FC<Props> = ({
                   }}
                 />
 
-                <div>
+                <div className="w-full sm:w-auto">
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                     Tháng
                   </label>
@@ -682,11 +697,11 @@ export const TechMeetingPage: React.FC<Props> = ({
                     aria-label="Lọc theo tháng"
                     value={selectedMonth}
                     onChange={(e) => handleMonthChange(e.target.value)}
-                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900"
+                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900 w-full sm:w-auto"
                   />
                 </div>
 
-                <div>
+                <div className="w-full sm:w-auto">
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                     Tuần trong tháng
                   </label>
@@ -694,7 +709,7 @@ export const TechMeetingPage: React.FC<Props> = ({
                     aria-label="Lọc theo tuần"
                     value={selectedWeek}
                     onChange={(e) => handleWeekChange(e.target.value)}
-                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900"
+                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900 w-full sm:w-auto"
                   >
                     <option value="">Cả tháng / Tất cả</option>
                     {weekOptions.map((w) => (
@@ -705,7 +720,7 @@ export const TechMeetingPage: React.FC<Props> = ({
                   </select>
                 </div>
 
-                <div>
+                <div className="w-full sm:w-auto">
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                     Từ ngày
                   </label>
@@ -713,11 +728,11 @@ export const TechMeetingPage: React.FC<Props> = ({
                     type="date"
                     value={dateFrom}
                     onChange={(e) => handleManualDateFrom(e.target.value)}
-                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900"
+                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900 w-full sm:w-auto"
                   />
                 </div>
 
-                <div>
+                <div className="w-full sm:w-auto">
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                     Đến ngày
                   </label>
@@ -725,11 +740,11 @@ export const TechMeetingPage: React.FC<Props> = ({
                     type="date"
                     value={dateTo}
                     onChange={(e) => handleManualDateTo(e.target.value)}
-                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900"
+                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900 w-full sm:w-auto"
                   />
                 </div>
 
-                <div>
+                <div className="w-full sm:w-auto">
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                     Sản phẩm
                   </label>
@@ -737,7 +752,7 @@ export const TechMeetingPage: React.FC<Props> = ({
                     aria-label="Lọc theo sản phẩm"
                     value={selectedProductId}
                     onChange={(e) => setSelectedProductId(e.target.value)}
-                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900 max-w-[200px]"
+                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900 w-full sm:w-auto sm:max-w-[200px]"
                   >
                     <option value="">Tất cả sản phẩm</option>
                     {products.map((p) => (
@@ -748,7 +763,7 @@ export const TechMeetingPage: React.FC<Props> = ({
                   </select>
                 </div>
 
-                <div>
+                <div className="w-full sm:w-auto">
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                     Loại lỗi
                   </label>
@@ -756,7 +771,7 @@ export const TechMeetingPage: React.FC<Props> = ({
                     aria-label="Lọc theo loại lỗi"
                     value={selectedDefectTypeId}
                     onChange={(e) => setSelectedDefectTypeId(e.target.value)}
-                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900 max-w-[180px]"
+                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900 w-full sm:w-auto sm:max-w-[180px]"
                   >
                     <option value="">Tất cả loại lỗi</option>
                     {defectTypes.map((d) => (
@@ -767,7 +782,7 @@ export const TechMeetingPage: React.FC<Props> = ({
                   </select>
                 </div>
 
-                <div>
+                <div className="w-full sm:w-auto">
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                     Phân xưởng
                   </label>
@@ -775,7 +790,7 @@ export const TechMeetingPage: React.FC<Props> = ({
                     aria-label="Lọc theo phân xưởng"
                     value={selectedWorkshopId}
                     onChange={(e) => setSelectedWorkshopId(e.target.value)}
-                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900"
+                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900 w-full sm:w-auto"
                   >
                     <option value="">Tất cả phân xưởng</option>
                     {workshops.map((w) => (
@@ -786,7 +801,7 @@ export const TechMeetingPage: React.FC<Props> = ({
                   </select>
                 </div>
 
-                <div>
+                <div className="w-full sm:w-auto">
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                     Hồ sơ KPH
                   </label>
@@ -794,7 +809,7 @@ export const TechMeetingPage: React.FC<Props> = ({
                     aria-label="Lọc theo trạng thái mở KPH"
                     value={selectedKphFilter}
                     onChange={(e) => setSelectedKphFilter(e.target.value)}
-                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900"
+                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900 w-full sm:w-auto"
                   >
                     <option value="">Tất cả</option>
                     <option value="NONE">Chưa mở KPH</option>
@@ -802,7 +817,7 @@ export const TechMeetingPage: React.FC<Props> = ({
                   </select>
                 </div>
 
-                <div>
+                <div className="w-full sm:w-auto">
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                     Tìm kiếm nhanh
                   </label>
@@ -813,7 +828,7 @@ export const TechMeetingPage: React.FC<Props> = ({
                       value={aggSearchQuery}
                       onChange={(e) => setAggSearchQuery(e.target.value)}
                       placeholder="Mã SP, tên SP, khách, lỗi..."
-                      className="border border-slate-300 rounded-lg pl-8 pr-3 py-1.5 text-xs w-52 bg-white focus:outline-none focus:border-[#4F46E5]"
+                      className="border border-slate-300 rounded-lg pl-8 pr-3 py-1.5 text-xs w-full sm:w-52 bg-white focus:outline-none focus:border-[#4F46E5]"
                     />
                   </div>
                 </div>
@@ -867,7 +882,7 @@ export const TechMeetingPage: React.FC<Props> = ({
                             onClick={() =>
                               persistAggCols(new Set(AGG_COLUMNS.map((c) => c.key)))
                             }
-                            className="text-[#4F46E5] hover:underline font-semibold"
+                            className="vico-hit text-[#4F46E5] hover:underline font-semibold"
                           >
                             Hiện hết
                           </button>
@@ -910,6 +925,168 @@ export const TechMeetingPage: React.FC<Props> = ({
               </div>
             </div>
 
+            {isMobile ? (
+              <div className="p-3 space-y-3">
+                {sortedBuckets.length === 0 ? (
+                  <div className="py-10 text-center text-xs text-slate-400">
+                    Không có dữ liệu lỗi nào khớp với bộ lọc hiện tại.
+                  </div>
+                ) : (
+                  sortedBuckets.map((b, i) => {
+                    const uniqueDates = Array.from(
+                      new Set(b.daily_series.map((s) => s.date)),
+                    );
+                    const workshopsStr = b.workshops_seen.join(', ');
+                    return (
+                      <article
+                        key={`${b.product_id}-${b.defect_type_id}`}
+                        className="rounded-xl border p-3.5 space-y-2.5 text-xs"
+                        style={{
+                          backgroundColor: 'var(--vico-bg-surface)',
+                          borderColor: 'var(--vico-border)',
+                        }}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 font-mono text-[11px] font-bold text-slate-600 tabular-nums">
+                              #{i + 1}
+                            </span>
+                            {canViewDossier && onJumpToProductDossier ? (
+                              <button
+                                type="button"
+                                onClick={() => onJumpToProductDossier(b.product_id)}
+                                className="vico-hit font-mono font-bold text-[#4F46E5] hover:underline whitespace-nowrap"
+                              >
+                                {b.product_code}
+                              </button>
+                            ) : (
+                              <span className="font-mono font-bold text-[#4F46E5] whitespace-nowrap">
+                                {b.product_code}
+                              </span>
+                            )}
+                            {b.steel_grade && (
+                              <span className="text-[11px] text-slate-600 whitespace-normal break-words">
+                                · {b.steel_grade}
+                              </span>
+                            )}
+                          </div>
+                          <span className="font-mono font-bold text-rose-700 whitespace-nowrap tabular-nums">
+                            {b.latest_rate_pct}%
+                          </span>
+                        </div>
+
+                        <div className="space-y-1">
+                          <div className="font-semibold text-slate-900 whitespace-normal break-words leading-snug">
+                            {b.product_name}
+                          </div>
+                          {b.customer_name && (
+                            <div className="text-[11.5px] text-slate-600 whitespace-normal break-words leading-snug">
+                              KH: <strong className="text-slate-800">{b.customer_name}</strong>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="rounded-lg bg-rose-50/70 border border-rose-200/80 px-2.5 py-2 space-y-1">
+                          <div className="font-semibold text-rose-800 whitespace-normal break-words leading-snug">
+                            Lỗi: {b.defect_name}
+                          </div>
+                          <div className="text-[11.5px] text-slate-700 whitespace-normal break-words leading-snug">
+                            Phân xưởng: <span className="font-medium">{workshopsStr}</span>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2 rounded-lg bg-slate-50 border border-slate-200 p-2 text-[11.5px] tabular-nums">
+                          <div>
+                            <div className="text-[10.5px] text-slate-500">Ngày BC</div>
+                            <div className="font-mono font-semibold text-slate-800 whitespace-nowrap">
+                              {formatIsoDateVn(b.latest_date)}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10.5px] text-slate-500">Tổng bị lỗi</div>
+                            <div className="font-mono font-bold text-slate-900 whitespace-nowrap">
+                              {b.total_affected_qty} SP
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10.5px] text-slate-500">Tổng bị hỏng</div>
+                            <div
+                              className={`font-mono font-bold whitespace-nowrap ${
+                                b.total_scrap_qty > 0 ? 'text-rose-700' : 'text-slate-400'
+                              }`}
+                            >
+                              {b.total_scrap_qty} SP
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {b.alerts.no_improvement_streak && (
+                            <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-semibold text-[10.5px] whitespace-nowrap">
+                              Chưa cải thiện
+                            </span>
+                          )}
+                          {b.alerts.is_new && (
+                            <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 font-semibold text-[10.5px] whitespace-nowrap">
+                              Mới phát sinh
+                            </span>
+                          )}
+                          {b.ticket_code ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (b.ticket_id) {
+                                  setFocusedTicketId(b.ticket_id);
+                                  setViewMode('tickets');
+                                }
+                              }}
+                              className="vico-hit px-2 py-0.5 rounded-full bg-indigo-50 text-[#4F46E5] font-mono font-bold text-[10.5px] hover:underline whitespace-nowrap"
+                            >
+                              {b.ticket_code}{' '}
+                              {b.latest_version_no ? `(v${b.latest_version_no})` : ''}
+                            </button>
+                          ) : (
+                            <span className="text-[11px] text-slate-500">Chưa mở KPH</span>
+                          )}
+                          {uniqueDates.length > 1 && (
+                            <span className="text-[11px] text-slate-500 whitespace-nowrap">
+                              · {uniqueDates.length} ngày BC
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-2">
+                          {canManage && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleOpenOrFocusTicket(b.product_id, b.defect_type_id)
+                              }
+                              className={`min-h-[44px] flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold ${
+                                b.ticket_id ? 'vico-btn-tonal' : 'vico-btn-primary'
+                              }`}
+                            >
+                              <PlusCircle className="w-4 h-4" />
+                              {b.ticket_id ? 'Mở Hồ sơ KPH' : 'Lập Hồ sơ KPH'}
+                            </button>
+                          )}
+                          {canViewDossier && onJumpToProductDossier && (
+                            <button
+                              type="button"
+                              onClick={() => onJumpToProductDossier(b.product_id)}
+                              className="vico-btn-secondary min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold"
+                            >
+                              <FolderSearch className="w-4 h-4" />
+                              Hồ sơ SP
+                            </button>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })
+                )}
+              </div>
+            ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-xs border-collapse">
                 <thead>
@@ -1013,7 +1190,7 @@ export const TechMeetingPage: React.FC<Props> = ({
                     {visibleAggCols.has('kph_ticket') && (
                       <th className="py-2.5 px-3 font-bold whitespace-nowrap">Hồ sơ KPH</th>
                     )}
-                    <th className="py-2.5 px-3 text-right font-bold whitespace-nowrap sticky right-0 bg-slate-100">
+                    <th className="py-2.5 px-3 text-right font-bold whitespace-nowrap sticky right-0 z-20 bg-slate-100 dark:bg-[#1E2430] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                       Thao tác
                     </th>
                   </tr>
@@ -1040,12 +1217,23 @@ export const TechMeetingPage: React.FC<Props> = ({
                         )}
                         {visibleAggCols.has('product_code') && (
                           <td className="py-2.5 px-3 font-mono font-bold text-[#4F46E5] whitespace-nowrap">
-                            {b.product_code}
+                            {canViewDossier && onJumpToProductDossier ? (
+                              <button
+                                type="button"
+                                onClick={() => onJumpToProductDossier(b.product_id)}
+                                className="vico-hit hover:underline font-mono font-bold"
+                                title="Mở Hồ sơ Kỹ thuật sản phẩm"
+                              >
+                                {b.product_code}
+                              </button>
+                            ) : (
+                              b.product_code
+                            )}
                           </td>
                         )}
                         {visibleAggCols.has('product') && (
                           <td
-                            className="py-2.5 px-3 font-semibold text-slate-900 max-w-[200px] truncate whitespace-nowrap"
+                            className="py-2.5 px-3 font-semibold text-slate-900 min-w-[160px] max-w-[240px] whitespace-normal break-words leading-snug"
                             title={b.product_name}
                           >
                             {b.product_name}
@@ -1053,7 +1241,7 @@ export const TechMeetingPage: React.FC<Props> = ({
                         )}
                         {visibleAggCols.has('customer') && (
                           <td
-                            className="py-2.5 px-3 text-slate-700 max-w-[160px] truncate whitespace-nowrap"
+                            className="py-2.5 px-3 text-slate-700 min-w-[140px] max-w-[200px] whitespace-normal break-words leading-snug"
                             title={b.customer_name}
                           >
                             {b.customer_name || '—'}
@@ -1061,7 +1249,7 @@ export const TechMeetingPage: React.FC<Props> = ({
                         )}
                         {visibleAggCols.has('steel_grade') && (
                           <td
-                            className="py-2.5 px-3 text-slate-600 max-w-[180px] truncate whitespace-nowrap"
+                            className="py-2.5 px-3 text-slate-600 min-w-[120px] max-w-[180px] whitespace-normal break-words leading-snug"
                             title={b.steel_grade}
                           >
                             {b.steel_grade || '—'}
@@ -1069,7 +1257,7 @@ export const TechMeetingPage: React.FC<Props> = ({
                         )}
                         {visibleAggCols.has('defect') && (
                           <td
-                            className="py-2.5 px-3 font-semibold text-rose-800 max-w-[220px] truncate whitespace-nowrap"
+                            className="py-2.5 px-3 font-semibold text-rose-800 min-w-[160px] max-w-[240px] whitespace-normal break-words leading-snug"
                             title={b.defect_name}
                           >
                             {b.defect_name}
@@ -1077,7 +1265,7 @@ export const TechMeetingPage: React.FC<Props> = ({
                         )}
                         {visibleAggCols.has('workshops') && (
                           <td
-                            className="py-2.5 px-3 text-slate-600 max-w-[220px] truncate whitespace-nowrap"
+                            className="py-2.5 px-3 text-slate-600 min-w-[150px] max-w-[240px] whitespace-normal break-words leading-snug"
                             title={workshopsStr}
                           >
                             {workshopsStr}
@@ -1149,7 +1337,7 @@ export const TechMeetingPage: React.FC<Props> = ({
                                     setViewMode('tickets');
                                   }
                                 }}
-                                className="font-mono font-bold text-[#4F46E5] hover:underline whitespace-nowrap"
+                                className="vico-hit font-mono font-bold text-[#4F46E5] hover:underline whitespace-nowrap"
                               >
                                 {b.ticket_code}{' '}
                                 {b.latest_version_no ? `(v${b.latest_version_no})` : ''}
@@ -1159,17 +1347,16 @@ export const TechMeetingPage: React.FC<Props> = ({
                             )}
                           </td>
                         )}
-                        <td className="py-2 px-3 text-right whitespace-nowrap sticky right-0 bg-white/95">
+                        <td className="py-2 px-3 text-right whitespace-nowrap sticky right-0 z-10 bg-white dark:bg-[#161B26] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                           <div className="inline-flex items-center gap-1.5">
                             {canManage && (
                               <button
+                                type="button"
                                 onClick={() =>
                                   handleOpenOrFocusTicket(b.product_id, b.defect_type_id)
                                 }
-                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-semibold ${
-                                  b.ticket_id
-                                    ? 'bg-indigo-50 hover:bg-indigo-100 text-[#4F46E5]'
-                                    : 'bg-slate-900 hover:bg-slate-800 text-white'
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold ${
+                                  b.ticket_id ? 'vico-btn-tonal' : 'vico-btn-primary'
                                 }`}
                               >
                                 <PlusCircle className="w-3.5 h-3.5" />
@@ -1178,8 +1365,9 @@ export const TechMeetingPage: React.FC<Props> = ({
                             )}
                             {canViewDossier && onJumpToProductDossier && (
                               <button
+                                type="button"
                                 onClick={() => onJumpToProductDossier(b.product_id)}
-                                className="inline-flex items-center gap-1 bg-orange-100 hover:bg-orange-200 text-orange-900 px-2.5 py-1 rounded-md font-semibold"
+                                className="vico-btn-secondary inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold"
                               >
                                 <FolderSearch className="w-3.5 h-3.5" />
                                 Hồ sơ SP
@@ -1203,12 +1391,13 @@ export const TechMeetingPage: React.FC<Props> = ({
                 </tbody>
               </table>
             </div>
+            )}
           </div>
         </div>
       )}
 
-      {/* VIEW 2: SỔ KHIẾU NẠI KHÁCH HÀNG (Dashboard 5 thẻ + Bộ lọc + Bảng dữ liệu) */}
-      {viewMode === 'complaints' && (
+      {/* VIEW 2: SỔ KHIẾU NẠI KHÁCH HÀNG (Chỉ hiển thị khi có quyền tech_meeting.manage) */}
+      {viewMode === 'complaints' && canUseComplaints && (
         <CustomerComplaintsTab
           complaints={complaints}
           tickets={tickets}
@@ -1221,7 +1410,7 @@ export const TechMeetingPage: React.FC<Props> = ({
             setFocusedTicketId(ticketId);
             setViewMode('tickets');
           }}
-          onSetToast={(msg) => setToast(msg)}
+          onSetToast={(msg) => toast.success(msg)}
         />
       )}
 
@@ -1240,7 +1429,7 @@ export const TechMeetingPage: React.FC<Props> = ({
           onClearFocusedTicket={() => setFocusedTicketId(null)}
           onReloadAll={loadAll}
           onJumpToProductDossier={onJumpToProductDossier}
-          onSetToast={(msg) => setToast(msg)}
+          onSetToast={(msg) => toast.success(msg)}
         />
       )}
     </div>

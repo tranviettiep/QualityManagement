@@ -17,6 +17,7 @@ from app.models import (
     ReportLine,
     TrialSample,
 )
+from app.services.album_link import album_photo_url
 from app.services.bm0402_service import format_negative_vacuum_display
 from app.services.bm0403_service import calc_pct
 from app.services.drive_adapter import (
@@ -169,6 +170,7 @@ def build_product_workspace_bundle(
     product_id: int,
     *,
     drive_adapter: DriveAdapter | None = None,
+    can_view_restricted: bool = False,
 ) -> dict[str, Any]:
     """
     Gom toàn bộ hồ sơ thực tế của 1 Sản phẩm thành 4 nhóm tra cứu:
@@ -198,6 +200,7 @@ def build_product_workspace_bundle(
                 KnowledgeEntry.product_id == prod.id,
                 KnowledgeEntry.sync_status != "OBSOLETE",
                 KnowledgeEntry.source_type.in_(ALLOWED_KB_SOURCE_TYPES),
+                *([] if can_view_restricted else [KnowledgeEntry.is_restricted.is_(False)]),
             )
             .order_by(KnowledgeEntry.updated_at.desc())
         ).all()
@@ -405,7 +408,7 @@ def build_product_workspace_bundle(
                 photos.append(
                     {
                         "filename": att.original_filename,
-                        "url": f"/api/reports/public-album/{rep.album_share_token}/photos/{att.id}",
+                        "url": album_photo_url(rep, att.id),
                     }
                 )
             row_details.append(
@@ -565,7 +568,7 @@ def build_product_workspace_bundle(
                 "photos": [
                     {
                         "filename": att.original_filename,
-                        "url": f"/api/reports/public-album/{rep.album_share_token}/photos/{att.id}",
+                        "url": album_photo_url(rep, att.id),
                     }
                     for att in cl.line_attachments
                 ],
@@ -586,7 +589,7 @@ def build_product_workspace_bundle(
             )
             for att in r.attachments:
                 att_lookup[att.drive_file_ref] = {
-                    "public_url": f"/api/reports/public-album/{rep.album_share_token}/photos/{att.id}",
+                    "public_url": album_photo_url(rep, att.id),
                     "report_date": rep.report_date.isoformat(),
                     "workshop_name": ws_name,
                     "defect_name": def_label,
@@ -596,7 +599,7 @@ def build_product_workspace_bundle(
         rep = cl.daily_report
         for att in cl.line_attachments:
             att_lookup[att.drive_file_ref] = {
-                "public_url": f"/api/reports/public-album/{rep.album_share_token}/photos/{att.id}",
+                "public_url": album_photo_url(rep, att.id),
                 "report_date": rep.report_date.isoformat(),
                 "workshop_name": "PX Đúc 1",
                 "defect_name": cl.anomaly_note,
