@@ -7,6 +7,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
@@ -58,12 +59,11 @@ def resolve_duc1_workshop(db: Session, actor: User) -> WorkshopUnit:
         )
     if (
         actor.role_code == "PHAN_XUONG"
-        and actor.workshop_unit_id is not None
         and actor.workshop_unit_id != ws.id
     ):
         raise HTTPException(
             status_code=403,
-            detail="Tài khoản phân xưởng khác không có quyền thao tác nghiệp vụ Đúc 1 LFC.",
+            detail="Tài khoản phân xưởng khác không có quyền truy cập nghiệp vụ Đúc 1 LFC.",
         )
     return ws
 
@@ -1154,6 +1154,7 @@ def process_offline_batch_sync(
     processed = 0
     skipped_duplicates = 0
     errors: list[str] = []
+    failed_event_ids: list[str] = []
 
     for ev in payload.events:
         if ev.client_event_id:
@@ -1168,56 +1169,75 @@ def process_offline_batch_sync(
         try:
             et = ev.event_type.upper().strip()
             if et == "POUR_START":
-                start_cluster_pour(
-                    db,
-                    cluster_id=ev.cluster_id,
-                    payload=LfcClusterPourStartIn(
-                        pump_code=ev.pump_code or 1,
-                        parallel_flasks=ev.parallel_flasks or 1,
-                        heat_code=ev.heat_code,
-                        pour_temp_c=ev.pour_temp_c,
-                        started_at=ev.timestamp,
-                        client_event_id=ev.client_event_id,
-                    ),
-                    actor=actor,
-                )
+                safe_parallel = max(1, min(200, int(ev.parallel_flasks or 1)))
+                with db.begin_nested():
+                    start_cluster_pour(
+                        db,
+                        cluster_id=ev.cluster_id,
+                        payload=LfcClusterPourStartIn(
+                            pump_code=ev.pump_code or 1,
+                            parallel_flasks=safe_parallel,
+                            heat_code=ev.heat_code,
+                            pour_temp_c=ev.pour_temp_c,
+                            started_at=ev.timestamp,
+                            client_event_id=ev.client_event_id,
+                        ),
+                        actor=actor,
+                    )
             elif et == "POUR_STOP":
-                stop_cluster_pour(
-                    db,
-                    cluster_id=ev.cluster_id,
-                    payload=LfcClusterPourStopIn(
-                        ended_at=ev.timestamp,
-                        override_pour_time_s=ev.override_pour_time_s,
-                        pour_temp_c=ev.pour_temp_c,
-                        heat_code=ev.heat_code,
-                        anomaly_note=ev.anomaly_note,
-                        client_event_id=ev.client_event_id,
-                    ),
-                    actor=actor,
-                )
+                with db.begin_nested():
+                    stop_cluster_pour(
+                        db,
+                        cluster_id=ev.cluster_id,
+                        payload=LfcClusterPourStopIn(
+                            ended_at=ev.timestamp,
+                            override_pour_time_s=ev.override_pour_time_s,
+                            pour_temp_c=ev.pour_temp_c,
+                            heat_code=ev.heat_code,
+                            anomaly_note=ev.anomaly_note,
+                            client_event_id=ev.client_event_id,
+                        ),
+                        actor=actor,
+                    )
             elif et == "CLUSTER_PATCH":
-                patch_cluster(
-                    db,
-                    cluster_id=ev.cluster_id,
-                    payload=LfcClusterPatchIn(
-                        pour_time_s=ev.pour_time_s,
-                        pour_temp_c=ev.pour_temp_c,
-                        heat_code=ev.heat_code,
-                        anomaly_note=ev.anomaly_note,
-                    ),
-                    actor=actor,
-                )
+                with db.begin_nested():
+                    patch_cluster(
+                        db,
+                        cluster_id=ev.cluster_id,
+                        payload=LfcClusterPatchIn(
+                            pour_time_s=ev.pour_time_s,
+                            pour_temp_c=ev.pour_temp_c,
+                            heat_code=ev.heat_code,
+                            anomaly_note=ev.anomaly_note,
+                        ),
+                        actor=actor,
+                    )
             else:
                 errors.append(f"Sự kiện không hỗ trợ: {ev.event_type}")
+                if ev.client_event_id:
+                    failed_event_ids.append(ev.client_event_id)
                 continue
             processed += 1
         except HTTPException as exc:
             errors.append(f"Cluster #{ev.cluster_id} ({ev.event_type}): {exc.detail}")
+            if ev.client_event_id:
+                failed_event_ids.append(ev.client_event_id)
+        except ValidationError as exc:
+            first_err = exc.errors()[0] if exc.errors() else {}
+            loc = ".".join(str(x) for x in first_err.get("loc", []))
+            msg = str(first_err.get("msg") or "Dữ liệu không hợp lệ")
+            short_msg = f"{loc}: {msg}" if loc else msg
+            errors.append(f"Cluster #{ev.cluster_id} ({ev.event_type}): {short_msg}")
+            if ev.client_event_id:
+                failed_event_ids.append(ev.client_event_id)
         except Exception as exc:
             errors.append(f"Cluster #{ev.cluster_id} ({ev.event_type}): {exc}")
+            if ev.client_event_id:
+                failed_event_ids.append(ev.client_event_id)
 
     return {
         "processed": processed,
         "skipped_duplicates": skipped_duplicates,
         "errors": errors,
+        "failed_event_ids": failed_event_ids,
     }

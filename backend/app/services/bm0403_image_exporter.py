@@ -212,15 +212,17 @@ def render_bm0403_report_png(report: DailyReport) -> bytes:
         anchor="lm",
     )
     date_str = report.report_date.strftime("%d / %m / %Y")
+    date_label = "Ngày báo cáo: "
     draw.text(
         (split_date_x + 12, y_sub + sub_header_h // 2),
-        "Ngày báo cáo: ",
+        date_label,
         font=font_sub_b,
         fill=BLACK,
         anchor="lm",
     )
+    label_w = int(draw.textlength(date_label, font=font_sub_b))
     draw.text(
-        (split_date_x + 132, y_sub + sub_header_h // 2),
+        (split_date_x + 12 + label_w + 6, y_sub + sub_header_h // 2),
         date_str,
         font=font_sub_b,
         fill=RED_TEXT,

@@ -26,6 +26,9 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch, apiPostFormData } from '../api';
+import { ConfirmReasonModal } from './ui/ConfirmReasonModal';
+import { useEscapeKey } from '../hooks/useEscapeKey';
+import { useToast } from './ui/ToastProvider';
 import {
   AiProviderConfigData,
   AuthSession,
@@ -75,10 +78,28 @@ const KB_COL_DEFS: { key: KbColKey; label: string }[] = [
   { key: 'status', label: 'Trạng thái duyệt' },
 ];
 
+function useIsMobile(): boolean {
+  const [isMobile, setIsMobile] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.matchMedia ? window.matchMedia('(max-width: 767px)').matches : window.innerWidth < 768;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const sync = () => setIsMobile(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  return isMobile;
+}
+
 export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session }) => {
-  const canManageKb = Boolean(
-    session.permissions['catalog.manage'] || session.permissions['kb.curate'],
-  );
+  const { toast } = useToast();
+  const isMobile = useIsMobile();
+  const canManageKb = Boolean(session.permissions['kb.curate']);
   const canViewCatalog = Boolean(session.permissions['catalog.view']);
   const canViewAiGovernance =
     session.user.role_code === 'BAN_GIAM_DOC' ||
@@ -88,8 +109,12 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
   );
 
   const [subTab, setSubTab] = useState<SubTabKey>('kb');
-  const [toast, setToast] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+
+  // Confirm modal states (reindex & mark obsolete)
+  const [confirmReindexOpen, setConfirmReindexOpen] = useState(false);
+  const [pendingObsoleteId, setPendingObsoleteId] = useState<number | null>(null);
+  const [markingObsolete, setMarkingObsolete] = useState(false);
 
   // Dữ liệu nền
   const [products, setProducts] = useState<ProductItem[]>([]);
@@ -134,6 +159,8 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
 
   // Sửa nhanh OCR thường & Duyệt Đối Chiếu Song Song Báo cáo R&D
   const [editingEntry, setEditingEntry] = useState<KnowledgeEntryItem | null>(null);
+  useEscapeKey(viewingEntry !== null, () => setViewingEntry(null));
+  useEscapeKey(editingEntry !== null, () => setEditingEntry(null));
   const [editRawText, setEditRawText] = useState('');
   const [reviewEntry, setReviewEntry] = useState<KnowledgeEntryItem | null>(null);
   const [revRawText, setRevRawText] = useState('');
@@ -192,40 +219,54 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
   const loadAll = async () => {
     setRefreshing(true);
     try {
-      const [prods, kbs, prof, rules, aiCfg, evCases] = await Promise.all([
-        canViewCatalog
-          ? apiFetch<ProductItem[]>('/api/products')
-          : Promise.resolve([] as ProductItem[]),
-        apiFetch<KnowledgeEntryItem[]>('/api/kb/entries'),
-        apiFetch<PlantProfileData>('/api/kb/plant-profile'),
-        apiFetch<FoundryOntologyRuleItem[]>('/api/kb/ontology'),
-        canViewAiGovernance
-          ? apiFetch<AiProviderConfigData>('/api/kb/ai-config')
-          : Promise.resolve(null),
-        canViewCatalog
-          ? apiFetch<KbEvalCaseItem[]>('/api/kb/eval-cases')
-          : Promise.resolve([] as KbEvalCaseItem[]),
-      ]);
-      const approvedProds = prods.filter((p) => p.approval_status === 'APPROVED');
-      setProducts(approvedProds);
-      setKbEntries(kbs);
+      const [prodsRes, kbsRes, profRes, rulesRes, aiCfgRes, evCasesRes] =
+        await Promise.allSettled([
+          canViewCatalog || canManageKb
+            ? apiFetch<ProductItem[]>('/api/products')
+            : Promise.resolve([] as ProductItem[]),
+          apiFetch<KnowledgeEntryItem[]>('/api/kb/entries'),
+          apiFetch<PlantProfileData>('/api/kb/plant-profile'),
+          apiFetch<FoundryOntologyRuleItem[]>('/api/kb/ontology'),
+          canViewAiGovernance
+            ? apiFetch<AiProviderConfigData>('/api/kb/ai-config')
+            : Promise.resolve(null),
+          canManageKb
+            ? apiFetch<KbEvalCaseItem[]>('/api/kb/eval-cases')
+            : Promise.resolve([] as KbEvalCaseItem[]),
+        ]);
 
-      setPlantProfile(prof);
-      setProfScale(prof.plant_scale_markdown);
-      setProfEquip(prof.equipment_limits_markdown);
-      setProfQcInst(prof.qc_instruments_markdown);
-      setProfQcGates(prof.qc_gates_and_weld_rules_markdown);
-
-      setOntologyRules(rules);
-      setAiConfig(aiCfg);
-      if (aiCfg) {
-        setCfgOcrModel(aiCfg.ocr_model);
-        setCfgEmbedModel(aiCfg.embedding_model);
-        setCfgBudgetCap(String(aiCfg.monthly_budget_limit_usd));
-        setCfgWarnUsd(String(aiCfg.warn_threshold_usd));
-        setCfgFlashUsd(String(aiCfg.flash_only_threshold_usd));
+      if (prodsRes.status === 'fulfilled') {
+        const approvedProds = prodsRes.value.filter((p) => p.approval_status === 'APPROVED');
+        setProducts(approvedProds);
       }
-      setEvalCases(evCases);
+      if (kbsRes.status === 'fulfilled') {
+        setKbEntries(kbsRes.value);
+      }
+      if (profRes.status === 'fulfilled') {
+        const prof = profRes.value;
+        setPlantProfile(prof);
+        setProfScale(prof.plant_scale_markdown);
+        setProfEquip(prof.equipment_limits_markdown);
+        setProfQcInst(prof.qc_instruments_markdown);
+        setProfQcGates(prof.qc_gates_and_weld_rules_markdown);
+      }
+      if (rulesRes.status === 'fulfilled') {
+        setOntologyRules(rulesRes.value);
+      }
+      if (aiCfgRes.status === 'fulfilled') {
+        const aiCfg = aiCfgRes.value;
+        setAiConfig(aiCfg);
+        if (aiCfg) {
+          setCfgOcrModel(aiCfg.ocr_model);
+          setCfgEmbedModel(aiCfg.embedding_model);
+          setCfgBudgetCap(String(aiCfg.monthly_budget_limit_usd));
+          setCfgWarnUsd(String(aiCfg.warn_threshold_usd));
+          setCfgFlashUsd(String(aiCfg.flash_only_threshold_usd));
+        }
+      }
+      if (evCasesRes.status === 'fulfilled') {
+        setEvalCases(evCasesRes.value);
+      }
     } finally {
       setRefreshing(false);
     }
@@ -256,16 +297,36 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
   const handleSyncDrive = async () => {
     setRefreshing(true);
     try {
-      const res = await apiFetch<{ synced_files: number; needs_review_count: number }>(
+      const res = await apiFetch<{
+        synced_files: number;
+        needs_review_count: number;
+        skipped_folders?: { product_code: string; reason: string }[];
+        skipped_files_count?: number;
+      }>(
         '/api/kb/sync-drive',
         { method: 'POST' },
       );
       await loadAll();
-      setToast(
+      toast.success(
         `Đã quét gốc folder Sản phẩm & các thư mục HDCN / Báo cáo chất lượng trên Drive: đồng bộ & vector hóa ${res.synced_files} tài liệu, ${res.needs_review_count} chờ rà soát (khóa bảo mật Hợp đồng & Ảnh lỗi)!`,
       );
+      const skippedFolders = res.skipped_folders ?? [];
+      const skippedFiles = res.skipped_files_count ?? 0;
+      if (skippedFolders.length > 0 || skippedFiles > 0) {
+        const codes = skippedFolders.slice(0, 5).map((s) => s.product_code).join(', ');
+        const more = skippedFolders.length > 5 ? ` và ${skippedFolders.length - 5} mã khác` : '';
+        const parts = [
+          skippedFolders.length > 0
+            ? `${skippedFolders.length} thư mục sản phẩm (${codes}${more})`
+            : '',
+          skippedFiles > 0 ? `${skippedFiles} tệp` : '',
+        ].filter(Boolean);
+        toast.warning(
+          `Đã bỏ qua ${parts.join(' và ')} vì không truy cập được trên Drive. Hãy kiểm tra liên kết hoặc quyền chia sẻ.`,
+        );
+      }
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     } finally {
       setRefreshing(false);
     }
@@ -277,11 +338,15 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
       setSearchHits(null);
       return;
     }
-    const qs = new URLSearchParams({ q: searchQ.trim(), top_k: '8' });
-    if (filterScope !== 'ALL') qs.set('process_scope', filterScope);
-    if (askProductId) qs.set('product_id', askProductId);
-    const hits = await apiFetch<KnowledgeEntryItem[]>(`/api/kb/search?${qs.toString()}`);
-    setSearchHits(hits);
+    try {
+      const qs = new URLSearchParams({ q: searchQ.trim(), top_k: '8' });
+      if (filterScope !== 'ALL') qs.set('process_scope', filterScope);
+      if (askProductId) qs.set('product_id', askProductId);
+      const hits = await apiFetch<KnowledgeEntryItem[]>(`/api/kb/search?${qs.toString()}`);
+      setSearchHits(hits);
+    } catch (err) {
+      toast.error((err as Error).message);
+    }
   };
 
   const handleUploadDocument = async (e: React.FormEvent) => {
@@ -312,20 +377,20 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
 
       if (res.entry.source_type === 'RD_EXPERIMENT') {
         openRndSideBySideReview(res.entry);
-        setToast(
+        toast.info(
           `Đã bóc tách báo cáo R&D "${res.entry.title}" ở trạng thái Chờ duyệt. Vui lòng đối chiếu song song 2 mục Thử sai & Giải pháp chốt để duyệt Sẵn sàng!`,
         );
       } else if (res.chunks_created > 0) {
-        setToast(
+        toast.success(
           `Đã nạp sách/tài liệu dài "${res.entry.title}" và chia thành ${res.chunks_created} phân đoạn giữ nguyên bảng biểu!`,
         );
       } else {
-        setToast(
+        toast.success(
           `Đã nạp tài liệu "${res.entry.title}" (${formatKbSyncStatus(res.sync_status)}) vào Kho Tri Thức!`,
         );
       }
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     } finally {
       setUploading(false);
     }
@@ -354,13 +419,13 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
       });
       setReviewEntry(null);
       await loadAll();
-      setToast(
+      toast.success(
         approveReady
           ? 'Đã duyệt đối chiếu song song Báo cáo R&D → chuyển trạng thái Sẵn sàng cho phép tra cứu AI!'
           : 'Đã lưu bản nháp đối chiếu Báo cáo R&D (vẫn giữ trạng thái Chờ duyệt).',
       );
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
@@ -373,25 +438,33 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
       });
       setEditingEntry(null);
       await loadAll();
-      setToast('Đã lưu chỉnh sửa nội dung & cập nhật lại vector 1536 chiều!');
+      toast.success('Đã lưu chỉnh sửa nội dung & cập nhật lại vector 1536 chiều!');
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
-  const handleMarkObsolete = async (id: number) => {
-    if (!window.confirm('Xác nhận ngừng hiệu lực tài liệu này khỏi kết quả tra cứu AI?')) return;
+  const handleMarkObsolete = (id: number) => {
+    setPendingObsoleteId(id);
+  };
+
+  const executeMarkObsolete = async () => {
+    if (pendingObsoleteId === null) return;
+    setMarkingObsolete(true);
     try {
-      await apiFetch(`/api/kb/entries/${id}`, {
+      await apiFetch(`/api/kb/entries/${pendingObsoleteId}`, {
         method: 'PUT',
         body: JSON.stringify({ sync_status: 'OBSOLETE' }),
       });
+      setPendingObsoleteId(null);
       await loadAll();
-      setToast(
+      toast.success(
         'Đã chuyển sang trạng thái Hết hiệu lực — tài liệu cũ tự động ẩn khỏi kết quả tra cứu AI!',
       );
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
+    } finally {
+      setMarkingObsolete(false);
     }
   };
 
@@ -423,9 +496,9 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
       setLessonFailed('');
       setKbCreateMode(null);
       await loadAll();
-      setToast('Đã lưu Thẻ Kinh Nghiệm Thực Chiến vào Kho Tri Thức (Tầng ưu tiên 4)!');
+      toast.success('Đã lưu Thẻ Kinh Nghiệm Thực Chiến vào Kho Tri Thức (Tầng ưu tiên 4)!');
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
@@ -442,11 +515,11 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
         }),
       });
       await loadAll();
-      setToast(
+      toast.success(
         'Đã cập nhật Hồ sơ Nền Nhà máy VICO (Tầng 1 — đính kèm tự động vào mọi phiên tư vấn AI)!',
       );
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
@@ -480,9 +553,9 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
       setOntChecks('');
       setShowCreateOntForm(false);
       await loadAll();
-      setToast('Đã lưu Luật Từ Điển & Ma Trận Ontology Ngành Đúc!');
+      toast.success('Đã lưu Luật Từ Điển & Ma Trận Ontology Ngành Đúc!');
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
@@ -507,27 +580,32 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
       setCfgGeminiKey('');
       setGovFormMode(null);
       await loadAll();
-      setToast(
+      toast.success(
         'Đã lưu cấu hình AI & Trần ngân sách hàng tháng! Bấm "Tạo lại Vector đồng bộ" nếu bạn vừa đổi model nhúng.',
       );
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
-  const handleReindexVectors = async () => {
+  const handleReindexVectors = () => {
+    setConfirmReindexOpen(true);
+  };
+
+  const executeReindexVectors = async () => {
     setReindexing(true);
     try {
       const res = await apiFetch<{
         reindexed_count: number;
         active_embedding_model: string;
       }>('/api/kb/reindex', { method: 'POST' });
+      setConfirmReindexOpen(false);
       await loadAll();
-      setToast(
+      toast.success(
         `Đã tái tạo đồng bộ ${res.reindexed_count} vector sang không gian "${res.active_embedding_model}" (chống trộn lẫn vector cũ/mới)!`,
       );
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     } finally {
       setReindexing(false);
     }
@@ -539,8 +617,11 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
     try {
       const res = await apiFetch<KbEvalRunResult>('/api/kb/eval-run', { method: 'POST' });
       setEvalResult(res);
+      toast.success(
+        `Hoàn tất kiểm chuẩn Hit@5: đạt ${res.passed_cases}/${res.total_cases} câu hỏi.`,
+      );
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     } finally {
       setRunningEval(false);
     }
@@ -566,9 +647,9 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
       setNewEvalKeywords('');
       setGovFormMode(null);
       await loadAll();
-      setToast('Đã thêm câu hỏi vào Bộ Kiểm Chuẩn Kho Tri Thức (Golden Test Set)!');
+      toast.success('Đã thêm câu hỏi vào Bộ Kiểm Chuẩn Kho Tri Thức (Golden Test Set)!');
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
@@ -705,22 +786,6 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
 
   return (
     <div className="space-y-4">
-      {toast && (
-        <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 px-4 py-3 rounded-xl flex items-center justify-between text-xs font-semibold">
-          <span className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            {toast}
-          </span>
-          <button
-            type="button"
-            onClick={() => setToast(null)}
-            className="underline ml-3 shrink-0 text-emerald-800"
-          >
-            Đóng
-          </button>
-        </div>
-      )}
-
       {/* HEADER & UNDERLINE TABS ĐỒNG BỘ KPH VÀ HĐKP */}
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -734,7 +799,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
           </span>
         </div>
 
-        <div className="flex items-center gap-6 border-b border-[#EAECF0] overflow-x-auto no-scrollbar">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-1 border-b border-[#EAECF0]">
           <button
             type="button"
             onClick={() => {
@@ -952,7 +1017,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
           ) : (
             /* MAIN VIEW: DASHBOARD 5 THẺ + FORM COLLAPSIBLE + FILTER/AI BAR + TABLE */
             <>
-              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
                 <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
                   <div className="text-[11px] font-bold text-slate-600 flex items-center gap-1">
                     <BookOpen className="w-3.5 h-3.5 text-[#4F46E5]" /> Tổng mục Tri thức
@@ -1001,7 +1066,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                   </div>
                 </div>
 
-                <div className="bg-emerald-50/70 rounded-xl border border-emerald-200 p-4 shadow-xs col-span-2 lg:col-span-1">
+                <div className="bg-emerald-50/70 rounded-xl border border-emerald-200 p-4 shadow-xs col-span-2 sm:col-span-2 lg:col-span-1">
                   <div className="text-[11px] font-bold text-emerald-800 flex items-center gap-1">
                     <CheckCircle2 className="w-3.5 h-3.5" /> Sẵn sàng tra cứu AI
                   </div>
@@ -1018,7 +1083,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
               {canManageKb && kbCreateMode === 'upload' && (
                 <form
                   onSubmit={handleUploadDocument}
-                  className="bg-white rounded-xl border-2 border-[#4F46E5] shadow-md p-5 space-y-3.5"
+                  className="bg-white rounded-xl border-2 border-[#4F46E5] shadow-md p-3.5 sm:p-5 space-y-3.5"
                 >
                   <div className="flex items-center justify-between">
                     <div>
@@ -1136,18 +1201,18 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-end gap-2 pt-1">
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
                     <button
                       type="button"
                       onClick={() => setKbCreateMode(null)}
-                      className="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50"
+                      className="min-h-[44px] md:min-h-0 px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50"
                     >
                       Hủy
                     </button>
                     <button
                       type="submit"
                       disabled={uploading || !uploadFile}
-                      className="bg-[#4F46E5] hover:bg-[#4338CA] disabled:opacity-50 text-white font-semibold px-4 py-1.5 rounded-lg"
+                      className="min-h-[44px] md:min-h-0 bg-[#4F46E5] hover:bg-[#4338CA] disabled:opacity-50 text-white font-semibold px-4 py-1.5 rounded-lg"
                     >
                       {uploading ? 'Đang bóc tách & băm vector...' : 'Tải lên & Nạp Kho Tri Thức'}
                     </button>
@@ -1350,7 +1415,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                         <select
                           value={askProductId}
                           onChange={(e) => setAskProductId(e.target.value)}
-                          className="border border-slate-300 rounded-lg px-2.5 py-1.5 font-medium bg-white text-slate-900 max-w-[180px]"
+                          className="border border-slate-300 rounded-lg px-2.5 py-2 md:py-1.5 font-medium bg-white text-slate-900 w-full sm:w-auto sm:max-w-[180px]"
                         >
                           <option value="">Tất cả sản phẩm</option>
                           {products.map((p) => (
@@ -1367,7 +1432,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                         type="button"
                         disabled={refreshing}
                         onClick={() => loadAll().catch(console.error)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
+                        className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
                       >
                         <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
                         Làm mới
@@ -1378,7 +1443,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                           type="button"
                           disabled={refreshing}
                           onClick={handleSyncDrive}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
+                          className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
                         >
                           <RefreshCw className="w-3.5 h-3.5 text-[#4F46E5]" />
                           Đồng bộ Drive
@@ -1389,13 +1454,13 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                         <button
                           type="button"
                           onClick={() => setShowKbColMenu((prev) => !prev)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
+                          className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
                         >
                           <Columns3 className="w-3.5 h-3.5 text-[#4F46E5]" />
                           Trường dữ liệu
                         </button>
                         {showKbColMenu && (
-                          <div className="absolute right-0 mt-1.5 w-48 bg-white rounded-xl border border-slate-200 shadow-xl p-2.5 z-30 space-y-1">
+                          <div className="absolute left-0 md:left-auto md:right-0 mt-1.5 w-44 md:w-48 bg-white rounded-xl border border-slate-200 shadow-xl p-2.5 z-30 space-y-1">
                             <div className="font-bold text-slate-800 px-1.5 pb-1 border-b border-slate-100">
                               Hiển thị cột
                             </div>
@@ -1428,7 +1493,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                             onClick={() =>
                               setKbCreateMode((prev) => (prev === 'lesson' ? null : 'lesson'))
                             }
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#C7D2FE] bg-[#EEF2FF] hover:bg-indigo-100 text-[#4338CA] font-semibold transition"
+                            className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#C7D2FE] bg-[#EEF2FF] hover:bg-indigo-100 text-[#4338CA] font-semibold transition"
                           >
                             <Plus className="w-3.5 h-3.5" />
                             Ghi thẻ bài học
@@ -1438,7 +1503,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                             onClick={() =>
                               setKbCreateMode((prev) => (prev === 'upload' ? null : 'upload'))
                             }
-                            className="bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 shadow-2xs transition"
+                            className="min-h-[44px] md:min-h-0 bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 shadow-2xs transition"
                           >
                             <FileUp className="w-3.5 h-3.5" />
                             Nạp tài liệu
@@ -1453,19 +1518,19 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                     onSubmit={handleHybridSearch}
                     className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100"
                   >
-                    <div className="relative flex-1 min-w-[260px]">
-                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2" />
+                    <div className="relative flex-1 min-w-0 sm:min-w-[260px]">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-[15px] md:top-2" />
                       <input
                         value={searchQ}
                         onChange={(e) => setSearchQ(e.target.value)}
                         placeholder="Nhập từ khóa tra cứu tài liệu (VD: tụt áp đáy thùng, rỗ khí dưới da SCW480, cháy cát góc R)..."
-                        className="w-full border border-slate-300 rounded-lg pl-8 pr-3 py-1.5 bg-slate-50/60 focus:bg-white"
+                        className="w-full border border-slate-300 rounded-lg pl-8 pr-3 py-2 md:py-1.5 bg-slate-50/60 focus:bg-white"
                       />
                     </div>
 
                     <button
                       type="submit"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-800"
+                      className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-800"
                     >
                       <Search className="w-3.5 h-3.5 text-[#4F46E5]" />
                       Tìm lai (Vector)
@@ -1482,7 +1547,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                           setSearchQ('');
                           setSearchHits(null);
                         }}
-                        className="font-semibold text-[#4F46E5] hover:underline px-1"
+                        className="min-h-[44px] md:min-h-0 font-semibold text-[#4F46E5] hover:underline px-2"
                       >
                         Xóa lọc
                       </button>
@@ -1491,6 +1556,136 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                 </div>
 
                 {/* BẢNG DANH SÁCH TRI THỨC CHUẨN ENTERPRISE */}
+                {isMobile ? (
+                  <div className="p-3 space-y-3">
+                    {displayedKb.length === 0 ? (
+                      <div className="py-10 text-center text-slate-400">
+                        Không có mục tri thức nào khớp bộ lọc hiện tại.
+                      </div>
+                    ) : (
+                      displayedKb.map((item) => {
+                        const linkedProd = item.product_id
+                          ? productById.get(item.product_id)
+                          : null;
+                        const prodCode = item.product_code || linkedProd?.code;
+                        return (
+                          <div
+                            key={item.id}
+                            className="rounded-xl border border-slate-200 p-3.5 bg-white space-y-2.5 text-xs shadow-2xs"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-mono font-bold text-[#4F46E5]">
+                                {item.doc_code || `#${item.id}`}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                                  item.sync_status === 'OBSOLETE'
+                                    ? 'bg-rose-100 text-rose-800'
+                                    : item.sync_status === 'NEEDS_REVIEW'
+                                      ? 'bg-amber-100 text-amber-900'
+                                      : 'bg-emerald-100 text-emerald-800'
+                                }`}
+                              >
+                                {formatKbSyncStatus(item.sync_status)}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold text-[11px]">
+                                {item.authority_rank_label || formatKbSourceType(item.source_type)}
+                              </span>
+                              {item.is_restricted && (
+                                <span className="px-1.5 py-0.5 rounded bg-purple-50 text-purple-800 font-semibold text-[10px]">
+                                  Nội bộ
+                                </span>
+                              )}
+                              <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-800 font-medium text-[11px]">
+                                {formatProcessScope(item.process_scope)}
+                              </span>
+                              <span className="font-mono font-semibold text-slate-700 text-[11px]">
+                                {prodCode || 'Dùng chung'}
+                              </span>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => setViewingEntry(item)}
+                              className="vico-hit font-bold text-sm text-slate-900 hover:text-[#4F46E5] text-left whitespace-normal break-words leading-snug block w-full"
+                            >
+                              {item.title}
+                              {item.page_label && (
+                                <span className="ml-1.5 px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] align-middle">
+                                  {item.page_label}
+                                </span>
+                              )}
+                              {item.score != null && (
+                                <span className="ml-1.5 font-mono text-[11px] font-semibold text-emerald-700">
+                                  ({item.score.toFixed(2)})
+                                </span>
+                              )}
+                            </button>
+
+                            <div className="text-slate-600 whitespace-normal break-words leading-snug bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                              {item.raw_text}
+                            </div>
+
+                            {item.embedding_model && (
+                              <div className="font-mono text-[11px] text-slate-500 whitespace-normal break-words leading-snug">
+                                Vector: {item.embedding_model}
+                              </div>
+                            )}
+
+                            <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
+                              <button
+                                type="button"
+                                onClick={() => setViewingEntry(item)}
+                                className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1 font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-lg transition"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                Xem
+                              </button>
+                              {canManageKb && (
+                                <>
+                                  {item.source_type === 'RD_EXPERIMENT' ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => openRndSideBySideReview(item)}
+                                      className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1 font-semibold text-amber-900 bg-amber-100 hover:bg-amber-200 px-3 py-1.5 rounded-lg transition"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5" />
+                                      Duyệt R&amp;D
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingEntry(item);
+                                        setEditRawText(item.raw_text);
+                                      }}
+                                      className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1 font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-3 py-1.5 rounded-lg transition"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5" />
+                                      Sửa
+                                    </button>
+                                  )}
+                                  {item.sync_status !== 'OBSOLETE' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleMarkObsolete(item.id)}
+                                      className="min-h-[44px] font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 px-3 py-1.5 rounded-lg transition"
+                                    >
+                                      Ngừng HL
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs border-collapse">
                     <thead>
@@ -1519,7 +1714,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                             Trạng thái
                           </th>
                         )}
-                        <th className="py-2.5 px-3.5 font-semibold text-right whitespace-nowrap sticky right-0 bg-slate-100">
+                        <th className="py-2.5 px-3.5 font-semibold text-right whitespace-nowrap sticky right-0 z-20 bg-slate-100 dark:bg-[#1E2430] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                           Thao tác
                         </th>
                       </tr>
@@ -1560,14 +1755,14 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                               </td>
 
                               <td
-                                className="py-2.5 px-3.5 max-w-[280px] whitespace-nowrap"
+                                className="py-2.5 px-3.5 min-w-[200px] whitespace-normal break-words leading-snug"
                                 title={item.title}
                               >
-                                <div className="inline-flex items-center gap-1.5 max-w-full">
+                                <div className="inline-flex flex-wrap items-center gap-1.5 max-w-full">
                                   <button
                                     type="button"
                                     onClick={() => setViewingEntry(item)}
-                                    className="font-bold text-slate-900 hover:text-[#4F46E5] text-left truncate max-w-[220px]"
+                                    className="vico-hit font-bold text-slate-900 hover:text-[#4F46E5] text-left whitespace-normal break-words leading-snug"
                                   >
                                     {item.title}
                                   </button>
@@ -1585,7 +1780,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                               </td>
 
                               <td
-                                className="py-2.5 px-3.5 text-slate-500 max-w-xs truncate whitespace-nowrap"
+                                className="py-2.5 px-3.5 text-slate-500 min-w-[200px] max-w-[360px] whitespace-normal break-words leading-snug"
                                 title={item.raw_text}
                               >
                                 {item.raw_text}
@@ -1600,13 +1795,13 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                               )}
 
                               {visibleKbCols.product && (
-                                <td className="py-2.5 px-3.5 whitespace-nowrap font-mono font-semibold text-slate-700">
+                                <td className="py-2.5 px-3.5 whitespace-normal break-words leading-snug font-mono font-semibold text-slate-700">
                                   {prodCode || 'Dùng chung'}
                                 </td>
                               )}
 
                               {visibleKbCols.vector && (
-                                <td className="py-2.5 px-3.5 whitespace-nowrap font-mono text-[11px] text-slate-500">
+                                <td className="py-2.5 px-3.5 whitespace-normal break-words leading-snug font-mono text-[11px] text-slate-500">
                                   {item.embedding_model || '—'}
                                 </td>
                               )}
@@ -1627,7 +1822,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                                 </td>
                               )}
 
-                              <td className="py-2.5 px-3.5 text-right whitespace-nowrap sticky right-0 bg-white/95">
+                              <td className="py-2.5 px-3.5 text-right whitespace-nowrap sticky right-0 z-10 bg-white dark:bg-[#161B26] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                                 <div className="inline-flex items-center gap-1.5">
                                   <button
                                     type="button"
@@ -1683,17 +1878,18 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                     </tbody>
                   </table>
                 </div>
+                )}
               </div>
             </>
           )}
 
           {/* MODAL XEM CHI TIẾT MỤC TRI THỨC */}
           {viewingEntry && (
-            <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-              <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-3xl max-h-[85vh] flex flex-col overflow-hidden text-xs">
-                <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-                  <div>
-                    <div className="flex items-center gap-2 text-[11px] text-slate-500">
+            <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-3 sm:p-4">
+              <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-3xl max-h-[92dvh] flex flex-col overflow-hidden text-xs">
+                <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex items-start justify-between gap-2 bg-slate-50 shrink-0">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
                       <span className="font-semibold text-[#4F46E5]">
                         {formatKbSourceType(viewingEntry.source_type)}
                       </span>
@@ -1702,24 +1898,26 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                       <span>·</span>
                       <span>{formatKbSyncStatus(viewingEntry.sync_status)}</span>
                     </div>
-                    <h4 className="font-bold text-slate-900 text-sm mt-0.5">
+                    <h4 className="font-bold text-slate-900 text-sm mt-0.5 whitespace-normal break-words leading-snug">
                       {viewingEntry.title}
                     </h4>
                   </div>
                   <button
                     type="button"
                     onClick={() => setViewingEntry(null)}
-                    className="text-slate-400 hover:text-slate-700 p-1 rounded"
+                    title="Đóng"
+                    aria-label="Đóng hộp thoại"
+                    className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:h-8 sm:w-8 text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 rounded-lg inline-flex items-center justify-center shrink-0"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
-                <div className="p-5 overflow-y-auto flex-1">
-                  <pre className="whitespace-pre-wrap font-sans text-slate-800 leading-relaxed bg-slate-50 border border-slate-200 rounded-lg p-4">
+                <div className="p-4 sm:p-5 overflow-y-auto flex-1">
+                  <pre className="whitespace-pre-wrap break-words font-sans text-slate-800 leading-relaxed bg-slate-50 border border-slate-200 rounded-lg p-3.5 sm:p-4">
                     {viewingEntry.raw_text}
                   </pre>
                 </div>
-                <div className="px-5 py-3 border-t border-slate-200 flex items-center justify-end gap-2 bg-slate-50">
+                <div className="px-4 sm:px-5 py-3 border-t border-slate-200 flex flex-wrap items-center justify-end gap-2 bg-slate-50 shrink-0">
                   {canManageKb && (
                     <button
                       type="button"
@@ -1733,7 +1931,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                           setEditRawText(target.raw_text);
                         }
                       }}
-                      className="px-3.5 py-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold"
+                      className="min-h-[44px] md:min-h-0 px-3.5 py-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold"
                     >
                       Chỉnh sửa / Duyệt
                     </button>
@@ -1741,7 +1939,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                   <button
                     type="button"
                     onClick={() => setViewingEntry(null)}
-                    className="px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
+                    className="min-h-[44px] md:min-h-0 px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
                   >
                     Đóng
                   </button>
@@ -1752,39 +1950,41 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
 
           {/* MODAL SỬA NHANH NỘI DUNG OCR CHO TÀI LIỆU THƯỜNG */}
           {editingEntry && (
-            <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-              <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-2xl overflow-hidden text-xs">
-                <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-                  <h4 className="font-bold text-slate-900 text-sm">
+            <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-3 sm:p-4">
+              <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-2xl max-h-[92dvh] flex flex-col overflow-hidden text-xs">
+                <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex items-start justify-between gap-2 bg-slate-50 shrink-0">
+                  <h4 className="font-bold text-slate-900 text-sm whitespace-normal break-words leading-snug">
                     Sửa nội dung trích xuất: {editingEntry.title}
                   </h4>
                   <button
                     type="button"
                     onClick={() => setEditingEntry(null)}
-                    className="text-slate-400 hover:text-slate-700 p-1 rounded"
+                    title="Đóng"
+                    aria-label="Đóng hộp thoại"
+                    className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:h-8 sm:w-8 text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 rounded-lg inline-flex items-center justify-center shrink-0"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
-                <div className="p-5 space-y-3">
+                <div className="p-4 sm:p-5 space-y-3 overflow-y-auto">
                   <textarea
                     rows={12}
                     value={editRawText}
                     onChange={(e) => setEditRawText(e.target.value)}
                     className="w-full bg-white border border-slate-300 rounded-lg p-3 font-mono text-xs leading-relaxed"
                   />
-                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
                     <button
                       type="button"
                       onClick={() => setEditingEntry(null)}
-                      className="px-3.5 py-1.5 rounded-lg border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50"
+                      className="min-h-[44px] md:min-h-0 px-3.5 py-1.5 rounded-lg border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50"
                     >
                       Hủy
                     </button>
                     <button
                       type="button"
                       onClick={handleSaveOcrEdit}
-                      className="px-4 py-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold"
+                      className="min-h-[44px] md:min-h-0 px-4 py-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold"
                     >
                       Lưu &amp; Duyệt sử dụng
                     </button>
@@ -1916,7 +2116,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
           ) : (
             /* MAIN VIEW: 5 THẺ DASHBOARD + FORM COLLAPSIBLE + BỘ LỌC + BẢNG ONTOLOGY */
             <>
-              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
                 <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
                   <div className="text-[11px] font-bold text-slate-600 flex items-center gap-1">
                     <Layers className="w-3.5 h-3.5 text-[#4F46E5]" /> Tổng luật Ontology
@@ -1976,7 +2176,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                   <div className="text-2xl font-extrabold text-emerald-700 mt-1 tabular-nums">
                     4 phân mục
                   </div>
-                  <div className="text-[11px] text-emerald-800/80 mt-0.5 truncate">
+                  <div className="text-[11px] text-emerald-800/80 mt-0.5 whitespace-normal break-words leading-snug">
                     Nhấn để mở &amp; cập nhật năng lực thiết bị →
                   </div>
                 </button>
@@ -2149,17 +2349,17 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                       </select>
                     </div>
 
-                    <div>
+                    <div className="w-full sm:w-auto">
                       <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                         Tìm kiếm nhanh
                       </label>
                       <div className="relative">
-                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-[15px] md:top-2" />
                         <input
                           value={ontSearch}
                           onChange={(e) => setOntSearch(e.target.value)}
                           placeholder="Mã chuẩn, từ lóng xưởng, thông số..."
-                          className="border border-slate-300 rounded-lg pl-8 pr-2.5 py-1.5 bg-white w-60"
+                          className="border border-slate-300 rounded-lg pl-8 pr-2.5 py-2 md:py-1.5 bg-white w-full sm:w-60"
                         />
                       </div>
                     </div>
@@ -2174,7 +2374,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                           setOntFilterClass('');
                           setOntSearch('');
                         }}
-                        className="font-semibold text-[#4F46E5] hover:underline py-1.5"
+                        className="min-h-[44px] md:min-h-0 font-semibold text-[#4F46E5] hover:underline py-1.5 px-1"
                       >
                         Xóa lọc
                       </button>
@@ -2186,7 +2386,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                       type="button"
                       disabled={refreshing}
                       onClick={() => loadAll().catch(console.error)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
+                      className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
                       Làm mới
@@ -2195,7 +2395,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                     <button
                       type="button"
                       onClick={() => setOntologySubView('plant_profile')}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#C7D2FE] bg-[#EEF2FF] hover:bg-indigo-100 text-[#4338CA] font-semibold transition"
+                      className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#C7D2FE] bg-[#EEF2FF] hover:bg-indigo-100 text-[#4338CA] font-semibold transition"
                     >
                       <Building2 className="w-3.5 h-3.5" />
                       Hồ sơ Nền Nhà máy (Tầng 1)
@@ -2205,7 +2405,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                       <button
                         type="button"
                         onClick={() => setShowCreateOntForm((prev) => !prev)}
-                        className="bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 shadow-2xs transition"
+                        className="min-h-[44px] md:min-h-0 bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 shadow-2xs transition"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         Thêm luật Ontology
@@ -2214,6 +2414,53 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                   </div>
                 </div>
 
+                {isMobile ? (
+                  <div className="p-3 space-y-3">
+                    {filteredOntologyRules.length === 0 ? (
+                      <div className="py-10 text-center text-slate-400">
+                        Không có luật Ontology nào khớp bộ lọc.
+                      </div>
+                    ) : (
+                      filteredOntologyRules.map((r) => {
+                        const synStr = r.shop_synonyms_json.join(', ');
+                        const paramStr = r.linked_process_params_json.join(', ');
+                        return (
+                          <div
+                            key={r.id}
+                            className="rounded-xl border border-slate-200 p-3.5 bg-white space-y-2 text-xs shadow-2xs"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-mono font-bold text-[#4F46E5]">
+                                {r.concept_code}
+                              </span>
+                              <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-800 font-medium text-[11px]">
+                                {formatProcessScope(r.process_scope)}
+                              </span>
+                            </div>
+                            <div className="font-bold text-sm text-slate-900 whitespace-normal break-words leading-snug">
+                              {r.canonical_name}
+                            </div>
+                            <div className="font-mono text-[11px] text-slate-600 whitespace-normal break-words leading-snug">
+                              Nhóm bản chất: {r.metallurgical_class}
+                            </div>
+                            <div className="text-amber-900 font-medium whitespace-normal break-words leading-snug">
+                              <span className="text-slate-500 font-normal">Từ lóng xưởng: </span>
+                              {synStr || '—'}
+                            </div>
+                            <div className="font-mono text-[11px] text-indigo-800 whitespace-normal break-words leading-snug">
+                              <span className="font-sans text-slate-500">Thông số liên đới: </span>
+                              {paramStr || '—'}
+                            </div>
+                            <div className="text-slate-600 whitespace-normal break-words leading-snug bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                              <span className="font-semibold text-slate-500">Kiểm tra thực địa: </span>
+                              {r.recommended_checks_markdown || '—'}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs border-collapse">
                     <thead>
@@ -2254,7 +2501,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                                 {r.concept_code}
                               </td>
                               <td
-                                className="py-2.5 px-3.5 font-semibold text-slate-900 max-w-[200px] truncate whitespace-nowrap"
+                                className="py-2.5 px-3.5 font-semibold text-slate-900 min-w-[160px] whitespace-normal break-words leading-snug"
                                 title={r.canonical_name}
                               >
                                 {r.canonical_name}
@@ -2264,23 +2511,23 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                                   {formatProcessScope(r.process_scope)}
                                 </span>
                               </td>
-                              <td className="py-2.5 px-3.5 font-mono text-[11px] text-slate-700 whitespace-nowrap">
+                              <td className="py-2.5 px-3.5 font-mono text-[11px] text-slate-700 whitespace-normal break-words leading-snug">
                                 {r.metallurgical_class}
                               </td>
                               <td
-                                className="py-2.5 px-3.5 text-amber-900 font-medium max-w-xs truncate whitespace-nowrap"
+                                className="py-2.5 px-3.5 text-amber-900 font-medium min-w-[160px] whitespace-normal break-words leading-snug"
                                 title={synStr || undefined}
                               >
                                 {synStr || '—'}
                               </td>
                               <td
-                                className="py-2.5 px-3.5 font-mono text-[11px] text-indigo-800 max-w-[220px] truncate whitespace-nowrap"
+                                className="py-2.5 px-3.5 font-mono text-[11px] text-indigo-800 min-w-[160px] whitespace-normal break-words leading-snug"
                                 title={paramStr || undefined}
                               >
                                 {paramStr || '—'}
                               </td>
                               <td
-                                className="py-2.5 px-3.5 text-slate-600 max-w-xs truncate whitespace-nowrap"
+                                className="py-2.5 px-3.5 text-slate-600 min-w-[200px] whitespace-normal break-words leading-snug"
                                 title={r.recommended_checks_markdown || undefined}
                               >
                                 {r.recommended_checks_markdown || '—'}
@@ -2292,6 +2539,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                     </tbody>
                   </table>
                 </div>
+                )}
               </div>
             </>
           )}
@@ -2341,7 +2589,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
               <div className="text-[11px] font-bold text-slate-800 flex items-center gap-1">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" /> Chế độ Cost Guard
               </div>
-              <div className="text-lg font-extrabold text-slate-900 mt-1.5 truncate">
+              <div className="text-lg font-extrabold text-slate-900 mt-1.5 whitespace-normal break-words leading-snug">
                 {formatBudgetTier(aiConfig.budget_tier)}
               </div>
               <div className="text-[11px] text-slate-600 mt-0.5 tabular-nums">
@@ -2353,7 +2601,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
               <div className="text-[11px] font-bold text-indigo-900 flex items-center gap-1">
                 <Cpu className="w-3.5 h-3.5" /> Không gian Vector
               </div>
-              <div className="text-sm font-mono font-extrabold text-indigo-700 mt-2 truncate">
+              <div className="text-sm font-mono font-extrabold text-indigo-700 mt-2 whitespace-normal break-words leading-snug">
                 {aiConfig.active_embedding_model_tag}
               </div>
               <div className="text-[11px] text-indigo-800/80 mt-1">
@@ -2392,7 +2640,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
           {govFormMode === 'config' && (
             <form
               onSubmit={handleSaveAiConfig}
-              className="bg-white rounded-xl border-2 border-[#4F46E5] shadow-md p-5 space-y-3.5"
+              className="bg-white rounded-xl border-2 border-[#4F46E5] shadow-md p-3.5 sm:p-5 space-y-3.5"
             >
               <div className="flex items-center justify-between">
                 <div>
@@ -2444,7 +2692,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                   <label className="block font-semibold text-slate-700 mb-1">
                     Ngưỡng Cảnh báo / Ép Flash / Trần cứng (USD)
                   </label>
-                  <div className="grid grid-cols-3 gap-1.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
                     <input
                       type="number"
                       disabled={!canManageAiConfig}
@@ -2493,18 +2741,18 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-1">
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => setGovFormMode(null)}
-                  className="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50"
+                  className="min-h-[44px] md:min-h-0 px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50"
                 >
                   Đóng
                 </button>
                 {canManageAiConfig && (
                   <button
                     type="submit"
-                    className="bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold px-4 py-1.5 rounded-lg"
+                    className="min-h-[44px] md:min-h-0 bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold px-4 py-1.5 rounded-lg"
                   >
                     Lưu Cấu Hình AI &amp; Hạn Mức Ngân Sách
                   </button>
@@ -2638,7 +2886,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                     Tìm kiếm nhanh
                   </label>
                   <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-[15px] md:top-2" />
                     <input
                       value={govSearch}
                       onChange={(e) => setGovSearch(e.target.value)}
@@ -2671,7 +2919,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                   type="button"
                   disabled={refreshing}
                   onClick={() => loadAll().catch(console.error)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
+                  className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
                   Làm mới
@@ -2682,7 +2930,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                     type="button"
                     disabled={reindexing}
                     onClick={handleReindexVectors}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 font-semibold text-slate-700"
+                    className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 font-semibold text-slate-700"
                   >
                     <RefreshCw
                       className={`w-3.5 h-3.5 text-[#4F46E5] ${reindexing ? 'animate-spin' : ''}`}
@@ -2696,21 +2944,23 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                   onClick={() =>
                     setGovFormMode((prev) => (prev === 'config' ? null : 'config'))
                   }
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
+                  className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
                 >
                   <Settings className="w-3.5 h-3.5 text-[#4F46E5]" />
                   Cấu hình API &amp; Ngân sách
                 </button>
 
-                <button
-                  type="button"
-                  disabled={runningEval}
-                  onClick={handleRunGoldenEval}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 font-semibold text-emerald-800"
-                >
-                  <Play className="w-3.5 h-3.5" />
-                  {runningEval ? 'Đang chấm Hit@5...' : 'Chạy Kiểm Chuẩn (Hit@5)'}
-                </button>
+                {canManageKb && (
+                  <button
+                    type="button"
+                    disabled={runningEval}
+                    onClick={handleRunGoldenEval}
+                    className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 font-semibold text-emerald-800"
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    {runningEval ? 'Đang chấm Hit@5...' : 'Chạy Kiểm Chuẩn (Hit@5)'}
+                  </button>
+                )}
 
                 {canManageKb && (
                   <button
@@ -2718,7 +2968,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                     onClick={() =>
                       setGovFormMode((prev) => (prev === 'eval_case' ? null : 'eval_case'))
                     }
-                    className="bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 shadow-2xs transition"
+                    className="min-h-[44px] md:min-h-0 bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 shadow-2xs transition"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     Thêm câu hỏi
@@ -2728,6 +2978,62 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
             </div>
 
             {govSubView === 'eval' ? (
+              isMobile ? (
+                <div className="p-3 space-y-2.5">
+                  {filteredEvalCases.length === 0 ? (
+                    <div className="py-10 text-center text-slate-400">
+                      Chưa có câu hỏi kiểm chuẩn nào khớp bộ lọc.
+                    </div>
+                  ) : (
+                    filteredEvalCases.map((c) => {
+                      const detail = evalDetailById.get(c.id);
+                      const kwStr = (c.expected_keywords_json || []).join(', ');
+                      const hitSummary = detail
+                        ? detail.matched_title ||
+                          `Chưa khớp (Top: ${detail.top_hit_titles.join(' | ')})`
+                        : '—';
+                      return (
+                        <div
+                          key={c.id}
+                          className="rounded-xl border border-slate-200 p-3.5 bg-white space-y-2 text-xs shadow-2xs"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono font-bold text-[#4F46E5]">#{c.id}</span>
+                            {detail ? (
+                              <span
+                                className={`px-2 py-0.5 rounded-full font-bold text-[10.5px] ${
+                                  detail.passed
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-rose-100 text-rose-800'
+                                }`}
+                              >
+                                {detail.passed ? 'ĐẠT' : 'TRƯỢT'}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">Chưa chạy</span>
+                            )}
+                          </div>
+                          <div className="font-semibold text-slate-900 whitespace-normal break-words leading-snug">
+                            {c.question}
+                          </div>
+                          <div className="text-[11px] text-slate-600 whitespace-normal break-words leading-snug">
+                            Nguồn:{' '}
+                            {c.expected_source_type
+                              ? formatKbSourceType(c.expected_source_type)
+                              : 'Mọi loại nguồn'}
+                          </div>
+                          <div className="font-mono text-[11px] text-slate-700 whitespace-normal break-words leading-snug">
+                            Từ khóa: {kwStr || '—'}
+                          </div>
+                          <div className="text-slate-600 whitespace-normal break-words leading-snug bg-slate-50 border border-slate-200 rounded-lg p-2">
+                            Top 5: {hitSummary}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-xs border-collapse">
                   <thead>
@@ -2771,18 +3077,18 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                               #{c.id}
                             </td>
                             <td
-                              className="py-2.5 px-3.5 font-semibold text-slate-900 max-w-xs truncate whitespace-nowrap"
+                              className="py-2.5 px-3.5 font-semibold text-slate-900 min-w-[200px] whitespace-normal break-words leading-snug"
                               title={c.question}
                             >
                               {c.question}
                             </td>
-                            <td className="py-2.5 px-3.5 text-slate-600 whitespace-nowrap">
+                            <td className="py-2.5 px-3.5 text-slate-600 whitespace-normal break-words leading-snug">
                               {c.expected_source_type
                                 ? formatKbSourceType(c.expected_source_type)
                                 : 'Mọi loại nguồn'}
                             </td>
                             <td
-                              className="py-2.5 px-3.5 font-mono text-[11px] text-slate-700 max-w-[220px] truncate whitespace-nowrap"
+                              className="py-2.5 px-3.5 font-mono text-[11px] text-slate-700 min-w-[160px] whitespace-normal break-words leading-snug"
                               title={kwStr || undefined}
                             >
                               {kwStr || '—'}
@@ -2803,7 +3109,7 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                               )}
                             </td>
                             <td
-                              className="py-2.5 px-3.5 text-slate-600 max-w-xs truncate whitespace-nowrap"
+                              className="py-2.5 px-3.5 text-slate-600 min-w-[200px] whitespace-normal break-words leading-snug"
                               title={hitSummary !== '—' ? hitSummary : undefined}
                             >
                               {hitSummary}
@@ -2814,6 +3120,42 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                     )}
                   </tbody>
                 </table>
+              </div>
+              )
+            ) : isMobile ? (
+              <div className="p-3 space-y-2.5">
+                {filteredUsageLogs.length === 0 ? (
+                  <div className="py-10 text-center text-slate-400">
+                    Chưa có nhật ký khấu trừ ngân sách AI nào.
+                  </div>
+                ) : (
+                  filteredUsageLogs.map((lg) => (
+                    <div
+                      key={lg.id}
+                      className="rounded-xl border border-slate-200 p-3 bg-white space-y-1.5 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-800">
+                          {formatAiOperationType(lg.operation_type)}
+                        </span>
+                        <span className="font-mono text-[11px] text-slate-500">
+                          {new Date(lg.created_at).toLocaleString('vi-VN')}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
+                        <span className="text-[#4F46E5] font-semibold whitespace-normal break-words">
+                          {lg.model_name}
+                        </span>
+                        <span className="font-bold text-slate-900 tabular-nums">
+                          {lg.cost_usd.toFixed(5)} USD
+                        </span>
+                      </div>
+                      <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+                        Tokens (In/Out): {lg.input_tokens} / {lg.output_tokens}
+                      </div>
+                    </div>
+                  ))
+                )}
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -2844,10 +3186,10 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
                           <td className="py-2.5 px-3.5 whitespace-nowrap">
                             {new Date(lg.created_at).toLocaleString('vi-VN')}
                           </td>
-                          <td className="py-2.5 px-3.5 font-sans font-medium text-slate-800 whitespace-nowrap">
+                          <td className="py-2.5 px-3.5 font-sans font-medium text-slate-800 whitespace-normal break-words leading-snug">
                             {formatAiOperationType(lg.operation_type)}
                           </td>
-                          <td className="py-2.5 px-3.5 text-[#4F46E5] font-semibold whitespace-nowrap">
+                          <td className="py-2.5 px-3.5 text-[#4F46E5] font-semibold whitespace-normal break-words leading-snug">
                             {lg.model_name}
                           </td>
                           <td className="py-2.5 px-3.5 text-right tabular-nums whitespace-nowrap">
@@ -2866,6 +3208,38 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
           </div>
         </div>
       )}
+
+      <ConfirmReasonModal
+        open={confirmReindexOpen}
+        variant="warning"
+        showReasonInput={true}
+        reasonRequired={false}
+        loading={reindexing}
+        title="Xác nhận Tạo lại Vector đồng bộ"
+        description="Toàn bộ tài liệu trong Kho Tri Thức sẽ được tái tạo Vector theo model nhúng hiện hành để tránh trộn lẫn không gian vector cũ và mới."
+        reasonLabel="Ghi chú thực hiện (tùy chọn)"
+        confirmLabel="Tạo lại Vector đồng bộ"
+        onCancel={() => {
+          if (!reindexing) setConfirmReindexOpen(false);
+        }}
+        onConfirm={executeReindexVectors}
+      />
+
+      <ConfirmReasonModal
+        open={pendingObsoleteId !== null}
+        variant="destructive"
+        showReasonInput={true}
+        reasonRequired={false}
+        loading={markingObsolete}
+        title="Xác nhận ngừng hiệu lực tài liệu"
+        description="Tài liệu này sẽ chuyển sang trạng thái Hết hiệu lực và tự động ẩn khỏi kết quả tra cứu AI."
+        reasonLabel="Lý do ngừng hiệu lực (tùy chọn)"
+        confirmLabel="Ngừng hiệu lực"
+        onCancel={() => {
+          if (!markingObsolete) setPendingObsoleteId(null);
+        }}
+        onConfirm={executeMarkObsolete}
+      />
     </div>
   );
 };

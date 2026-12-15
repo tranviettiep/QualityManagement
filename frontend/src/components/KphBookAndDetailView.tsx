@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useBusyAction } from '../hooks/useBusyAction';
 import {
   AlertOctagon,
   ArrowLeft,
   Award,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   ClipboardCheck,
   Columns3,
   Copy,
@@ -13,6 +16,7 @@ import {
   FileText,
   FolderSearch,
   Layers,
+  MoreHorizontal,
   Pencil,
   Printer,
   RefreshCw,
@@ -41,6 +45,9 @@ import {
   formatKphSourceType,
 } from '../vnLabels';
 import { QuickDatePresetBar } from './QuickDatePresetBar';
+import { useToast } from './ui/ToastProvider';
+import { copyTextToClipboard } from '../utils/clipboard';
+import { ConfirmReasonModal } from './ui/ConfirmReasonModal';
 
 interface ColumnDef {
   key: string;
@@ -167,8 +174,15 @@ export const KphBookAndDetailView: React.FC<Props> = ({
   onJumpToProductDossier,
   onSetToast,
 }) => {
+  const { toast } = useToast();
+  const [approvingLesson, runApproveLesson] = useBusyAction();
   const canManage = Boolean(session.permissions['tech_meeting.manage']);
   const canApproveLesson = Boolean(session.permissions['tech_meeting.approve_lesson']);
+  const canCopyAiBrief =
+    canManage && Boolean(session.permissions['tech_meeting.view_complaints']);
+  // Hồ sơ đã được lãnh đạo duyệt đóng: chỉ người có quyền duyệt mới sửa, xóa được
+  const canModifyTicket = (t: DefectTicketItem) =>
+    canManage && (t.status !== 'CLOSED_EFFECTIVE' || canApproveLesson);
   const canViewDossier = Boolean(session.permissions['ai_chat.access']);
 
   const [subView, setSubView] = useState<'book' | 'detail'>(() =>
@@ -177,6 +191,26 @@ export const KphBookAndDetailView: React.FC<Props> = ({
   const [selectedTicketId, setSelectedTicketId] = useState<number | null>(focusedTicketId);
   const [loadingRefresh, setLoadingRefresh] = useState(false);
   const [printingId, setPrintingId] = useState<number | null>(null);
+  const [deletingTicket, setDeletingTicket] = useState<DefectTicketItem | null>(null);
+  const [deletingLoading, setDeletingLoading] = useState(false);
+  const [bookRowMenuId, setBookRowMenuId] = useState<number | null>(null);
+  const [detailMenuOpen, setDetailMenuOpen] = useState(false);
+  const detailMenuRef = useRef<HTMLDivElement | null>(null);
+  const [openSteps, setOpenSteps] = useState<Set<number>>(() => new Set([1]));
+  const [isMobile, setIsMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 767px)').matches
+      : false,
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const sync = () => setIsMobile(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
 
   // Bộ lọc Sổ Hồ sơ KPH
   const [filterSource, setFilterSource] = useState<string>('');
@@ -196,9 +230,27 @@ export const KphBookAndDetailView: React.FC<Props> = ({
       if (colMenuRef.current && !colMenuRef.current.contains(ev.target as Node)) {
         setColMenuOpen(false);
       }
+      if (detailMenuRef.current && !detailMenuRef.current.contains(ev.target as Node)) {
+        setDetailMenuOpen(false);
+      }
+      const targetEl = ev.target as HTMLElement | null;
+      if (!targetEl?.closest('[data-kph-row-menu]')) {
+        setBookRowMenuId(null);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        setColMenuOpen(false);
+        setDetailMenuOpen(false);
+        setBookRowMenuId(null);
+      }
     };
     document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, []);
 
   const persistVisibleCols = (nextSet: Set<string>) => {
@@ -380,6 +432,37 @@ export const KphBookAndDetailView: React.FC<Props> = ({
     selectedTicket?.closed_at,
   ]);
 
+  const selectedTicketActiveStep = selectedTicket
+    ? Math.min(Math.max(computeKphActiveStep(selectedTicket), 1), 6)
+    : 1;
+
+  useEffect(() => {
+    if (!selectedTicket) return;
+    setOpenSteps(new Set([selectedTicketActiveStep]));
+  }, [selectedTicket?.id]);
+
+  useEffect(() => {
+    if (!selectedTicket) return;
+    setOpenSteps((prev) => {
+      if (prev.has(selectedTicketActiveStep)) return prev;
+      const next = new Set(prev);
+      next.add(selectedTicketActiveStep);
+      return next;
+    });
+  }, [selectedTicketActiveStep]);
+
+  const toggleStepOpen = (stepNo: number) => {
+    setOpenSteps((prev) => {
+      const next = new Set(prev);
+      if (next.has(stepNo)) {
+        next.delete(stepNo);
+      } else {
+        next.add(stepNo);
+      }
+      return next;
+    });
+  };
+
   const openTicketDetail = (tk: DefectTicketItem) => {
     setSelectedTicketId(tk.id);
     syncTicketFormState(tk);
@@ -499,7 +582,7 @@ export const KphBookAndDetailView: React.FC<Props> = ({
         }, 350);
       };
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     } finally {
       setPrintingId(null);
     }
@@ -517,30 +600,29 @@ export const KphBookAndDetailView: React.FC<Props> = ({
       a.remove();
       URL.revokeObjectURL(url);
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
-  const handleDeleteTicket = async (ticket: DefectTicketItem) => {
-    if (
-      !window.confirm(
-        `Bạn có chắc chắn muốn xóa Hồ sơ KPH ${ticket.code} (${ticket.product.code} — ${ticket.product.name})?`,
-      )
-    ) {
-      return;
-    }
+  const handleConfirmDeleteTicket = async () => {
+    if (!deletingTicket) return;
+    setDeletingLoading(true);
     try {
-      await apiFetch(`/api/tech-meeting/tickets/${ticket.id}`, {
+      await apiFetch(`/api/tech-meeting/tickets/${deletingTicket.id}`, {
         method: 'DELETE',
       });
-      if (selectedTicketId === ticket.id) {
+      if (selectedTicketId === deletingTicket.id) {
         setSelectedTicketId(null);
         setSubView('book');
       }
+      const deletedCode = deletingTicket.code;
+      setDeletingTicket(null);
       await onReloadAll();
-      onSetToast(`Đã xóa Hồ sơ KPH ${ticket.code}.`);
+      onSetToast(`Đã xóa Hồ sơ KPH ${deletedCode}.`);
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
+    } finally {
+      setDeletingLoading(false);
     }
   };
 
@@ -608,7 +690,7 @@ export const KphBookAndDetailView: React.FC<Props> = ({
       setSubView('detail');
       onSetToast(`Đã mở Hồ sơ KPH mới ${tk.code} (${formatKphSourceType(tk.source_type)})!`);
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
@@ -641,7 +723,7 @@ export const KphBookAndDetailView: React.FC<Props> = ({
           : `Đã cập nhật thông tin Bước 1 cho ${selectedTicket.code}!`,
       );
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
@@ -651,12 +733,12 @@ export const KphBookAndDetailView: React.FC<Props> = ({
         `/api/tech-meeting/tickets/${ticket.id}/ai-brief`,
       );
       setAiBriefPreview(res.brief_markdown);
-      await navigator.clipboard?.writeText(res.brief_markdown);
+      await copyTextToClipboard(res.brief_markdown);
       onSetToast(
         `Đã copy Hồ sơ Tham vấn AI (${ticket.code}) vào bộ nhớ tạm — dán trực tiếp vào Antigravity / Claude trên máy local!`,
       );
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
@@ -682,7 +764,7 @@ export const KphBookAndDetailView: React.FC<Props> = ({
         `Đã lưu Bản Dự thảo NCCN (Bước 2) — chuyển sang Bước 3 (Phê duyệt Nguyên nhân & Biện pháp khắc phục)!`,
       );
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
@@ -715,7 +797,7 @@ export const KphBookAndDetailView: React.FC<Props> = ({
         `Đã phê duyệt Bước 3 & chuyển ${selectedTicket.code} sang Bước 4 (Triển khai HĐKP)!`,
       );
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
@@ -743,7 +825,7 @@ export const KphBookAndDetailView: React.FC<Props> = ({
             : 'Đã cập nhật trạng thái phương án!',
       );
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
@@ -773,7 +855,7 @@ export const KphBookAndDetailView: React.FC<Props> = ({
         `Đã lập Báo cáo PDF (${res.pdf_drive_ref}) & chuyển sang Bước 6 (Trình duyệt Thẻ bài học #${res.lesson_card_id})!`,
       );
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
@@ -799,7 +881,7 @@ export const KphBookAndDetailView: React.FC<Props> = ({
         `Đã phê duyệt chính thức Thẻ bài học #${res.lesson_card_id} vào Kho Tri Thức (READY) & hoàn tất 6/6 bước Hồ sơ ${selectedTicket.code}!`,
       );
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
@@ -832,7 +914,7 @@ export const KphBookAndDetailView: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setShowCreateModal(false)}
-                className="text-slate-400 hover:text-slate-700 p-1"
+                className="text-slate-400 hover:text-slate-700 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:p-1 inline-flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1011,13 +1093,13 @@ export const KphBookAndDetailView: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setShowCreateModal(false)}
-                className="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50"
+                className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50"
               >
                 Hủy
               </button>
               <button
                 type="submit"
-                className="bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold px-4 py-1.5 rounded-lg"
+                className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold px-4 py-1.5 rounded-lg"
               >
                 Tạo &amp; Mở Chi tiết Hồ sơ KPH
               </button>
@@ -1094,8 +1176,8 @@ export const KphBookAndDetailView: React.FC<Props> = ({
         {/* KHUNG BỘ LỌC + TÙY CHỈNH TRƯỜNG DỮ LIỆU + BẢNG SỔ HỒ SƠ KPH */}
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-visible">
           <div className="p-4 border-b border-slate-200 flex flex-wrap items-end justify-between gap-3">
-            <div className="flex flex-wrap items-end gap-2.5">
-              <div>
+            <div className="flex flex-wrap items-end gap-2.5 w-full lg:w-auto">
+              <div className="w-full sm:w-auto">
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                   Nguồn phát sinh
                 </label>
@@ -1103,7 +1185,7 @@ export const KphBookAndDetailView: React.FC<Props> = ({
                   aria-label="Lọc theo nguồn phát sinh"
                   value={filterSource}
                   onChange={(e) => setFilterSource(e.target.value)}
-                  className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium bg-white text-slate-900"
+                  className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium bg-white text-slate-900 w-full sm:w-auto"
                 >
                   <option value="">Tất cả nguồn</option>
                   {Object.entries(KPH_SOURCE_TYPE_LABELS).map(([k, lbl]) => (
@@ -1114,7 +1196,7 @@ export const KphBookAndDetailView: React.FC<Props> = ({
                 </select>
               </div>
 
-              <div>
+              <div className="w-full sm:w-auto">
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                   Bước triển khai
                 </label>
@@ -1122,7 +1204,7 @@ export const KphBookAndDetailView: React.FC<Props> = ({
                   aria-label="Lọc theo bước triển khai"
                   value={filterStep}
                   onChange={(e) => setFilterStep(e.target.value)}
-                  className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium bg-white text-slate-900"
+                  className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium bg-white text-slate-900 w-full sm:w-auto"
                 >
                   <option value="">Tất cả bước (1–6 &amp; Hoàn tất)</option>
                   <option value="1">Bước 1 · Mở Hồ sơ KPH</option>
@@ -1135,7 +1217,7 @@ export const KphBookAndDetailView: React.FC<Props> = ({
                 </select>
               </div>
 
-              <div>
+              <div className="w-full sm:w-auto">
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                   Phân xưởng
                 </label>
@@ -1143,7 +1225,7 @@ export const KphBookAndDetailView: React.FC<Props> = ({
                   aria-label="Lọc theo phân xưởng"
                   value={filterWorkshopId}
                   onChange={(e) => setFilterWorkshopId(e.target.value)}
-                  className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium bg-white text-slate-900"
+                  className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium bg-white text-slate-900 w-full sm:w-auto"
                 >
                   <option value="">Tất cả phân xưởng</option>
                   {allWorkshops.map((w) => (
@@ -1163,7 +1245,7 @@ export const KphBookAndDetailView: React.FC<Props> = ({
                 }}
               />
 
-              <div>
+              <div className="w-full sm:w-auto">
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                   Từ ngày mở
                 </label>
@@ -1171,11 +1253,11 @@ export const KphBookAndDetailView: React.FC<Props> = ({
                   type="date"
                   value={filterDateFrom}
                   onChange={(e) => setFilterDateFrom(e.target.value)}
-                  className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                  className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white w-full sm:w-auto"
                 />
               </div>
 
-              <div>
+              <div className="w-full sm:w-auto">
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                   Đến ngày mở
                 </label>
@@ -1183,11 +1265,11 @@ export const KphBookAndDetailView: React.FC<Props> = ({
                   type="date"
                   value={filterDateTo}
                   onChange={(e) => setFilterDateTo(e.target.value)}
-                  className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                  className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white w-full sm:w-auto"
                 />
               </div>
 
-              <div>
+              <div className="w-full sm:w-auto">
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                   Tìm kiếm nhanh
                 </label>
@@ -1198,7 +1280,7 @@ export const KphBookAndDetailView: React.FC<Props> = ({
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Mã KPH, mã SP, tên SP, khách, lỗi..."
-                    className="border border-slate-300 rounded-lg pl-8 pr-3 py-1.5 text-xs w-56 bg-white focus:outline-none focus:border-[#4F46E5]"
+                    className="border border-slate-300 rounded-lg pl-8 pr-3 py-1.5 text-xs w-full sm:w-56 bg-white focus:outline-none focus:border-[#4F46E5]"
                   />
                 </div>
               </div>
@@ -1258,7 +1340,7 @@ export const KphBookAndDetailView: React.FC<Props> = ({
                           onClick={() =>
                             persistVisibleCols(new Set(KPH_BOOK_COLUMNS.map((c) => c.key)))
                           }
-                          className="text-[#4F46E5] hover:underline font-semibold"
+                          className="vico-hit text-[#4F46E5] hover:underline font-semibold"
                         >
                           Hiện hết
                         </button>
@@ -1314,7 +1396,180 @@ export const KphBookAndDetailView: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* BẢNG SỔ HỒ SƠ KPH */}
+          {/* BẢNG SỔ HỒ SƠ KPH / THẺ MOBILE (< 768px) */}
+          {isMobile ? (
+            <div className="p-3 space-y-3">
+              {filteredTickets.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-400">
+                  Không có Hồ sơ KPH nào khớp với bộ lọc hiện tại.
+                </div>
+              ) : (
+                filteredTickets.map((t) => {
+                  const step = computeKphActiveStep(t);
+                  const latestRec = t.recommendations[t.recommendations.length - 1];
+                  const isClosed = step === 7;
+                  return (
+                    <article
+                      key={t.id}
+                      className="rounded-xl border p-3.5 space-y-2.5 text-xs"
+                      style={{
+                        backgroundColor: 'var(--vico-bg-surface)',
+                        borderColor: 'var(--vico-border)',
+                      }}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => openTicketDetail(t)}
+                            className="vico-hit font-mono font-bold text-[#4F46E5] hover:underline whitespace-nowrap"
+                          >
+                            {t.code}
+                          </button>
+                          <span className="font-mono text-[11px] text-slate-600 whitespace-nowrap tabular-nums">
+                            {formatIsoDateVn(t.created_at)}
+                          </span>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold whitespace-nowrap ${
+                            t.source_type === 'CUSTOMER_COMPLAINT'
+                              ? 'bg-rose-100 text-rose-800'
+                              : t.source_type === 'AUDIT'
+                                ? 'bg-violet-100 text-violet-800'
+                                : 'bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          {formatKphSourceType(t.source_type)}
+                        </span>
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-baseline gap-1.5">
+                          <span className="font-mono font-bold text-blue-700 whitespace-nowrap">
+                            {t.product.code}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => openTicketDetail(t)}
+                            className="vico-hit font-semibold text-slate-900 hover:text-[#4F46E5] text-left whitespace-normal break-words leading-snug"
+                          >
+                            {t.product.name}
+                          </button>
+                        </div>
+                        <div className="text-[11.5px] text-slate-600 whitespace-normal break-words leading-snug">
+                          {t.product.customer?.name ? `KH: ${t.product.customer.name} · ` : ''}
+                          Mác: {t.product.steel_grade || '—'} · PX:{' '}
+                          {t.workshop_unit?.name || 'Theo báo cáo'}
+                        </div>
+                      </div>
+
+                      <div className="rounded-lg bg-rose-50/70 border border-rose-200/80 px-2.5 py-2 space-y-1">
+                        <div className="font-semibold text-rose-800 whitespace-normal break-words leading-snug">
+                          Lỗi: {t.symptom_defect_type.name}
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                          <span className="font-mono whitespace-normal break-words">
+                            Mẻ/PO: {t.batch_or_po_ref || '—'}
+                          </span>
+                          <span className="font-mono font-bold text-slate-900 whitespace-nowrap tabular-nums">
+                            {t.affected_qty !== null ? `${t.affected_qty} SP` : '—'}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${
+                            isClosed
+                              ? 'bg-[#ECFDF3] text-[#027A48]'
+                              : step === 6 || step === 5
+                                ? 'bg-[#FFFAEB] text-[#B54708]'
+                                : 'bg-[#EEF2FF] text-[#4338CA]'
+                          }`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              isClosed
+                                ? 'bg-[#12B76A]'
+                                : step === 6 || step === 5
+                                  ? 'bg-[#F79009]'
+                                  : 'bg-[#4F46E5]'
+                            }`}
+                          />
+                          {formatKph6StepLabel(t)}
+                        </span>
+
+                        {latestRec && (
+                          <span className="inline-flex items-center gap-1 font-mono font-semibold text-slate-800 text-[11px]">
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100">
+                              v{latestRec.version_no}
+                            </span>
+                            <span className="font-sans text-slate-500">
+                              ({formatEffectivenessStatus(latestRec.effectiveness_status)})
+                            </span>
+                          </span>
+                        )}
+                      </div>
+
+                      {(latestRec?.action_owner || latestRec?.due_date) && (
+                        <div className="text-[11px] text-slate-600 whitespace-normal break-words leading-snug">
+                          Chủ trì: <strong className="text-slate-800">{latestRec?.action_owner || '—'}</strong>
+                          {latestRec?.due_date ? ` · Hạn ${formatIsoDateVn(latestRec.due_date)}` : ''}
+                        </div>
+                      )}
+
+                      <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openTicketDetail(t)}
+                          className="vico-btn-tonal min-h-[44px] flex-1 px-3 py-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                        >
+                          {canModifyTicket(t) ? (
+                            <>
+                              <Pencil className="w-3.5 h-3.5" />
+                              <span>Sửa chi tiết</span>
+                            </>
+                          ) : (
+                            <>
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>Xem chi tiết</span>
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={printingId === t.id}
+                          onClick={() => handlePrintTicket(t)}
+                          className="vico-btn-secondary min-h-[44px] px-3 py-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>{printingId === t.id ? 'Nạp...' : 'In A4'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadTicketPdf(t)}
+                          className="vico-btn-secondary min-h-[44px] px-3 py-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>PDF</span>
+                        </button>
+                        {canModifyTicket(t) && (
+                          <button
+                            type="button"
+                            onClick={() => setDeletingTicket(t)}
+                            className="min-h-[44px] px-3 py-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Xóa</span>
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })
+              )}
+            </div>
+          ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-xs border-collapse">
               <thead>
@@ -1324,7 +1579,7 @@ export const KphBookAndDetailView: React.FC<Props> = ({
                       {col.label}
                     </th>
                   ))}
-                  <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap sticky right-0 bg-slate-100">
+                  <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap sticky right-0 z-20 bg-slate-100 dark:bg-[#1E2430] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                     Thao tác
                   </th>
                 </tr>
@@ -1341,7 +1596,7 @@ export const KphBookAndDetailView: React.FC<Props> = ({
                           <button
                             type="button"
                             onClick={() => openTicketDetail(t)}
-                            className="font-mono font-bold text-[#4F46E5] hover:underline"
+                            className="vico-hit font-mono font-bold text-[#4F46E5] hover:underline"
                           >
                             {t.code}
                           </button>
@@ -1361,12 +1616,12 @@ export const KphBookAndDetailView: React.FC<Props> = ({
                       )}
 
                       {visibleCols.has('title_product') && (
-                        <td className="py-2.5 px-3 max-w-[200px] whitespace-nowrap">
+                        <td className="py-2.5 px-3 min-w-[160px] max-w-[240px] whitespace-normal break-words leading-snug">
                           <button
                             type="button"
                             onClick={() => openTicketDetail(t)}
                             title={`${t.product.name} · CN: ${t.product.casting_process}`}
-                            className="font-semibold text-slate-900 hover:text-[#4F46E5] transition-colors block max-w-[190px] truncate text-left"
+                            className="vico-hit font-semibold text-slate-900 hover:text-[#4F46E5] transition-colors block text-left whitespace-normal break-words leading-snug"
                           >
                             {t.product.name}
                           </button>
@@ -1375,7 +1630,7 @@ export const KphBookAndDetailView: React.FC<Props> = ({
 
                       {visibleCols.has('steel_grade') && (
                         <td
-                          className="py-2.5 px-3 text-slate-600 max-w-[160px] truncate whitespace-nowrap"
+                          className="py-2.5 px-3 text-slate-600 min-w-[120px] max-w-[180px] whitespace-normal break-words leading-snug"
                           title={t.product.steel_grade}
                         >
                           {t.product.steel_grade || '—'}
@@ -1384,7 +1639,7 @@ export const KphBookAndDetailView: React.FC<Props> = ({
 
                       {visibleCols.has('customer') && (
                         <td
-                          className="py-2.5 px-3 text-slate-700 max-w-[160px] truncate whitespace-nowrap"
+                          className="py-2.5 px-3 text-slate-700 min-w-[140px] max-w-[200px] whitespace-normal break-words leading-snug"
                           title={t.product.customer?.name || '—'}
                         >
                           {t.product.customer?.name || '—'}
@@ -1393,7 +1648,7 @@ export const KphBookAndDetailView: React.FC<Props> = ({
 
                       {visibleCols.has('defect') && (
                         <td
-                          className="py-2.5 px-3 font-semibold text-rose-800 max-w-[220px] truncate whitespace-nowrap"
+                          className="py-2.5 px-3 font-semibold text-rose-800 min-w-[160px] max-w-[240px] whitespace-normal break-words leading-snug"
                           title={t.symptom_defect_type.name}
                         >
                           {t.symptom_defect_type.name}
@@ -1417,13 +1672,13 @@ export const KphBookAndDetailView: React.FC<Props> = ({
                       )}
 
                       {visibleCols.has('workshop') && (
-                        <td className="py-2.5 px-3 text-slate-700 whitespace-nowrap">
+                        <td className="py-2.5 px-3 text-slate-700 min-w-[120px] whitespace-normal break-words leading-snug">
                           {t.workshop_unit?.name || 'Theo báo cáo'}
                         </td>
                       )}
 
                       {visibleCols.has('batch_ref') && (
-                        <td className="py-2.5 px-3 font-mono text-slate-600 max-w-[180px] truncate">
+                        <td className="py-2.5 px-3 font-mono text-slate-600 min-w-[120px] max-w-[200px] whitespace-normal break-words leading-snug">
                           {t.batch_or_po_ref || '—'}
                         </td>
                       )}
@@ -1477,26 +1732,26 @@ export const KphBookAndDetailView: React.FC<Props> = ({
                       )}
 
                       {visibleCols.has('owner_due') && (
-                        <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
+                        <td className="py-2.5 px-3 text-slate-600 min-w-[130px] whitespace-normal break-words leading-snug">
                           {latestRec?.action_owner || '—'}
                           {latestRec?.due_date ? ` (${formatIsoDateVn(latestRec.due_date)})` : ''}
                         </td>
                       )}
 
                       {/* Cột Thao tác: Sửa (Chi tiết), In, Xóa */}
-                      <td className="py-2 px-3 text-right whitespace-nowrap sticky right-0 bg-white/95">
-                        <div className="inline-flex items-center gap-1">
+                      <td className="py-2 px-3 text-right whitespace-nowrap sticky right-0 z-10 bg-white dark:bg-[#161B26] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
+                        <div className="inline-flex items-center gap-1.5" data-kph-row-menu>
                           <button
                             type="button"
                             onClick={() => openTicketDetail(t)}
                             title={
-                              canManage
+                              canModifyTicket(t)
                                 ? 'Mở & chỉnh sửa chi tiết 6 bước Hồ sơ KPH'
                                 : 'Xem chi tiết 6 bước Hồ sơ KPH'
                             }
-                            className="px-2.5 py-1 rounded-md bg-indigo-50 hover:bg-indigo-100 text-[#4F46E5] font-semibold inline-flex items-center gap-1"
+                            className="vico-btn-tonal px-2.5 py-1 rounded-md text-xs font-semibold inline-flex items-center gap-1"
                           >
-                            {canManage ? (
+                            {canModifyTicket(t) ? (
                               <>
                                 <Pencil className="w-3.5 h-3.5" />
                                 <span>Sửa</span>
@@ -1509,28 +1764,75 @@ export const KphBookAndDetailView: React.FC<Props> = ({
                             )}
                           </button>
 
-                          <button
-                            type="button"
-                            disabled={printingId === t.id}
-                            onClick={() => handlePrintTicket(t)}
-                            title="In Hồ sơ KPH (A4)"
-                            className="px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold inline-flex items-center gap-1"
-                          >
-                            <Printer className="w-3.5 h-3.5 text-slate-600" />
-                            <span>{printingId === t.id ? 'Đang nạp...' : 'In'}</span>
-                          </button>
-
-                          {canManage && (
+                          <div className="relative inline-block">
                             <button
                               type="button"
-                              onClick={() => handleDeleteTicket(t)}
-                              title="Xóa Hồ sơ KPH"
-                              className="px-2 py-1 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold inline-flex items-center gap-1"
+                              aria-label={`Thao tác khác cho ${t.code}`}
+                              aria-expanded={bookRowMenuId === t.id}
+                              onClick={(ev) => {
+                                ev.stopPropagation();
+                                setBookRowMenuId((prev) => (prev === t.id ? null : t.id));
+                              }}
+                              className="vico-btn-secondary w-7 h-7 rounded-md inline-flex items-center justify-center"
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
-                              <span>Xóa</span>
+                              <MoreHorizontal className="w-3.5 h-3.5" />
                             </button>
-                          )}
+
+                            {bookRowMenuId === t.id && (
+                              <div
+                                role="menu"
+                                className="absolute right-0 mt-1 w-40 rounded-xl border py-1 z-40 text-left"
+                                style={{
+                                  backgroundColor: 'var(--vico-bg-surface)',
+                                  borderColor: 'var(--vico-border)',
+                                  boxShadow: 'var(--vico-shadow-md)',
+                                }}
+                              >
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  disabled={printingId === t.id}
+                                  onClick={() => {
+                                    setBookRowMenuId(null);
+                                    handlePrintTicket(t);
+                                  }}
+                                  className="w-full px-3 py-1.5 text-xs font-medium flex items-center gap-2 hover:bg-slate-100 disabled:opacity-50"
+                                  style={{ color: 'var(--vico-text-primary)' }}
+                                >
+                                  <Printer className="w-3.5 h-3.5" />
+                                  <span>{printingId === t.id ? 'Đang nạp...' : 'In A4'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setBookRowMenuId(null);
+                                    handleDownloadTicketPdf(t);
+                                  }}
+                                  className="w-full px-3 py-1.5 text-xs font-medium flex items-center gap-2 hover:bg-slate-100"
+                                  style={{ color: 'var(--vico-text-primary)' }}
+                                >
+                                  <Download className="w-3.5 h-3.5" />
+                                  <span>Tải PDF</span>
+                                </button>
+                                {canModifyTicket(t) && (
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setBookRowMenuId(null);
+                                      setDeletingTicket(t);
+                                    }}
+                                    className="w-full px-3 py-1.5 text-xs font-semibold flex items-center gap-2 hover:bg-rose-50"
+                                    style={{ color: 'var(--vico-danger-text)' }}
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>Xóa</span>
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
                         </div>
                       </td>
                     </tr>
@@ -1550,7 +1852,26 @@ export const KphBookAndDetailView: React.FC<Props> = ({
               </tbody>
             </table>
           </div>
+          )}
         </div>
+
+        <ConfirmReasonModal
+          open={deletingTicket !== null}
+          title="Xác nhận xóa Hồ sơ KPH"
+          description={
+            deletingTicket
+              ? `Bạn có chắc chắn muốn xóa Hồ sơ KPH ${deletingTicket.code} (${deletingTicket.product.code} — ${deletingTicket.product.name})?`
+              : undefined
+          }
+          confirmLabel="Xóa Hồ sơ"
+          variant="destructive"
+          reasonRequired={false}
+          loading={deletingLoading}
+          onConfirm={handleConfirmDeleteTicket}
+          onCancel={() => {
+            if (!deletingLoading) setDeletingTicket(null);
+          }}
+        />
       </div>
     );
   }
@@ -1567,12 +1888,12 @@ export const KphBookAndDetailView: React.FC<Props> = ({
 
   const getStepCardClasses = (stepNo: number): string => {
     if (stepNo === activeStep) {
-      return 'bg-white rounded-xl border-2 border-[#4F46E5] ring-4 ring-[#4F46E5]/10 shadow-md p-5 space-y-4 text-xs transition-all';
+      return 'bg-white rounded-xl border-2 border-[#4F46E5] ring-4 ring-[#4F46E5]/10 shadow-md p-3.5 sm:p-5 space-y-4 text-xs transition-all';
     }
     if (stepNo < activeStep) {
-      return 'bg-white rounded-xl border border-emerald-200/90 shadow-2xs p-5 space-y-3.5 text-xs transition-all';
+      return 'bg-white rounded-xl border border-emerald-200/90 shadow-2xs p-3.5 sm:p-5 space-y-3.5 text-xs transition-all';
     }
-    return 'bg-slate-50/75 rounded-xl border border-slate-200 p-5 space-y-3.5 text-xs opacity-90 transition-all';
+    return 'bg-slate-50/75 rounded-xl border border-slate-200 p-3.5 sm:p-5 space-y-3.5 text-xs opacity-90 transition-all';
   };
 
   const renderStepStateBadge = (stepNo: number) => {
@@ -1614,43 +1935,84 @@ export const KphBookAndDetailView: React.FC<Props> = ({
           </button>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={printingId === selectedTicket.id}
-              onClick={() => handlePrintTicket(selectedTicket)}
-              className="inline-flex items-center gap-1.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold px-3 py-1.5 rounded-lg"
-            >
-              <Printer className="w-3.5 h-3.5 text-slate-700" />
-              {printingId === selectedTicket.id ? 'Đang nạp in...' : 'In Hồ sơ'}
-            </button>
-            <button
-              type="button"
-              onClick={() => handleDownloadTicketPdf(selectedTicket)}
-              className="inline-flex items-center gap-1.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold px-3 py-1.5 rounded-lg"
-            >
-              <Download className="w-3.5 h-3.5 text-[#4F46E5]" />
-              Tải PDF
-            </button>
             {canViewDossier && onJumpToProductDossier && (
               <button
                 type="button"
                 onClick={() => onJumpToProductDossier(selectedTicket.product_id)}
-                className="inline-flex items-center gap-1.5 bg-[#4F46E5] hover:bg-[#4338CA] text-white text-xs font-semibold px-3 py-1.5 rounded-lg"
+                className="vico-btn-secondary inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg"
               >
                 <FolderSearch className="w-3.5 h-3.5" />
                 Hồ sơ Kỹ thuật SP
               </button>
             )}
-            {canManage && (
+
+            <div className="relative" ref={detailMenuRef}>
               <button
                 type="button"
-                onClick={() => handleDeleteTicket(selectedTicket)}
-                className="inline-flex items-center gap-1 border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold px-3 py-1.5 rounded-lg"
+                aria-expanded={detailMenuOpen}
+                aria-label="Thao tác Hồ sơ KPH"
+                onClick={() => setDetailMenuOpen((prev) => !prev)}
+                className="vico-btn-secondary inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg"
               >
-                <Trash2 className="w-3.5 h-3.5" />
-                Xóa
+                <MoreHorizontal className="w-3.5 h-3.5" />
+                <span>Thao tác</span>
               </button>
-            )}
+
+              {detailMenuOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 mt-1.5 w-48 rounded-xl border py-1 z-40"
+                  style={{
+                    backgroundColor: 'var(--vico-bg-surface)',
+                    borderColor: 'var(--vico-border)',
+                    boxShadow: 'var(--vico-shadow-md)',
+                  }}
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={printingId === selectedTicket.id}
+                    onClick={() => {
+                      setDetailMenuOpen(false);
+                      handlePrintTicket(selectedTicket);
+                    }}
+                    className="w-full px-3 py-2 text-xs font-medium flex items-center gap-2 hover:bg-slate-100 disabled:opacity-50"
+                    style={{ color: 'var(--vico-text-primary)' }}
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>{printingId === selectedTicket.id ? 'Đang nạp in...' : 'In Hồ sơ'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setDetailMenuOpen(false);
+                      handleDownloadTicketPdf(selectedTicket);
+                    }}
+                    className="w-full px-3 py-2 text-xs font-medium flex items-center gap-2 hover:bg-slate-100"
+                    style={{ color: 'var(--vico-text-primary)' }}
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Tải PDF</span>
+                  </button>
+                  {canModifyTicket(selectedTicket) && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setDetailMenuOpen(false);
+                        setDeletingTicket(selectedTicket);
+                      }}
+                      className="w-full px-3 py-2 text-xs font-semibold flex items-center gap-2 hover:bg-rose-50"
+                      style={{ color: 'var(--vico-danger-text)' }}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Xóa Hồ sơ KPH</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
@@ -1719,11 +2081,18 @@ export const KphBookAndDetailView: React.FC<Props> = ({
               <button
                 key={step.no}
                 type="button"
-                onClick={() =>
-                  document
-                    .getElementById(`kph-step-${step.no}`)
-                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-                }
+                onClick={() => {
+                  setOpenSteps((prev) => {
+                    const next = new Set(prev);
+                    next.add(step.no);
+                    return next;
+                  });
+                  window.requestAnimationFrame(() => {
+                    document
+                      .getElementById(`kph-step-${step.no}`)
+                      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  });
+                }}
                 className={`text-left rounded-xl p-3 transition-all ${
                   active
                     ? 'bg-[#EEF2FF] border-2 border-[#4F46E5] text-[#101828] shadow-sm ring-2 ring-[#4F46E5]/20'
@@ -1765,18 +2134,32 @@ export const KphBookAndDetailView: React.FC<Props> = ({
       ===================================================================== */}
       <div id="kph-step-1" className={getStepCardClasses(1)}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <FileText className="w-4 h-4 text-[#4F46E5]" />
-            <h3 className="font-bold text-sm text-slate-900">
+          <button
+            type="button"
+            onClick={() => toggleStepOpen(1)}
+            aria-expanded={openSteps.has(1)}
+            aria-controls="kph-step-1-body"
+            className="flex items-center gap-2 text-left group"
+          >
+            {openSteps.has(1) ? (
+              <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
+            ) : (
+              <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
+            )}
+            <FileText className="w-4 h-4 text-[#4F46E5] shrink-0" />
+            <h3 className="font-bold text-sm text-slate-900 group-hover:text-[#4F46E5] transition-colors">
               Bước 1 — Mở Hồ sơ KPH (Thông tin kế thừa)
             </h3>
-          </div>
+          </button>
           <div className="flex items-center gap-2">
             {canManage && !isClosed && !editingStep1 && (
               <button
                 type="button"
-                onClick={() => setEditingStep1(true)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-[11px]"
+                onClick={() => {
+                  setOpenSteps((prev) => new Set(prev).add(1));
+                  setEditingStep1(true);
+                }}
+                className="vico-btn-secondary inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-semibold text-[11px]"
               >
                 <Pencil className="w-3 h-3" />
                 Chỉnh sửa bổ sung
@@ -1786,6 +2169,8 @@ export const KphBookAndDetailView: React.FC<Props> = ({
           </div>
         </div>
 
+        {openSteps.has(1) && (
+          <div id="kph-step-1-body" className="space-y-3">
         {editingStep1 && canManage && !isClosed ? (
           <form
             onSubmit={(e) => handleSaveStep1Context(e, activeStep === 1)}
@@ -1866,13 +2251,13 @@ export const KphBookAndDetailView: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setEditingStep1(false)}
-                className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold"
+                className="vico-btn-secondary px-3 py-1.5 rounded-lg text-xs font-semibold"
               >
                 Hủy
               </button>
               <button
                 type="submit"
-                className="inline-flex items-center gap-1.5 bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold px-3.5 py-1.5 rounded-lg"
+                className={`${activeStep === 1 ? 'vico-btn-primary' : 'vico-btn-tonal'} inline-flex items-center gap-1.5 text-xs font-semibold px-3.5 py-1.5 rounded-lg`}
               >
                 <Save className="w-3.5 h-3.5" />
                 {activeStep === 1 ? 'Lưu & Chuyển sang Bước 2' : 'Lưu cập nhật Bước 1'}
@@ -1908,7 +2293,7 @@ export const KphBookAndDetailView: React.FC<Props> = ({
               </div>
               <div>
                 <div className="text-[11px] text-slate-500">Mẻ / Lô / PO &amp; SL ảnh hưởng</div>
-                <div className="font-mono font-bold text-slate-900 mt-0.5">
+                <div className="font-mono font-bold text-slate-900 mt-0.5 tabular-nums">
                   {selectedTicket.batch_or_po_ref || '—'} ·{' '}
                   {selectedTicket.affected_qty !== null
                     ? `${selectedTicket.affected_qty} SP`
@@ -1927,12 +2312,14 @@ export const KphBookAndDetailView: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => handleSaveStep1Context(null, true)}
-                  className="bg-[#4F46E5] hover:bg-[#4338CA] text-white font-bold px-4 py-2 rounded-lg shadow-2xs"
+                  className="vico-btn-primary font-bold px-4 py-2 rounded-lg text-xs"
                 >
                   Xác nhận thông tin Bước 1 → Chuyển sang Bước 2 (Bản Dự thảo NCCN)
                 </button>
               </div>
             )}
+          </div>
+        )}
           </div>
         )}
       </div>
@@ -1942,27 +2329,43 @@ export const KphBookAndDetailView: React.FC<Props> = ({
       ===================================================================== */}
       <div id="kph-step-2" className={getStepCardClasses(2)}>
         <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
-            <h3 className="font-bold text-sm text-slate-900 flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-[#4F46E5]" />
-              Bước 2 — Bản Dự thảo NCCN (Tham vấn AI Local &amp; Đánh giá trước họp)
+          <button
+            type="button"
+            onClick={() => toggleStepOpen(2)}
+            aria-expanded={openSteps.has(2)}
+            aria-controls="kph-step-2-body"
+            className="text-left group"
+          >
+            <h3 className="font-bold text-sm text-slate-900 group-hover:text-[#4F46E5] transition-colors flex items-center gap-2">
+              {openSteps.has(2) ? (
+                <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
+              ) : (
+                <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
+              )}
+              <Sparkles className="w-4 h-4 text-[#4F46E5] shrink-0" />
+              <span>Bước 2 — Bản Dự thảo NCCN (Tham vấn AI Local &amp; Đánh giá trước họp)</span>
             </h3>
-            <p className="text-slate-500 mt-0.5">
+            <p className="text-slate-500 mt-0.5 pl-6">
               Copy hồ sơ tóm tắt để AI đọc trực tiếp thư mục Google Drive đồng bộ trên máy nhân viên NCCN, sau đó ghi nhận Bản dự thảo trước khi họp chốt.
             </p>
-          </div>
+          </button>
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => handleCopyAiBrief(selectedTicket)}
-              className="inline-flex items-center gap-1.5 bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold px-3 py-1.5 rounded-lg shrink-0"
-            >
-              <Copy className="w-3.5 h-3.5" />
-              Copy Hồ sơ cho AI (Antigravity / Claude)
-            </button>
+            {canCopyAiBrief && (
+              <button
+                type="button"
+                onClick={() => handleCopyAiBrief(selectedTicket)}
+                className="vico-btn-tonal inline-flex items-center gap-1.5 font-semibold px-3 py-1.5 rounded-lg text-xs shrink-0"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                Copy Hồ sơ cho AI (Antigravity / Claude)
+              </button>
+            )}
             {renderStepStateBadge(2)}
           </div>
         </div>
+
+        {openSteps.has(2) && (
+          <div id="kph-step-2-body" className="space-y-3.5">
 
         {/* Đường dẫn thư mục Google Drive của sản phẩm */}
         <div className="bg-indigo-50/60 border border-indigo-200 rounded-lg p-3 flex flex-wrap items-center justify-between gap-2">
@@ -1974,8 +2377,8 @@ export const KphBookAndDetailView: React.FC<Props> = ({
           </div>
           <button
             type="button"
-            onClick={() => {
-              navigator.clipboard?.writeText(driveFolderRef);
+            onClick={async () => {
+              await copyTextToClipboard(driveFolderRef);
               onSetToast(`Đã copy đường dẫn thư mục Drive: ${driveFolderRef}`);
             }}
             className="inline-flex items-center gap-1 border border-indigo-300 bg-white hover:bg-indigo-50 text-indigo-900 px-2.5 py-1 rounded font-semibold text-[11px]"
@@ -1993,7 +2396,7 @@ export const KphBookAndDetailView: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setAiBriefPreview(null)}
-                className="text-slate-400 hover:text-white text-[11px] underline"
+                className="vico-hit text-slate-400 hover:text-white text-[11px] underline"
               >
                 Thu gọn
               </button>
@@ -2087,7 +2490,7 @@ export const KphBookAndDetailView: React.FC<Props> = ({
             <div className="flex justify-end">
               <button
                 type="submit"
-                className="inline-flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold px-4 py-1.5 rounded-lg"
+                className={`${activeStep === 2 ? 'vico-btn-primary' : 'vico-btn-secondary'} inline-flex items-center gap-1.5 font-semibold px-4 py-1.5 rounded-lg text-xs`}
               >
                 <Save className="w-3.5 h-3.5" />
                 Lưu Bản Dự thảo NCCN → Chuyển sang Bước 3
@@ -2112,6 +2515,8 @@ export const KphBookAndDetailView: React.FC<Props> = ({
             )}
           </div>
         )}
+          </div>
+        )}
       </div>
 
       {/* =====================================================================
@@ -2119,29 +2524,47 @@ export const KphBookAndDetailView: React.FC<Props> = ({
       ===================================================================== */}
       <div id="kph-step-3" className={getStepCardClasses(3)}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="font-bold text-sm text-slate-900 flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-[#4F46E5]" />
-            Bước 3 — Phê duyệt Nguyên nhân &amp; Biện pháp khắc phục (Phương án v
-            {selectedTicket.recommendations.length + 1})
-          </h3>
+          <button
+            type="button"
+            onClick={() => toggleStepOpen(3)}
+            aria-expanded={openSteps.has(3)}
+            aria-controls="kph-step-3-body"
+            className="flex items-center gap-2 text-left group"
+          >
+            {openSteps.has(3) ? (
+              <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
+            ) : (
+              <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
+            )}
+            <ShieldCheck className="w-4 h-4 text-[#4F46E5] shrink-0" />
+            <h3 className="font-bold text-sm text-slate-900 group-hover:text-[#4F46E5] transition-colors">
+              Bước 3 — Phê duyệt Nguyên nhân &amp; Biện pháp khắc phục (Phương án v
+              {selectedTicket.recommendations.length + 1})
+            </h3>
+          </button>
           <div className="flex items-center gap-2">
             {canManage && !isClosed && (
               <button
                 type="button"
                 onClick={() => {
+                  setOpenSteps((prev) => new Set(prev).add(3));
                   setApproveDefectClass(draftDefectClass);
                   setApproveRootCause(draftRootCause);
                   setGoodsAction(draftGoodsAction);
                   setProcessChange(draftProcessChange);
                 }}
-                className="text-[11px] text-[#4F46E5] font-semibold hover:underline"
+                className="vico-btn-tonal inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold"
               >
-                ↓ Lấy nội dung từ Bản dự thảo Bước 2
+                <RefreshCw className="w-3 h-3" />
+                Đồng bộ lại từ Bước 2
               </button>
             )}
             {renderStepStateBadge(3)}
           </div>
         </div>
+
+        {openSteps.has(3) && (
+          <div id="kph-step-3-body" className="space-y-3.5">
 
         {canManage && !isClosed ? (
           <form
@@ -2250,7 +2673,7 @@ export const KphBookAndDetailView: React.FC<Props> = ({
 
               <button
                 type="submit"
-                className="bg-[#4F46E5] hover:bg-[#4338CA] text-white font-bold px-4 py-2 rounded-lg"
+                className={`${activeStep === 3 ? 'vico-btn-primary' : 'vico-btn-secondary'} font-bold px-4 py-2 rounded-lg text-xs`}
               >
                 Phê duyệt &amp; Chuyển sang Bước 4 (Phương án v
                 {selectedTicket.recommendations.length + 1})
@@ -2265,7 +2688,10 @@ export const KphBookAndDetailView: React.FC<Props> = ({
                   </span>
                   <button
                     type="button"
-                    onClick={() => navigator.clipboard?.writeText(lastZaloText)}
+                    onClick={() => {
+                      void copyTextToClipboard(lastZaloText);
+                      onSetToast('Đã copy nội dung Zalo vào Clipboard.');
+                    }}
                     className="flex items-center gap-1 bg-slate-700 hover:bg-slate-600 px-2.5 py-1 rounded text-[11px]"
                   >
                     <Copy className="w-3 h-3" /> Copy Zalo
@@ -2287,6 +2713,8 @@ export const KphBookAndDetailView: React.FC<Props> = ({
             </div>
           </div>
         )}
+          </div>
+        )}
       </div>
 
       {/* =====================================================================
@@ -2294,12 +2722,26 @@ export const KphBookAndDetailView: React.FC<Props> = ({
       ===================================================================== */}
       <div id="kph-step-4" className={getStepCardClasses(4)}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="font-bold text-sm text-slate-900 flex items-center gap-1.5">
-            <ClipboardCheck className="w-4 h-4 text-[#4F46E5]" />
-            Bước 4 — Triển khai HĐKP, Kiểm tra &amp; Cải tiến qua các Version (v1, v2...)
-          </div>
+          <button
+            type="button"
+            onClick={() => toggleStepOpen(4)}
+            aria-expanded={openSteps.has(4)}
+            aria-controls="kph-step-4-body"
+            className="font-bold text-sm text-slate-900 hover:text-[#4F46E5] transition-colors flex items-center gap-2 text-left"
+          >
+            {openSteps.has(4) ? (
+              <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
+            ) : (
+              <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
+            )}
+            <ClipboardCheck className="w-4 h-4 text-[#4F46E5] shrink-0" />
+            <span>Bước 4 — Triển khai HĐKP, Kiểm tra &amp; Cải tiến qua các Version (v1, v2...)</span>
+          </button>
           {renderStepStateBadge(4)}
         </div>
+
+        {openSteps.has(4) && (
+          <div id="kph-step-4-body" className="space-y-3.5">
 
         {selectedTicket.recommendations.length === 0 && (
           <p className="text-slate-400">
@@ -2388,14 +2830,15 @@ export const KphBookAndDetailView: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={() => handleMarkStep4RecResult(rec.id, 'EFFECTIVE', false)}
-                    className="px-3 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+                    className={`${activeStep === 4 ? 'vico-btn-primary' : 'vico-btn-secondary'} px-3 py-1.5 rounded-lg text-xs font-semibold`}
                   >
                     ✓ Đạt hiệu quả (Đủ điều kiện sang Bước 5)
                   </button>
                   <button
                     type="button"
                     onClick={() => handleMarkStep4RecResult(rec.id, 'NOT_EFFECTIVE', false)}
-                    className="px-3 py-1 rounded bg-rose-100 hover:bg-rose-200 text-rose-900 font-semibold"
+                    className="vico-btn-secondary px-3 py-1.5 rounded-lg text-xs font-semibold"
+                    style={{ color: 'var(--vico-danger-text)' }}
                   >
                     Chưa hiệu quả (Quay lại Bước 2 lập dự thảo v{rec.version_no + 1})
                   </button>
@@ -2405,7 +2848,7 @@ export const KphBookAndDetailView: React.FC<Props> = ({
                       onClick={() =>
                         handleMarkStep4RecResult(rec.id, rec.effectiveness_status, true)
                       }
-                      className="px-3 py-1 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 font-semibold"
+                      className="vico-btn-tonal px-3 py-1.5 rounded-lg text-xs font-semibold"
                     >
                       ✓ Xác nhận đã ban hành lại HDCN mới
                     </button>
@@ -2415,6 +2858,8 @@ export const KphBookAndDetailView: React.FC<Props> = ({
             )}
           </div>
         ))}
+          </div>
+        )}
       </div>
 
       {/* =====================================================================
@@ -2422,12 +2867,28 @@ export const KphBookAndDetailView: React.FC<Props> = ({
       ===================================================================== */}
       <div id="kph-step-5" className={getStepCardClasses(5)}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="font-bold text-sm text-slate-900 flex items-center gap-1.5">
-            <Award className="w-4 h-4 text-emerald-700" />
-            Bước 5 — Lập Báo cáo &amp; Ghi Bài học Kinh nghiệm
-          </h3>
+          <button
+            type="button"
+            onClick={() => toggleStepOpen(5)}
+            aria-expanded={openSteps.has(5)}
+            aria-controls="kph-step-5-body"
+            className="flex items-center gap-2 text-left group"
+          >
+            {openSteps.has(5) ? (
+              <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
+            ) : (
+              <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
+            )}
+            <Award className="w-4 h-4 text-emerald-700 shrink-0" />
+            <h3 className="font-bold text-sm text-slate-900 group-hover:text-[#4F46E5] transition-colors">
+              Bước 5 — Lập Báo cáo &amp; Ghi Bài học Kinh nghiệm
+            </h3>
+          </button>
           {renderStepStateBadge(5)}
         </div>
+
+        {openSteps.has(5) && (
+          <div id="kph-step-5-body" className="space-y-3.5">
 
         {canManage && !isClosed ? (
           <form onSubmit={handleSubmitStep5ReportAndLesson} className="space-y-3">
@@ -2552,7 +3013,7 @@ export const KphBookAndDetailView: React.FC<Props> = ({
             <div className="flex justify-end">
               <button
                 type="submit"
-                className="bg-emerald-700 hover:bg-emerald-800 text-white font-bold px-4 py-2 rounded-lg"
+                className={`${activeStep === 5 ? 'vico-btn-primary' : 'vico-btn-secondary'} font-bold px-4 py-2 rounded-lg text-xs`}
               >
                 {isPendingLesson
                   ? 'Cập nhật Báo cáo PDF & Thẻ bài học ở Bước 6'
@@ -2598,6 +3059,8 @@ export const KphBookAndDetailView: React.FC<Props> = ({
             )}
           </div>
         )}
+          </div>
+        )}
       </div>
 
       {/* =====================================================================
@@ -2605,12 +3068,28 @@ export const KphBookAndDetailView: React.FC<Props> = ({
       ===================================================================== */}
       <div id="kph-step-6" className={getStepCardClasses(6)}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="font-bold text-sm text-slate-900 flex items-center gap-1.5">
-            <ShieldCheck className="w-4 h-4 text-[#4F46E5]" />
-            Bước 6 — Ghi Bài học Kinh nghiệm &amp; Trình duyệt vào Kho Tri Thức
-          </h3>
+          <button
+            type="button"
+            onClick={() => toggleStepOpen(6)}
+            aria-expanded={openSteps.has(6)}
+            aria-controls="kph-step-6-body"
+            className="flex items-center gap-2 text-left group"
+          >
+            {openSteps.has(6) ? (
+              <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
+            ) : (
+              <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
+            )}
+            <ShieldCheck className="w-4 h-4 text-[#4F46E5] shrink-0" />
+            <h3 className="font-bold text-sm text-slate-900 group-hover:text-[#4F46E5] transition-colors">
+              Bước 6 — Ghi Bài học Kinh nghiệm &amp; Trình duyệt vào Kho Tri Thức
+            </h3>
+          </button>
           {renderStepStateBadge(6)}
         </div>
+
+        {openSteps.has(6) && (
+          <div id="kph-step-6-body" className="space-y-3.5">
 
         {isClosed ? (
           <div className="bg-emerald-50/80 border border-emerald-200 rounded-lg p-4 space-y-2 text-emerald-950">
@@ -2639,7 +3118,13 @@ export const KphBookAndDetailView: React.FC<Props> = ({
             </div>
 
             {canApproveLesson ? (
-              <form onSubmit={handleApproveStep6LessonToKb} className="space-y-3">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void runApproveLesson(() => handleApproveStep6LessonToKb(e));
+                }}
+                className="space-y-3"
+              >
                 <div>
                   <label className="block font-semibold text-slate-800 mb-1">
                     Tiêu đề Thẻ bài học lưu vào Kho Tri Thức *
@@ -2670,7 +3155,8 @@ export const KphBookAndDetailView: React.FC<Props> = ({
                   </span>
                   <button
                     type="submit"
-                    className="bg-[#4F46E5] hover:bg-[#4338CA] text-white font-bold px-4 py-2 rounded-lg"
+                    disabled={approvingLesson}
+                    className={`${activeStep === 6 ? 'vico-btn-primary' : 'vico-btn-secondary'} font-bold px-4 py-2 rounded-lg text-xs`}
                   >
                     ✓ Phê duyệt &amp; Chuyển chính thức vào Kho Tri Thức
                   </button>
@@ -2696,7 +3182,27 @@ export const KphBookAndDetailView: React.FC<Props> = ({
             Hoàn tất lập Báo cáo &amp; Ghi Bài học Kinh nghiệm ở Bước 5 để trình duyệt Thẻ bài học tại bước này.
           </p>
         )}
+          </div>
+        )}
       </div>
+
+      <ConfirmReasonModal
+        open={deletingTicket !== null}
+        title="Xác nhận xóa Hồ sơ KPH"
+        description={
+          deletingTicket
+            ? `Bạn có chắc chắn muốn xóa Hồ sơ KPH ${deletingTicket.code} (${deletingTicket.product.code} — ${deletingTicket.product.name})?`
+            : undefined
+        }
+        confirmLabel="Xóa Hồ sơ"
+        variant="destructive"
+        reasonRequired={false}
+        loading={deletingLoading}
+        onConfirm={handleConfirmDeleteTicket}
+        onCancel={() => {
+          if (!deletingLoading) setDeletingTicket(null);
+        }}
+      />
     </div>
   );
 };

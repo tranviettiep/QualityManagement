@@ -207,16 +207,26 @@ def test_tc_ui_01_bm0403_create_with_photo_and_unlock_24h(
         save_btn.click()
         expect(page.get_by_text("Mở Album Zalo (1 ảnh)")).to_be_visible()
 
-        click_sidebar(page, "Tổng hợp đánh giá chất lượng")
+        click_sidebar(page, "Sổ Báo cáo Chất lượng")
         expect(page.get_by_text(reporter_name).first).to_be_visible()
 
     with open_role_page(browser_instance, "QT_DU_LIEU_NCCN") as page:
-        click_sidebar(page, "Tổng hợp đánh giá chất lượng")
-        unlock_btn = page.locator("table button").filter(has_text="Mở khóa").first
+        click_sidebar(page, "Sổ Báo cáo Chất lượng")
+        locked_row = page.locator("table tbody tr").filter(has_text="Đã khóa 24h").first
+        expect(locked_row).to_be_visible()
+        locked_row.locator('button[aria-label^="Thao tác khác phiếu"]').click()
+        unlock_btn = page.get_by_role("button", name="Mở khóa 24h")
         expect(unlock_btn).to_be_visible()
         unlock_btn.click()
+
+        confirm_modal = page.get_by_role("dialog")
+        expect(confirm_modal).to_be_visible()
+        confirm_modal.get_by_placeholder("Nhập lý do chi tiết (tối thiểu 5 ký tự)...").fill(
+            "Mở khóa 24h bổ sung ảnh lỗi hiện trường UI-01"
+        )
+        confirm_modal.get_by_role("button", name="Mở khóa 24h").click()
         expect(
-            page.get_by_text("Đã mở khóa chỉnh sửa thêm 24h cho phiếu báo cáo!")
+            page.get_by_text("Đã mở khóa chỉnh sửa thêm 24h cho phiếu báo cáo!").first
         ).to_be_visible()
 
 
@@ -255,7 +265,7 @@ def test_tc_ui_02_bm0402_casting_pour_group_and_cluster_calc(
 
         cast_row = page.locator("table tbody tr").first
         cast_row.get_by_placeholder("Mã mẻ (VD: ME-1024-A)").fill(heat_code)
-        pour_group_select = cast_row.locator("select").nth(1)
+        pour_group_select = cast_row.locator('select[aria-label="Thùng rót chung"]')
         pour_group_select.select_option("THUNG-1")
 
         cluster_input = cast_row.locator('input[placeholder*="22x4"]')
@@ -267,7 +277,10 @@ def test_tc_ui_02_bm0402_casting_pour_group_and_cluster_calc(
         expect(banner).to_be_visible()
         assert "undefined" not in banner.inner_text()
 
-        click_sidebar(page, "Tổng hợp báo cáo công nghệ đúc")
+        click_sidebar(page, "Sổ Báo cáo Chất lượng")
+        bm0402_tab = page.get_by_role("tab", name="BM.04.02 · Công nghệ đúc")
+        if bm0402_tab.is_visible():
+            bm0402_tab.click()
         expect(page.get_by_text(reporter_name).first).to_be_visible()
         assert "NaN" not in page.locator("main").inner_text()
 
@@ -292,7 +305,8 @@ def test_tc_ui_03_piecework_scrap_entry_and_kcs_verify(
     serial_code = "VF-UI-SCRAP-01"
 
     with open_role_page(browser_instance, "PHAN_XUONG") as page:
-        click_sidebar(page, "Sổ hàng hủy bù công đoạn")
+        click_sidebar(page, "Khoán & Hàng hủy/Lỗi")
+        page.locator("button").filter(has_text="Sổ hàng hủy bù công đoạn").first.click()
         page.get_by_role("button", name="Thêm dòng Hàng Hủy").click()
 
         dialog = page.get_by_role("dialog")
@@ -318,12 +332,15 @@ def test_tc_ui_03_piecework_scrap_entry_and_kcs_verify(
         expect(page.get_by_text(serial_code).first).to_be_visible()
 
     with open_role_page(browser_instance, "PHONG_KSCL") as page:
-        click_sidebar(page, "Sổ hàng hủy bù công đoạn")
+        click_sidebar(page, "Khoán & Hàng hủy/Lỗi")
+        page.locator("button").filter(has_text="Sổ hàng hủy bù công đoạn").first.click()
         target_row = page.locator("table tbody tr").filter(has_text=serial_code).first
         expect(target_row).to_be_visible()
         target_row.get_by_role("button", name="Xác nhận").click()
-        expect(target_row.get_by_role("button", name="Mở khóa")).to_be_visible()
         expect(page.get_by_text("KCS đã xác nhận 1 dòng hiện trường.")).to_be_visible()
+        target_row.locator('button[aria-label^="Thao tác dòng"]').click()
+        expect(page.get_by_role("menuitem", name="Mở khóa KCS")).to_be_visible()
+        page.keyboard.press("Escape")
 
 
 def test_tc_ui_04_piecework_rework_sheet_return_and_3tier_approval(
@@ -338,7 +355,8 @@ def test_tc_ui_04_piecework_rework_sheet_return_and_3tier_approval(
     rework_cause = "Mài hàn đắp bavia rãnh lắp ghép UI-04"
 
     with open_role_page(browser_instance, "PHAN_XUONG") as page:
-        click_sidebar(page, "Sổ hàng lỗi và xử lý phát sinh")
+        click_sidebar(page, "Khoán & Hàng hủy/Lỗi")
+        page.locator("button").filter(has_text="Sổ hàng lỗi và xử lý phát sinh").first.click()
         page.get_by_role("button", name="Thêm dòng Hàng Lỗi").click()
 
         dialog = page.get_by_role("dialog")
@@ -366,15 +384,19 @@ def test_tc_ui_04_piecework_rework_sheet_return_and_3tier_approval(
         expect(page.get_by_text(rework_cause).first).to_be_visible()
 
     with open_role_page(browser_instance, "PHONG_KSCL") as page:
-        click_sidebar(page, "Sổ hàng lỗi và xử lý phát sinh")
+        click_sidebar(page, "Khoán & Hàng hủy/Lỗi")
+        page.locator("button").filter(has_text="Sổ hàng lỗi và xử lý phát sinh").first.click()
         rw_row = page.locator("table tbody tr").filter(has_text=rework_cause).first
         expect(rw_row).to_be_visible()
         rw_row.get_by_role("button", name="Xác nhận").click()
-        expect(rw_row.get_by_role("button", name="Mở khóa")).to_be_visible()
+        rw_row.locator('button[aria-label^="Thao tác dòng"]').click()
+        expect(page.get_by_role("menuitem", name="Mở khóa KCS")).to_be_visible()
+        page.keyboard.press("Escape")
 
     sheet_code = ""
     with open_role_page(browser_instance, "PHAN_XUONG") as page:
-        click_sidebar(page, "Phiếu tổng hợp trình duyệt")
+        click_sidebar(page, "Khoán & Hàng hủy/Lỗi")
+        page.locator("button").filter(has_text="Phiếu tổng hợp trình duyệt").first.click()
         page.locator("button").filter(has_text="Lập Phiếu Tổng hợp mới").first.click()
 
         create_modal = page.get_by_role("dialog")
@@ -395,19 +417,23 @@ def test_tc_ui_04_piecework_rework_sheet_return_and_3tier_approval(
         expect(detail_modal.get_by_text("Chờ P.KSCL thẩm tra")).to_be_visible()
 
     with open_role_page(browser_instance, "PHONG_KSCL") as page:
-        click_sidebar(page, "Phiếu tổng hợp trình duyệt")
+        click_sidebar(page, "Khoán & Hàng hủy/Lỗi")
+        page.locator("button").filter(has_text="Phiếu tổng hợp trình duyệt").first.click()
         row = page.locator("table tbody tr").filter(has_text=sheet_code).first
         row.get_by_role("button", name="Xem").click()
 
         detail_modal = page.get_by_role("dialog")
-        detail_modal.get_by_placeholder(
-            "Nhận xét thẩm tra / Lý do trả lại (bắt buộc nếu trả lại)"
+        detail_modal.get_by_role("button", name="Trả lại").click()
+        confirm_modal = page.get_by_role("dialog").last
+        confirm_modal.get_by_placeholder(
+            "Nhập lý do chi tiết (tối thiểu 5 ký tự)..."
         ).fill("Đề nghị phân xưởng đối chiếu lại biên bản bàn giao phôi UI-04")
-        detail_modal.get_by_role("button", name="Trả lại Phân xưởng").click()
+        confirm_modal.get_by_role("button", name="Xác nhận trả lại").click()
         expect(detail_modal.get_by_text("Trả lại chỉnh sửa")).to_be_visible()
 
     with open_role_page(browser_instance, "PHAN_XUONG") as page:
-        click_sidebar(page, "Phiếu tổng hợp trình duyệt")
+        click_sidebar(page, "Khoán & Hàng hủy/Lỗi")
+        page.locator("button").filter(has_text="Phiếu tổng hợp trình duyệt").first.click()
         row = page.locator("table tbody tr").filter(has_text=sheet_code).first
         expect(row.get_by_text("Trả lại chỉnh sửa")).to_be_visible()
         row.get_by_role("button", name="Xem").click()
@@ -417,28 +443,40 @@ def test_tc_ui_04_piecework_rework_sheet_return_and_3tier_approval(
         expect(detail_modal.get_by_text("Chờ P.KSCL thẩm tra")).to_be_visible()
 
     with open_role_page(browser_instance, "PHONG_KSCL") as page:
-        click_sidebar(page, "Phiếu tổng hợp trình duyệt")
+        click_sidebar(page, "Khoán & Hàng hủy/Lỗi")
+        page.locator("button").filter(has_text="Phiếu tổng hợp trình duyệt").first.click()
         row = page.locator("table tbody tr").filter(has_text=sheet_code).first
         row.get_by_role("button", name="Xem").click()
 
         detail_modal = page.get_by_role("dialog")
         detail_modal.get_by_placeholder(
-            "Nhận xét thẩm tra / Lý do trả lại (bắt buộc nếu trả lại)"
+            "Ghi chú nhanh / Lý do trả lại..."
         ).fill("Đã kiểm tra đủ chứng từ hiện trường UI-04")
         detail_modal.get_by_role("button", name="KSCL Thẩm tra Đạt → Trình GĐKT").click()
-        expect(detail_modal.get_by_text("Chờ GĐKT phê duyệt")).to_be_visible()
+        close_btn = detail_modal.locator('button[title="Đóng"]')
+        if close_btn.is_visible():
+            close_btn.click()
+        expect(
+            page.locator("table tbody tr").filter(has_text=sheet_code).first.get_by_text("Chờ GĐKT phê duyệt")
+        ).to_be_visible()
 
     with open_role_page(browser_instance, "GIAM_DOC_KY_THUAT") as page:
-        click_sidebar(page, "Phiếu tổng hợp trình duyệt")
+        click_sidebar(page, "Khoán & Hàng hủy/Lỗi")
+        page.locator("button").filter(has_text="Phiếu tổng hợp trình duyệt").first.click()
         row = page.locator("table tbody tr").filter(has_text=sheet_code).first
         row.get_by_role("button", name="Xem").click()
 
         detail_modal = page.get_by_role("dialog")
         detail_modal.get_by_placeholder(
-            "Ý kiến chỉ đạo / Lý do trả lại (bắt buộc nếu trả lại)"
+            "Ghi chú nhanh / Lý do trả lại..."
         ).fill("Đồng ý quyết toán bổ sung lương khoán UI-04")
-        detail_modal.get_by_role("button", name="Phê duyệt Bổ sung Lương khoán").click()
-        expect(detail_modal.get_by_text("Đã khóa sổ")).to_be_visible()
+        detail_modal.get_by_role("button", name="Duyệt & Mở phiếu kế tiếp").click()
+        close_btn = detail_modal.locator('button[title="Đóng"]')
+        if close_btn.is_visible():
+            close_btn.click()
+        expect(
+            page.locator("table tbody tr").filter(has_text=sheet_code).first.get_by_text("Đã phê duyệt (GĐKT)")
+        ).to_be_visible()
 
 
 # ==============================================================================
@@ -457,7 +495,7 @@ def test_tc_ui_05_customer_complaint_spawn_kph_ticket(
     complaint_desc = "Khách hàng phản ánh rỗ khí bề mặt mặt bích gia công tinh UI-05"
 
     with open_role_page(browser_instance, "KY_SU_NCCN") as page:
-        click_sidebar(page, "KPH và HĐKP")
+        click_sidebar(page, "Họp CN & Hồ sơ KPH")
         page.locator("button").filter(has_text="Khiếu nại khách hàng").first.click()
         page.get_by_role("button", name="Ghi nhận khiếu nại mới").click()
 
@@ -491,7 +529,7 @@ def test_tc_ui_06_internal_kph_6step_closed_loop_to_kb(
     ticket_code = ""
 
     with open_role_page(browser_instance, "KY_SU_NCCN") as page:
-        click_sidebar(page, "KPH và HĐKP")
+        click_sidebar(page, "Họp CN & Hồ sơ KPH")
         page.locator("button").filter(has_text="Hồ sơ KPH").first.click()
         page.get_by_role("button", name="Mở Hồ sơ KPH mới").click()
 
@@ -543,7 +581,7 @@ def test_tc_ui_06_internal_kph_6step_closed_loop_to_kb(
         step3 = page.locator("#kph-step-3")
         expect(step3.get_by_text("Đang triển khai (Bước 3/6)")).to_be_visible()
         pull_draft_btn = step3.get_by_role(
-            "button", name="↓ Lấy nội dung từ Bản dự thảo Bước 2"
+            "button", name="Đồng bộ lại từ Bước 2"
         )
         if pull_draft_btn.is_visible():
             pull_draft_btn.click()
@@ -579,7 +617,7 @@ def test_tc_ui_06_internal_kph_6step_closed_loop_to_kb(
         ).to_be_visible()
 
     with open_role_page(browser_instance, "GIAM_DOC_KY_THUAT") as page:
-        click_sidebar(page, "KPH và HĐKP")
+        click_sidebar(page, "Họp CN & Hồ sơ KPH")
         page.locator("button").filter(has_text="Hồ sơ KPH").first.click()
         ticket_btn = page.get_by_role("button", name=ticket_code).first
         expect(ticket_btn).to_be_visible()
@@ -611,7 +649,7 @@ def test_tc_ui_07_kaizen_project_task_and_bgd_approval(
     project_name = "Dự án UI Giảm rỗ xỉ cổ đậu LFC 2026"
 
     with open_role_page(browser_instance, "KY_SU_NCCN") as page:
-        click_sidebar(page, "Dự Án & Chương Trình Cải Tiến")
+        click_sidebar(page, "Dự án Cải tiến")
         page.get_by_role("button", name="+ Tạo Dự án mới").click()
 
         modal = page.locator("form").last
@@ -642,7 +680,7 @@ def test_tc_ui_07_kaizen_project_task_and_bgd_approval(
         expect(page.get_by_text("1/1 hoàn thành").first).to_be_visible()
 
     with open_role_page(browser_instance, "BAN_GIAM_DOC") as page:
-        click_sidebar(page, "Dự Án & Chương Trình Cải Tiến")
+        click_sidebar(page, "Dự án Cải tiến")
         card_title = page.get_by_text(project_name, exact=True).first
         expect(card_title).to_be_visible()
         approve_btn = (
@@ -652,6 +690,9 @@ def test_tc_ui_07_kaizen_project_task_and_bgd_approval(
             .last
         )
         approve_btn.click()
+        confirm_modal = page.get_by_role("dialog")
+        expect(confirm_modal).to_be_visible()
+        confirm_modal.get_by_role("button", name="Duyệt Hoàn thành").click()
         expect(page.get_by_text("✓ Duyệt bởi:").first).to_be_visible()
 
 
@@ -666,7 +707,8 @@ def test_tc_ui_08_kaizen_report_attachment_approval_and_vectorize(
     report_title = "Báo cáo nghiệm thu lọc gốm 10ppi UI-08"
 
     with open_role_page(browser_instance, "KY_SU_NCCN") as page:
-        click_sidebar(page, "Dự Án & Chương Trình Cải Tiến")
+        click_sidebar(page, "Dự án Cải tiến")
+        page.locator("button").filter(has_text="Quản lý Báo cáo Dự án").first.click()
         page.get_by_role("button", name="+ Báo cáo Dự án").click()
 
         form = page.locator("form").last
@@ -686,30 +728,30 @@ def test_tc_ui_08_kaizen_report_attachment_approval_and_vectorize(
         )
         form.get_by_role("button", name="Lưu Báo cáo (Chờ duyệt)").click()
 
-        page.locator("button").filter(has_text="Quản lý Báo cáo Dự án").first.click()
         expect(page.get_by_text(report_title, exact=True).first).to_be_visible()
 
     with open_role_page(browser_instance, "BAN_GIAM_DOC") as page:
-        click_sidebar(page, "Dự Án & Chương Trình Cải Tiến")
+        click_sidebar(page, "Dự án Cải tiến")
         page.locator("button").filter(has_text="Quản lý Báo cáo Dự án").first.click()
-        rep_card = page.locator("div, tr").filter(has_text=report_title)
-        rep_card.get_by_role("button", name="Duyệt Hoàn thành").last.click()
+        rep_row = page.locator("table tbody tr").filter(has_text=report_title).first
+        rep_row.locator('button[aria-label^="Thao tác báo cáo"]').click()
+        page.get_by_role("menuitem", name="Duyệt Hoàn thành").click()
+        confirm_modal = page.get_by_role("dialog")
+        expect(confirm_modal).to_be_visible()
+        confirm_modal.get_by_role("button", name="Duyệt Hoàn thành").click()
         expect(page.get_by_text("sang Hoàn thành").first).to_be_visible()
 
     with open_role_page(browser_instance, "KY_SU_NCCN") as page:
-        click_sidebar(page, "Dự Án & Chương Trình Cải Tiến")
+        click_sidebar(page, "Dự án Cải tiến")
         page.locator("button").filter(has_text="Quản lý Báo cáo Dự án").first.click()
-        vec_btn = (
-            page.locator("div, tr")
-            .filter(has_text=report_title)
-            .get_by_role("button", name="Vector hóa Tri thức")
-            .last
-        )
-        if vec_btn.is_visible():
-            vec_btn.click()
-            expect(
-                page.get_by_text("Đã chuyển Vector hóa báo cáo").first
-            ).to_be_visible()
+        rep_row = page.locator("table tbody tr").filter(has_text=report_title).first
+        rep_row.locator('button[aria-label^="Thao tác báo cáo"]').click()
+        vec_item = page.get_by_role("menuitem", name="Vector hóa Tri thức")
+        expect(vec_item).to_be_visible()
+        vec_item.click()
+        expect(
+            page.get_by_text("Đã chuyển Vector hóa báo cáo").first
+        ).to_be_visible()
 
 
 # ==============================================================================
@@ -729,7 +771,7 @@ def test_tc_ui_09_kb_lesson_card_upload_doc_and_hybrid_search(
     doc_title = "Quy trình sơn khuôn Zircon hai lớp UI-09"
 
     with open_role_page(browser_instance, "QT_DU_LIEU_NCCN") as page:
-        click_sidebar(page, "Kho Tri Thức Công Nghệ")
+        click_sidebar(page, "Kho Tri thức & AI")
 
         # 1. Ghi thẻ bài học
         page.get_by_role("button", name="Ghi thẻ bài học").click()
@@ -768,7 +810,7 @@ def test_tc_ui_09_kb_lesson_card_upload_doc_and_hybrid_search(
 
         # 3. Tìm kiếm lai (Hybrid Vector Search)
         search_box = page.locator(
-            'input[placeholder*="Nhập từ khóa hoặc câu hỏi kỹ thuật"]'
+            'input[placeholder*="Nhập từ khóa tra cứu tài liệu"]'
         ).first
         search_box.fill("Zircon UI-09")
         page.get_by_role("button", name="Tìm lai (Vector)").click()
@@ -780,23 +822,20 @@ def test_tc_ui_10_ontology_rule_ai_advisor_and_budget_governance(
     browser_instance: Browser,
 ) -> None:
     """
-    TC-UI-10: QT_DU_LIEU_NCCN hỏi Tư vấn AI (chế độ an toàn 0 USD không cần API key) & thêm mới Luật Ontology;
+    TC-UI-10: QT_DU_LIEU_NCCN tra cứu Kho Tri thức & thêm mới Luật Ontology;
     sau đó ADMIN mở tab Ngân Sách AI cập nhật ngưỡng cảnh báo ngân sách.
     """
     rule_code = "UI_SLAG_TRAP_10"
 
     with open_role_page(browser_instance, "QT_DU_LIEU_NCCN") as page:
-        click_sidebar(page, "Kho Tri Thức Công Nghệ")
+        click_sidebar(page, "Kho Tri thức & AI")
 
-        # 1. Hỏi Tư vấn AI trực tiếp trên UI
+        # 1. Tra cứu Hybrid Search trực tiếp trên UI
         search_box = page.locator(
-            'input[placeholder*="Nhập từ khóa hoặc câu hỏi kỹ thuật"]'
+            'input[placeholder*="Nhập từ khóa tra cứu tài liệu"]'
         ).first
-        search_box.fill("Cách khắc phục rỗ khí dưới da mác thép SCW480?")
-        page.get_by_role("button", name="Hỏi Tư vấn AI").click()
-        expect(
-            page.get_by_text("Phiếu Tổng Hợp Tư Vấn Kỹ Thuật VICO").first
-        ).to_be_visible()
+        search_box.fill("SCW480")
+        page.get_by_role("button", name="Tìm lai (Vector)").click()
 
         # 2. Thêm Luật Ontology Luyện kim
         page.locator("button").filter(
@@ -823,7 +862,7 @@ def test_tc_ui_10_ontology_rule_ai_advisor_and_budget_governance(
         expect(page.get_by_text(rule_code).first).to_be_visible()
 
     with open_role_page(browser_instance, "ADMIN") as page:
-        click_sidebar(page, "Kho Tri Thức Công Nghệ")
+        click_sidebar(page, "Kho Tri thức & AI")
         page.locator("button").filter(has_text="Ngân Sách AI").first.click()
         cfg_btn = page.get_by_role("button", name="Cấu hình API & Ngân sách")
         if cfg_btn.is_visible():
@@ -868,7 +907,8 @@ def test_tc_ui_11_propose_product_create_customer_and_approve_catalog(
 
     with open_role_page(browser_instance, "PHAN_XUONG") as page:
         click_sidebar(page, "Báo cáo Ca sản xuất")
-        page.get_by_role("button", name="Đề xuất SP mới").click()
+        page.get_by_role("button", name="Thao tác khác").click()
+        page.get_by_role("button", name="+ Đề xuất SP mới").click()
         page.get_by_placeholder("VD: Ishizue 500-1200").fill(proposed_name)
         page.get_by_placeholder("VD: SCW480").fill("WCB")
         page.get_by_placeholder("Khách hàng / số lượng lô đầu...").fill(
@@ -931,7 +971,7 @@ def test_tc_ui_12_product_dossier_and_spectrometer_grade_match(
     with open_role_page(browser_instance, "KY_SU_NCCN") as page:
         click_sidebar(page, "Danh mục Chuẩn NCCN")
 
-        open_dossier_btn = page.get_by_role("button", name="Mở Hồ sơ").first
+        open_dossier_btn = page.locator('button[title="Mở Hồ sơ Kỹ thuật SP"]').first
         expect(open_dossier_btn).to_be_visible()
         open_dossier_btn.click()
         back_btn = page.locator("button").filter(has_text="Quay lại").first
@@ -982,14 +1022,15 @@ def test_tc_ui_13_login_form_rbac_user_matrix_toggle_and_reset(
         login_input = page.locator("#vico-login-email")
         expect(login_input).to_be_visible()
         login_input.fill("admin@vico.vn")
-        page.get_by_role("button", name="Truy cập VICO QMS").click()
+        page.locator("#vico-login-password").fill("Vico@2026")
+        page.get_by_role("button", name="Đăng nhập VICO QMS").click()
 
         expect(page.locator("aside")).to_be_visible()
-        click_sidebar(page, "Phân quyền & Nhật ký")
+        click_sidebar(page, "Quản trị Hệ thống")
 
         # 1. Cấp tài khoản mới qua form UI
-        page.get_by_placeholder("Email (VD: duc2@vico.vn)").fill(new_user_email)
-        page.get_by_placeholder("Tên hiển thị").fill(new_user_name)
+        page.get_by_placeholder("VD: duc2@vico.vn hoặc gmail").fill(new_user_email)
+        page.get_by_placeholder("VD: Tài khoản PX Đúc 2").fill(new_user_name)
         page.get_by_role("button", name="+ Cấp quyền Tài khoản").click()
         expect(page.get_by_text(new_user_email).first).to_be_visible()
 
@@ -1003,10 +1044,16 @@ def test_tc_ui_13_login_form_rbac_user_matrix_toggle_and_reset(
             toggleable_cell.click()
 
         # 3. Khôi phục ma trận phân quyền mặc định để bảo toàn trạng thái chuẩn Oracle
+        page.get_by_role("button", name="Khôi phục mặc định").click()
+        confirm_modal = page.get_by_role("dialog")
+        expect(confirm_modal).to_be_visible()
+        confirm_modal.get_by_placeholder(
+            "VD: Đặt lại phân quyền chuẩn sau đợt kiểm tra nội bộ..."
+        ).fill("Khôi phục phân quyền chuẩn sau kiểm thử E2E UI-13")
         with page.expect_response(
             lambda r: "/api/rbac/reset-defaults" in r.url and r.status == 200
         ):
-            page.get_by_role("button", name="Khôi phục mặc định").click()
+            confirm_modal.get_by_role("button", name="Khôi phục mặc định").click()
 
         expect(page.locator("table").last.get_by_text("admin@vico.vn").first).to_be_visible()
 

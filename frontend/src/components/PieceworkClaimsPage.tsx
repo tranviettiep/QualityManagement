@@ -1,9 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useBusyAction } from '../hooks/useBusyAction';
 import {
   AlertTriangle,
   ArrowRight,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Coins,
   Download,
@@ -11,13 +14,16 @@ import {
   FileCheck2,
   FileText,
   Hammer,
+  History,
   Layers,
   Lock,
+  MoreHorizontal,
   Pencil,
   Plus,
   Printer,
   RefreshCw,
   RotateCcw,
+  Save,
   Search,
   Send,
   ShieldCheck,
@@ -25,24 +31,30 @@ import {
   Unlock,
   X,
 } from 'lucide-react';
-import { apiFetch, apiFetchBlob } from '../api';
+import { apiFetch, apiFetchBlob, getSavedToken } from '../api';
 import {
   AuthSession,
   BM0403PieceworkSuggestionItem,
   DefectTypeItem,
+  PieceworkBatchReviewOut,
   PieceworkClaimSheetItem,
   PieceworkEntryItem,
   PieceworkItemType,
+  PieceworkSheetHistoryItem,
   ProductFamilyItem,
   ProductItem,
   WorkshopBrief,
 } from '../types';
 import { QuickDatePresetBar } from './QuickDatePresetBar';
+import { useToast } from './ui/ToastProvider';
+import { ConfirmReasonModal } from './ui/ConfirmReasonModal';
+import { formatDateTimeVn, formatDateVn } from '../utils/formatters';
 
 interface PieceworkClaimsPageProps {
   session: AuthSession;
   embedded?: boolean;
   fixedTab?: MainTab;
+  initialTab?: MainTab;
   onNavigateToSheet?: (sheetId: number) => void;
   externalFocusSheetId?: number | null;
   onClearExternalFocusSheet?: () => void;
@@ -58,6 +70,81 @@ interface DraftScrapPieceRow {
   handover_destination: string;
   unit_price_vnd: string;
   note: string;
+}
+
+interface DirtySheetRowDraft {
+  piece_serial_code?: string;
+  cause_text?: string;
+  weight_kg?: string;
+  stage_completion_pct?: string;
+  handover_destination?: string;
+  unit_price_vnd?: string;
+  quantity?: string;
+  rework_hours?: string;
+}
+
+const SHEET_HISTORY_FIELD_LABELS: Record<string, string> = {
+  title: 'Tiêu đề phiếu',
+  period_start: 'Từ ngày',
+  period_end: 'Đến ngày',
+  prepared_by: 'Người lập',
+  notes: 'Ghi chú phiếu',
+  entry_ids: 'Danh sách dòng',
+  piece_serial_code: 'Mã phôi',
+  cause_text: 'Nguyên nhân',
+  handover_destination: 'Nơi giao',
+  weight_kg: 'KL (kg)',
+  stage_completion_pct: '% CĐ',
+  unit_price_vnd: 'Đơn giá',
+  amount_vnd: 'Thành tiền',
+  quantity: 'SL',
+  rework_hours: 'Giờ XL',
+  note: 'Ghi chú dòng',
+  entry_date: 'Ngày phát sinh',
+};
+
+const SHEET_HISTORY_ACTION_LABELS: Record<string, { label: string; tone: 'neutral' | 'primary' | 'warning' | 'danger' | 'success' }> = {
+  CREATE: { label: 'Lập phiếu tổng hợp', tone: 'primary' },
+  UPDATE: { label: 'Cập nhật thông tin / dòng phiếu', tone: 'primary' },
+  UPDATE_SHEET_ENTRY: { label: 'Sửa dữ liệu dòng trên phiếu', tone: 'warning' },
+  KCS_VERIFY_ENTRIES: { label: 'KCS xác nhận lại hiện trường', tone: 'success' },
+  KCS_UNVERIFY_ENTRIES: { label: 'KCS mở khóa xác nhận', tone: 'warning' },
+  SUBMIT_TO_KSCL: { label: 'Gửi Phòng KSCL thẩm tra', tone: 'primary' },
+  KSCL_APPROVE: { label: 'Phòng KSCL thẩm tra đạt → Chuyển GĐKT', tone: 'success' },
+  KSCL_RETURN: { label: 'Phòng KSCL trả lại chỉnh sửa', tone: 'danger' },
+  TECH_DIRECTOR_APPROVE: { label: 'GĐKT phê duyệt chính thức', tone: 'success' },
+  TECH_DIRECTOR_RETURN: { label: 'GĐKT trả lại chỉnh sửa', tone: 'danger' },
+};
+
+function formatHistoryFieldVal(val: unknown): string {
+  if (val === null || val === undefined || val === '') return 'Trống';
+  if (Array.isArray(val)) return `${val.length} dòng (#${val.join(', #')})`;
+  if (typeof val === 'number') return val.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  return String(val);
+}
+
+function getOriginalSheetRowField(
+  ent: PieceworkEntryItem,
+  field: keyof DirtySheetRowDraft,
+): string {
+  switch (field) {
+    case 'piece_serial_code':
+      return ent.piece_serial_code || '';
+    case 'cause_text':
+      return ent.cause_text || '';
+    case 'weight_kg':
+      return ent.weight_kg !== null ? String(ent.weight_kg) : '';
+    case 'stage_completion_pct':
+      return ent.stage_completion_pct !== null ? String(ent.stage_completion_pct) : '';
+    case 'handover_destination':
+      return ent.handover_destination || '';
+    case 'unit_price_vnd':
+      return ent.unit_price_vnd !== null ? String(ent.unit_price_vnd) : '';
+    case 'quantity':
+      return String(ent.quantity || 1);
+    case 'rework_hours':
+      return ent.rework_hours !== null ? String(ent.rework_hours) : '';
+  }
 }
 
 const SCRAP_DESTINATIONS = ['Hồi liệu', 'PX Liệu', 'Kho phế'];
@@ -96,25 +183,30 @@ function formatVnd(val: number | null | undefined): string {
   return val.toLocaleString('en-US');
 }
 
-function formatDateVn(iso: string | null | undefined): string {
-  if (!iso) return '—';
-  const d = iso.slice(0, 10).split('-');
-  if (d.length !== 3) return iso;
-  return `${d[2]}/${d[1]}/${d[0]}`;
+function calcPriceDeltaPct(
+  currentPrice: number | null | undefined,
+  prevPrice: number | null | undefined,
+): number | null {
+  if (
+    currentPrice === null ||
+    currentPrice === undefined ||
+    Number.isNaN(currentPrice) ||
+    prevPrice === null ||
+    prevPrice === undefined ||
+    Number.isNaN(prevPrice) ||
+    prevPrice <= 0
+  ) {
+    return null;
+  }
+  return ((currentPrice - prevPrice) / prevPrice) * 100;
 }
 
-function formatDateTimeVn(iso: string | null | undefined): string {
-  if (!iso) return '—';
-  const dt = new Date(iso);
-  if (Number.isNaN(dt.getTime())) return iso;
-  return dt.toLocaleString('vi-VN', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
+type ConfirmActionState =
+  | { kind: 'delete_entry'; entryId: number; label: string }
+  | { kind: 'unlock_kcs'; entryId: number; label: string }
+  | { kind: 'delete_sheet'; sheet: PieceworkClaimSheetItem }
+  | { kind: 'return_sheet'; sheet: PieceworkClaimSheetItem; stage: 'kscl' | 'director' }
+  | { kind: 'batch_return'; sheetIds: number[]; stage: 'kscl' | 'director' };
 
 function getMonthRange(): { start: string; end: string } {
   const now = new Date();
@@ -133,21 +225,37 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
   session,
   embedded = false,
   fixedTab,
+  initialTab,
   onNavigateToSheet,
   externalFocusSheetId,
   onClearExternalFocusSheet,
   onSheetsChanged,
 }) => {
+  const { toast } = useToast();
+  const [actionBusy, runOnce] = useBusyAction();
   const perms = session.permissions;
   const canCreateEdit = Boolean(perms['piecework.create_edit_own']);
   const canVerifyKscl = Boolean(perms['piecework.verify_kscl']);
   const canApproveDirector = Boolean(perms['piecework.approve_tech_director']);
+  const canBatchReviewSheets = canVerifyKscl || canApproveDirector;
   const isWorkshopRole = session.user.role_code === 'PHAN_XUONG';
+  const isExecutiveRole =
+    session.user.role_code === 'GIAM_DOC_KY_THUAT' ||
+    session.user.role_code === 'BAN_GIAM_DOC';
 
   const defaultMonth = useMemo(() => getMonthRange(), []);
   const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
 
-  const [mainTab, setMainTab] = useState<MainTab>(fixedTab || 'scrap_ledger');
+  const [mainTab, setMainTab] = useState<MainTab>(() => {
+    if (fixedTab) return fixedTab;
+    if (externalFocusSheetId) return 'claim_sheets';
+    if (isExecutiveRole && (!initialTab || initialTab === 'scrap_ledger')) {
+      return 'claim_sheets';
+    }
+    return initialTab || 'scrap_ledger';
+  });
+  const prevInitialTabRef = useRef<MainTab | undefined>(initialTab);
+  const prevRoleCodeRef = useRef<string>(session.user.role_code);
   const [sheetDetailModalOpen, setSheetDetailModalOpen] = useState<boolean>(false);
   const [unbundledOnly, setUnbundledOnly] = useState<boolean>(true);
   const [dateFrom, setDateFrom] = useState<string>(defaultMonth.start);
@@ -171,9 +279,14 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
   const [activeSheetId, setActiveSheetId] = useState<number | null>(null);
 
   const [selectedEntryIds, setSelectedEntryIds] = useState<number[]>([]);
+  const [selectedSheetIds, setSelectedSheetIds] = useState<number[]>([]);
+  const [dirtyPrices, setDirtyPrices] = useState<Record<number, string>>({});
+  const [savingDirtyPrices, setSavingDirtyPrices] = useState<boolean>(false);
+  const [batchProcessing, setBatchProcessing] = useState<boolean>(false);
+  const [confirmAction, setConfirmAction] = useState<ConfirmActionState | null>(null);
+  const [confirmLoading, setConfirmLoading] = useState<boolean>(false);
+  const [openRowMenuKey, setOpenRowMenuKey] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   // Modal kê khai (từ gợi ý BM.04.03 hoặc thêm mới trực tiếp)
   const [entryModalOpen, setEntryModalOpen] = useState<boolean>(false);
@@ -205,18 +318,43 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
   const [editDest, setEditDest] = useState<string>('');
   const [editNote, setEditNote] = useState<string>('');
 
-  // Modal gom Phiếu tổng hợp kỳ
+  // Modal gom Phiếu tổng hợp kỳ & chỉnh sửa thông tin Phiếu nháp/Trả lại
   const [createSheetModalOpen, setCreateSheetModalOpen] = useState<boolean>(false);
   const [sheetTitle, setSheetTitle] = useState<string>('');
   const [sheetPreparedBy, setSheetPreparedBy] = useState<string>(session.user.full_name);
   const [sheetNotes, setSheetNotes] = useState<string>('');
+  const [editSheetTitle, setEditSheetTitle] = useState<string>('');
+  const [editSheetPeriodStart, setEditSheetPeriodStart] = useState<string>('');
+  const [editSheetPeriodEnd, setEditSheetPeriodEnd] = useState<string>('');
+  const [editSheetPreparedBy, setEditSheetPreparedBy] = useState<string>('');
+  const [editSheetNotes, setEditSheetNotes] = useState<string>('');
+  const [savingSheetMeta, setSavingSheetMeta] = useState<boolean>(false);
+  const [addingEntryId, setAddingEntryId] = useState<string>('');
+  const [dirtySheetRows, setDirtySheetRows] = useState<
+    Record<number, DirtySheetRowDraft>
+  >({});
+  const [savingSheetRows, setSavingSheetRows] = useState<boolean>(false);
+  const [sheetHistory, setSheetHistory] = useState<PieceworkSheetHistoryItem[]>([]);
+  const [loadingSheetHistory, setLoadingSheetHistory] = useState<boolean>(false);
+  const [historyExpanded, setHistoryExpanded] = useState<boolean>(false);
 
   // Duyệt / Trả lại trên Phiếu tổng hợp
-  const [decisionActorName, setDecisionActorName] = useState<string>(
-    session.user.full_name,
-  );
   const [decisionNote, setDecisionNote] = useState<string>('');
   const [printPreviewOpen, setPrintPreviewOpen] = useState<boolean>(false);
+  const [isMobile, setIsMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 767px)').matches
+      : false,
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const sync = () => setIsMobile(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
 
   const isEligibleUserWorkshop = useMemo(() => {
     if (!isWorkshopRole) return true;
@@ -240,21 +378,19 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
       setProductFamilies(famList);
       setProducts(prodList);
       setDefectTypes(defList);
-      setDecisionActorName(session.user.full_name);
       if (isWorkshopRole && session.user.workshop_unit_id) {
         setSelectedWorkshopId(session.user.workshop_unit_id);
       } else {
         setSelectedWorkshopId(null);
       }
     } catch (err) {
-      setErrorMsg((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
   const loadWorkspaceData = async () => {
     if (!isEligibleUserWorkshop) return;
     setLoading(true);
-    setErrorMsg(null);
     try {
       const baseQs = new URLSearchParams();
       if (dateFrom) {
@@ -304,6 +440,10 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
       setSuggestions(sugRes);
       setEntries(entRes);
       setSheets(sheetRes);
+      setDirtyPrices({});
+      setSelectedSheetIds((prev) =>
+        prev.filter((id) => sheetRes.some((s) => s.id === id)),
+      );
       if (sheetRes.length > 0) {
         setActiveSheetId((prev) =>
           prev && sheetRes.some((s) => s.id === prev) ? prev : sheetRes[0].id,
@@ -316,7 +456,7 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
         selectedWorkshopId ||
         session.user.workshop_unit_id ||
         wsListFirstId(workshops);
-      if (targetWs) {
+      if (canCreateEdit && targetWs && getSavedToken()) {
         const prices = await apiFetch<Record<string, number>>(
           `/api/piecework/last-unit-prices?workshop_unit_id=${targetWs}`,
         );
@@ -327,7 +467,7 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
         setLastPrices(mapped);
       }
     } catch (err) {
-      setErrorMsg((err as Error).message);
+      toast.error((err as Error).message);
     } finally {
       setLoading(false);
     }
@@ -357,8 +497,56 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
     if (fixedTab) {
       setMainTab(fixedTab);
       setSelectedEntryIds([]);
+      return;
     }
-  }, [fixedTab]);
+    const initialChanged = prevInitialTabRef.current !== initialTab;
+    const roleChanged = prevRoleCodeRef.current !== session.user.role_code;
+    prevInitialTabRef.current = initialTab;
+    prevRoleCodeRef.current = session.user.role_code;
+
+    if (roleChanged && !externalFocusSheetId) {
+      setMainTab(
+        isExecutiveRole && (!initialTab || initialTab === 'scrap_ledger')
+          ? 'claim_sheets'
+          : initialTab || 'scrap_ledger',
+      );
+      setSelectedEntryIds([]);
+      setSelectedSheetIds([]);
+      return;
+    }
+
+    if (initialChanged && initialTab) {
+      setMainTab(initialTab);
+      setSelectedEntryIds([]);
+    }
+  }, [fixedTab, initialTab, session.user.role_code, isExecutiveRole, externalFocusSheetId]);
+
+  useEffect(() => {
+    const onDocMouseDown = (ev: MouseEvent) => {
+      const target = ev.target as HTMLElement | null;
+      if (!target?.closest('[data-pw-row-menu]')) {
+        setOpenRowMenuKey(null);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        setOpenRowMenuKey(null);
+        if (editingEntry) {
+          setEditingEntry(null);
+          return;
+        }
+        setEntryModalOpen(false);
+        setCreateSheetModalOpen(false);
+        setSheetDetailModalOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocMouseDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocMouseDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
 
   useEffect(() => {
     if (externalFocusSheetId) {
@@ -383,6 +571,51 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
     () => sheets.find((s) => s.id === activeSheetId) || null,
     [sheets, activeSheetId],
   );
+
+  useEffect(() => {
+    if (!activeSheet) return;
+    setEditSheetTitle(activeSheet.title || '');
+    setEditSheetPeriodStart(activeSheet.period_start || '');
+    setEditSheetPeriodEnd(activeSheet.period_end || '');
+    setEditSheetPreparedBy(activeSheet.prepared_by || '');
+    setEditSheetNotes(activeSheet.notes || '');
+  }, [
+    activeSheet?.id,
+    activeSheet?.updated_at,
+    activeSheet?.title,
+    activeSheet?.period_start,
+    activeSheet?.period_end,
+    activeSheet?.prepared_by,
+    activeSheet?.notes,
+    sheetDetailModalOpen,
+  ]);
+
+  const loadSheetHistory = useCallback(async (sheetId: number) => {
+    setLoadingSheetHistory(true);
+    try {
+      const items = await apiFetch<PieceworkSheetHistoryItem[]>(
+        `/api/piecework/sheets/${sheetId}/history`,
+      );
+      setSheetHistory(items);
+    } catch {
+      setSheetHistory([]);
+    } finally {
+      setLoadingSheetHistory(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    setAddingEntryId('');
+    setDirtySheetRows({});
+    setHistoryExpanded(false);
+  }, [activeSheet?.id, sheetDetailModalOpen]);
+
+  useEffect(() => {
+    if (!sheetDetailModalOpen || !activeSheet?.id) {
+      return;
+    }
+    void loadSheetHistory(activeSheet.id);
+  }, [sheetDetailModalOpen, activeSheet?.id, activeSheet?.updated_at, loadSheetHistory]);
 
   const scrapSuggestions = useMemo(
     () => suggestions.filter((s) => s.item_type === 'SCRAP'),
@@ -572,11 +805,48 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
   const handleSaveEntryModal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formWorkshopId || !formProductId) {
-      setErrorMsg('Vui lòng chọn Phân xưởng và Sản phẩm.');
+      toast.error('Vui lòng chọn Phân xưởng và Sản phẩm.');
       return;
     }
+    if (formItemType === 'SCRAP') {
+      for (let i = 0; i < formScrapRows.length; i += 1) {
+        const r = formScrapRows[i];
+        const idxLabel = `Phôi #${i + 1}`;
+        if (!r.piece_serial_code.trim()) {
+          toast.error(`${idxLabel}: Vui lòng nhập Mã số phôi (không để trống).`);
+          return;
+        }
+        const w = Number(r.weight_kg);
+        if (!r.weight_kg.trim() || !Number.isFinite(w) || w <= 0) {
+          toast.error(`${idxLabel}: Khối lượng (kg) phải lớn hơn 0.`);
+          return;
+        }
+        const p = Number(r.stage_completion_pct);
+        if (!r.stage_completion_pct.trim() || !Number.isFinite(p) || p <= 0 || p > 100) {
+          toast.error(`${idxLabel}: % Công đoạn phải từ 1% đến 100%.`);
+          return;
+        }
+        if (r.unit_price_vnd.trim() !== '') {
+          const up = Number(r.unit_price_vnd);
+          if (!Number.isFinite(up) || up < 0) {
+            toast.error(`${idxLabel}: Đơn giá (VNĐ/kg) không được âm.`);
+            return;
+          }
+        }
+      }
+    } else {
+      const q = Number(formReworkQty);
+      if (!Number.isInteger(q) || q < 1) {
+        toast.error('Số lượng chi tiết phải là số nguyên >= 1.');
+        return;
+      }
+      const h = Number(formReworkHours);
+      if (!formReworkHours.trim() || !Number.isFinite(h) || h <= 0) {
+        toast.error('Thời gian xử lý (giờ công) phải lớn hơn 0.');
+        return;
+      }
+    }
     setSavingEntry(true);
-    setErrorMsg(null);
     try {
       const payloadEntries =
         formItemType === 'SCRAP'
@@ -625,10 +895,10 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
         body: JSON.stringify({ entries: payloadEntries }),
       });
       setEntryModalOpen(false);
-      setSuccessMsg('Đã lưu vào Sổ kê khai công phát sinh.');
+      toast.success('Đã lưu vào Sổ kê khai công phát sinh.');
       await loadWorkspaceData();
     } catch (err) {
-      setErrorMsg((err as Error).message);
+      toast.error((err as Error).message);
     } finally {
       setSavingEntry(false);
     }
@@ -654,7 +924,44 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
   const handleSaveEditEntry = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingEntry) return;
-    setErrorMsg(null);
+    const canEditTech =
+      !editingEntry.kcs_verified || editingEntry.claim_sheet_status === 'RETURNED';
+    if (editingEntry.item_type === 'SCRAP') {
+      if (editUnitPrice.trim() !== '') {
+        const up = Number(editUnitPrice);
+        if (!Number.isFinite(up) || up < 0) {
+          toast.error('Đơn giá (VNĐ/kg) không được âm.');
+          return;
+        }
+      }
+      if (canEditTech) {
+        if (!editSerial.trim()) {
+          toast.error('Mã số phôi không được để trống.');
+          return;
+        }
+        const w = Number(editWeight);
+        if (!editWeight.trim() || !Number.isFinite(w) || w <= 0) {
+          toast.error('Khối lượng (kg) phải lớn hơn 0.');
+          return;
+        }
+        const p = Number(editPct);
+        if (!editPct.trim() || !Number.isFinite(p) || p <= 0 || p > 100) {
+          toast.error('% Công đoạn phải từ 1% đến 100%.');
+          return;
+        }
+      }
+    } else if (canEditTech) {
+      const q = Number(editQty);
+      if (!Number.isInteger(q) || q < 1) {
+        toast.error('Số lượng phải là số nguyên >= 1.');
+        return;
+      }
+      const h = Number(editHours);
+      if (!editHours.trim() || !Number.isFinite(h) || h <= 0) {
+        toast.error('Thời gian xử lý (giờ) phải lớn hơn 0.');
+        return;
+      }
+    }
     try {
       const body: Record<string, unknown> = {
         note: editNote.trim() || null,
@@ -662,7 +969,7 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
       if (editingEntry.item_type === 'SCRAP') {
         body.unit_price_vnd = editUnitPrice.trim() ? Number(editUnitPrice) : null;
       }
-      if (!editingEntry.kcs_verified) {
+      if (canEditTech) {
         body.cause_text = editCause.trim();
         body.handover_destination = editDest.trim();
         if (editingEntry.item_type === 'SCRAP') {
@@ -675,56 +982,57 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
         }
       }
 
-      await apiFetch<PieceworkEntryItem>(
+      const updated = await apiFetch<PieceworkEntryItem>(
         `/api/piecework/entries/${editingEntry.id}`,
         {
           method: 'PATCH',
           body: JSON.stringify(body),
         },
       );
+      const resetNote =
+        editingEntry.kcs_verified && !updated.kcs_verified
+          ? ' Thông số kỹ thuật đã đổi — cần KCS xác nhận lại dòng này trước khi trình duyệt.'
+          : '';
       setEditingEntry(null);
-      setSuccessMsg('Đã cập nhật dòng kê khai.');
+      toast.success(`Đã cập nhật dòng kê khai.${resetNote}`);
       await loadWorkspaceData();
     } catch (err) {
-      setErrorMsg((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
-  const handleDeleteEntry = async (entryId: number) => {
-    if (!window.confirm('Xóa dòng kê khai này khỏi sổ?')) return;
-    setErrorMsg(null);
+  const executeDeleteEntry = async (entryId: number) => {
     try {
       await apiFetch<void>(`/api/piecework/entries/${entryId}`, {
         method: 'DELETE',
       });
       setSelectedEntryIds((prev) => prev.filter((id) => id !== entryId));
+      toast.success('Đã xóa dòng kê khai.');
       await loadWorkspaceData();
     } catch (err) {
-      setErrorMsg((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
   const handleKcsVerify = async (targetIds: number[], verified: boolean) => {
     if (targetIds.length === 0) return;
-    setErrorMsg(null);
     try {
       await apiFetch<PieceworkEntryItem[]>('/api/piecework/entries/kcs-verify', {
         method: 'POST',
         body: JSON.stringify({
           entry_ids: targetIds,
           verified,
-          verifier_name: session.user.full_name,
         }),
       });
       setSelectedEntryIds([]);
-      setSuccessMsg(
+      toast.success(
         verified
           ? `KCS đã xác nhận ${targetIds.length} dòng hiện trường.`
           : 'Đã mở khóa xác nhận KCS để phân xưởng điều chỉnh.',
       );
       await loadWorkspaceData();
     } catch (err) {
-      setErrorMsg((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
@@ -740,14 +1048,14 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
     );
     const pool = eligibleSelected.length > 0 ? eligibleSelected : baseReady;
     if (pool.length === 0) {
-      setErrorMsg(
+      toast.error(
         'Chưa có dòng nào đã được KCS xác nhận để lập Phiếu tổng hợp. Hãy chờ KCS xác nhận trước.',
       );
       return;
     }
     const wsSet = new Set(pool.map((e) => e.workshop_unit_id));
     if (wsSet.size > 1) {
-      setErrorMsg('Vui lòng lọc theo 1 phân xưởng trước khi gom Phiếu tổng hợp.');
+      toast.error('Vui lòng lọc theo 1 phân xưởng trước khi gom Phiếu tổng hợp.');
       return;
     }
     setSelectedEntryIds(pool.map((e) => e.id));
@@ -779,10 +1087,9 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
         ent.claim_sheet_id === null,
     );
     if (chosen.length === 0) {
-      setErrorMsg('Không có dòng hợp lệ được chọn.');
+      toast.error('Không có dòng hợp lệ được chọn.');
       return;
     }
-    setErrorMsg(null);
     try {
       const created = await apiFetch<PieceworkClaimSheetItem>(
         '/api/piecework/sheets',
@@ -804,102 +1111,431 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
       setMainTab('claim_sheets');
       setActiveSheetId(created.id);
       setSheetDetailModalOpen(true);
-      setSuccessMsg(`Đã tạo phiếu tổng hợp ${created.code}.`);
+      toast.success(`Đã tạo phiếu tổng hợp ${created.code}.`);
       await loadWorkspaceData();
       if (onSheetsChanged) onSheetsChanged();
       if (onNavigateToSheet) onNavigateToSheet(created.id);
     } catch (err) {
-      setErrorMsg((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
+  const handleSaveSheetMeta = async (
+    sheet: PieceworkClaimSheetItem,
+    { silentSuccess = false }: { silentSuccess?: boolean } = {},
+  ): Promise<boolean> => {
+    const cleanTitle = editSheetTitle.trim();
+    if (!cleanTitle) {
+      toast.error('Tiêu đề phiếu không được để trống.');
+      return false;
+    }
+    if (editSheetPeriodStart && editSheetPeriodEnd && editSheetPeriodEnd < editSheetPeriodStart) {
+      toast.error('Ngày kết thúc kỳ không được nhỏ hơn ngày bắt đầu.');
+      return false;
+    }
+    setSavingSheetMeta(true);
+    try {
+      await apiFetch<PieceworkClaimSheetItem>(`/api/piecework/sheets/${sheet.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          title: cleanTitle,
+          period_start: editSheetPeriodStart || sheet.period_start,
+          period_end: editSheetPeriodEnd || sheet.period_end,
+          prepared_by: editSheetPreparedBy.trim() || sheet.prepared_by,
+          notes: editSheetNotes.trim() || null,
+        }),
+      });
+      await loadWorkspaceData();
+      if (onSheetsChanged) onSheetsChanged();
+      if (!silentSuccess) {
+        toast.success('Đã lưu thông tin phiếu tổng hợp.');
+      }
+      return true;
+    } catch (err) {
+      toast.error((err as Error).message);
+      return false;
+    } finally {
+      setSavingSheetMeta(false);
+    }
+  };
+
+  const handleSheetEntryMembership = async (
+    sheet: PieceworkClaimSheetItem,
+    nextEntryIds: number[],
+    successMsg: string,
+  ) => {
+    if (nextEntryIds.length === 0) {
+      toast.error('Phiếu tổng hợp phải có ít nhất 1 dòng. Nếu muốn hủy phiếu hãy bấm "Hủy phiếu (giữ dòng sổ)".');
+      return;
+    }
+    setSavingSheetMeta(true);
+    try {
+      await apiFetch<PieceworkClaimSheetItem>(`/api/piecework/sheets/${sheet.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ entry_ids: nextEntryIds }),
+      });
+      setAddingEntryId('');
+      await loadWorkspaceData();
+      if (onSheetsChanged) onSheetsChanged();
+      toast.success(successMsg);
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setSavingSheetMeta(false);
+    }
+  };
+
+  const dirtySheetRowCount = Object.keys(dirtySheetRows).length;
+
+  const handleSheetRowFieldChange = (
+    ent: PieceworkEntryItem,
+    field: keyof DirtySheetRowDraft,
+    value: string,
+  ) => {
+    const orig = getOriginalSheetRowField(ent, field);
+    setDirtySheetRows((prev) => {
+      const currentRow = { ...(prev[ent.id] || {}) };
+      if (value === orig) {
+        delete currentRow[field];
+      } else {
+        currentRow[field] = value;
+      }
+      if (Object.keys(currentRow).length === 0) {
+        const next = { ...prev };
+        delete next[ent.id];
+        return next;
+      }
+      return { ...prev, [ent.id]: currentRow };
+    });
+  };
+
+  const handleSaveDirtySheetRows = useCallback(
+    async (
+      targetSheet?: PieceworkClaimSheetItem | null,
+    ): Promise<{ ok: boolean; resetKcs: boolean }> => {
+      const rows = Object.entries(dirtySheetRows);
+      if (rows.length === 0) return { ok: true, resetKcs: false };
+      const sheetRef = targetSheet ?? activeSheet;
+      const pool = sheetRef?.entries?.length ? sheetRef.entries : entries;
+
+      const payloads: { ent: PieceworkEntryItem; body: Record<string, unknown> }[] = [];
+      for (const [idStr, draft] of rows) {
+        const idNum = Number(idStr);
+        const ent = pool.find((x) => x.id === idNum);
+        if (!ent) continue;
+
+        const body: Record<string, unknown> = {};
+        if (ent.item_type === 'SCRAP') {
+          if (draft.piece_serial_code !== undefined) {
+            if (!draft.piece_serial_code.trim()) {
+              toast.error(`Dòng #${ent.id}: Mã số phôi không được để trống.`);
+              return { ok: false, resetKcs: false };
+            }
+            body.piece_serial_code = draft.piece_serial_code.trim();
+          }
+          if (draft.weight_kg !== undefined) {
+            const w = Number(draft.weight_kg);
+            if (!draft.weight_kg.trim() || !Number.isFinite(w) || w <= 0) {
+              toast.error(`Dòng #${ent.id}: Khối lượng (kg) phải lớn hơn 0.`);
+              return { ok: false, resetKcs: false };
+            }
+            body.weight_kg = w;
+          }
+          if (draft.stage_completion_pct !== undefined) {
+            const p = Number(draft.stage_completion_pct);
+            if (
+              !draft.stage_completion_pct.trim() ||
+              !Number.isFinite(p) ||
+              p <= 0 ||
+              p > 100
+            ) {
+              toast.error(`Dòng #${ent.id}: % Công đoạn phải từ 1% đến 100%.`);
+              return { ok: false, resetKcs: false };
+            }
+            body.stage_completion_pct = p;
+          }
+          if (draft.unit_price_vnd !== undefined) {
+            if (draft.unit_price_vnd.trim() !== '') {
+              const up = Number(draft.unit_price_vnd);
+              if (!Number.isFinite(up) || up < 0) {
+                toast.error(`Dòng #${ent.id}: Đơn giá (VNĐ/kg) không được âm.`);
+                return { ok: false, resetKcs: false };
+              }
+              body.unit_price_vnd = up;
+            } else {
+              body.unit_price_vnd = null;
+            }
+          }
+        } else {
+          if (draft.quantity !== undefined) {
+            const q = Number(draft.quantity);
+            if (!Number.isInteger(q) || q < 1) {
+              toast.error(`Dòng #${ent.id}: Số lượng phải là số nguyên >= 1.`);
+              return { ok: false, resetKcs: false };
+            }
+            body.quantity = q;
+          }
+          if (draft.rework_hours !== undefined) {
+            const h = Number(draft.rework_hours);
+            if (!draft.rework_hours.trim() || !Number.isFinite(h) || h <= 0) {
+              toast.error(`Dòng #${ent.id}: Thời gian xử lý (giờ) phải lớn hơn 0.`);
+              return { ok: false, resetKcs: false };
+            }
+            body.rework_hours = h;
+          }
+        }
+
+        if (draft.cause_text !== undefined) {
+          body.cause_text = draft.cause_text.trim();
+        }
+        if (draft.handover_destination !== undefined) {
+          if (!draft.handover_destination.trim()) {
+            toast.error(`Dòng #${ent.id}: Nơi giao không được để trống.`);
+            return { ok: false, resetKcs: false };
+          }
+          body.handover_destination = draft.handover_destination.trim();
+        }
+
+        if (Object.keys(body).length > 0) {
+          payloads.push({ ent, body });
+        }
+      }
+
+      if (payloads.length === 0) {
+        setDirtySheetRows({});
+        return { ok: true, resetKcs: false };
+      }
+
+      setSavingSheetRows(true);
+      try {
+        let anyKcsReset = false;
+        for (const item of payloads) {
+          const updated = await apiFetch<PieceworkEntryItem>(
+            `/api/piecework/entries/${item.ent.id}`,
+            {
+              method: 'PATCH',
+              body: JSON.stringify(item.body),
+            },
+          );
+          if (item.ent.kcs_verified && !updated.kcs_verified) {
+            anyKcsReset = true;
+          }
+        }
+        setDirtySheetRows({});
+        await loadWorkspaceData();
+        if (sheetRef) {
+          void loadSheetHistory(sheetRef.id);
+        }
+        if (onSheetsChanged) onSheetsChanged();
+        if (anyKcsReset) {
+          toast.warning(
+            'Đã lưu thay đổi thông số kỹ thuật. Các dòng vừa sửa đã mở khóa KCS — vui lòng nhờ KCS xác nhận lại hiện trường trước khi trình duyệt.',
+          );
+        } else {
+          toast.success(`Đã lưu ${payloads.length} dòng chỉnh sửa trên phiếu.`);
+        }
+        return { ok: true, resetKcs: anyKcsReset };
+      } catch (err) {
+        toast.error((err as Error).message);
+        return { ok: false, resetKcs: false };
+      } finally {
+        setSavingSheetRows(false);
+      }
+    },
+    [
+      activeSheet,
+      entries,
+      dirtySheetRows,
+      loadWorkspaceData,
+      loadSheetHistory,
+      onSheetsChanged,
+    ],
+  );
+
   const handleSubmitSheetToKscl = async (sheet: PieceworkClaimSheetItem) => {
-    setErrorMsg(null);
+    if (dirtySheetRowCount > 0 && activeSheet && activeSheet.id === sheet.id) {
+      const savedRows = await handleSaveDirtySheetRows(sheet);
+      if (!savedRows.ok) return;
+      if (savedRows.resetKcs) return;
+    }
+    const unverifiedCount = sheet.entries.filter((e) => !e.kcs_verified).length;
+    if (unverifiedCount > 0) {
+      toast.error(
+        `Còn ${unverifiedCount} dòng chưa có xác nhận KCS (hoặc vừa sửa thông số kỹ thuật). Vui lòng nhờ KCS xác nhận lại trước khi trình duyệt.`,
+      );
+      return;
+    }
+    if (Object.keys(dirtyPrices).length > 0) {
+      const okPrices = await handleSaveDirtyPrices();
+      if (!okPrices) return;
+    }
+    if (activeSheet && activeSheet.id === sheet.id) {
+      const metaChanged =
+        editSheetTitle.trim() !== (sheet.title || '') ||
+        editSheetPeriodStart !== (sheet.period_start || '') ||
+        editSheetPeriodEnd !== (sheet.period_end || '') ||
+        editSheetPreparedBy.trim() !== (sheet.prepared_by || '') ||
+        (editSheetNotes.trim() || '') !== (sheet.notes || '');
+      if (metaChanged) {
+        const okMeta = await handleSaveSheetMeta(sheet, { silentSuccess: true });
+        if (!okMeta) return;
+      }
+    }
     try {
       await apiFetch<PieceworkClaimSheetItem>(
         `/api/piecework/sheets/${sheet.id}/submit`,
         {
           method: 'POST',
           body: JSON.stringify({
-            actor_name: decisionActorName.trim() || sheet.prepared_by,
+            actor_name: editSheetPreparedBy.trim() || sheet.prepared_by,
           }),
         },
       );
-      setSuccessMsg(`Đã gửi phiếu ${sheet.code} sang Phòng KSCL thẩm tra.`);
+      toast.success(`Đã gửi phiếu ${sheet.code} sang Phòng KSCL thẩm tra.`);
       await loadWorkspaceData();
       if (onSheetsChanged) onSheetsChanged();
     } catch (err) {
-      setErrorMsg((err as Error).message);
+      toast.error((err as Error).message);
     }
+  };
+
+  const findNextPendingSheet = (
+    currentSheetId: number,
+    expectedStatus: 'PENDING_KSCL' | 'PENDING_TECH_DIRECTOR',
+  ): PieceworkClaimSheetItem | null => {
+    const pool = filteredSheets.length > 0 ? filteredSheets : sheets;
+    const idx = pool.findIndex((s) => s.id === currentSheetId);
+    if (idx >= 0) {
+      const after = pool
+        .slice(idx + 1)
+        .find((s) => s.status === expectedStatus && s.id !== currentSheetId);
+      if (after) return after;
+    }
+    return (
+      pool.find((s) => s.status === expectedStatus && s.id !== currentSheetId) ||
+      null
+    );
   };
 
   const handleKsclSheetDecision = async (
     sheet: PieceworkClaimSheetItem,
     decision: 'approve' | 'return',
+    overrideNote?: string,
   ) => {
-    setErrorMsg(null);
+    const noteToSend = (overrideNote ?? decisionNote).trim() || null;
     try {
       await apiFetch<PieceworkClaimSheetItem>(
         `/api/piecework/sheets/${sheet.id}/kscl-review?decision=${decision}`,
         {
           method: 'POST',
           body: JSON.stringify({
-            actor_name: decisionActorName.trim() || session.user.full_name,
-            note: decisionNote.trim() || null,
+            note: noteToSend,
           }),
         },
       );
       setDecisionNote('');
-      setSuccessMsg(
+      const nextPending =
         decision === 'approve'
-          ? `Phòng KSCL đã thẩm tra phiếu ${sheet.code} và trình GĐKT phê duyệt.`
-          : `Đã trả lại phiếu ${sheet.code} cho phân xưởng điều chỉnh.`,
-      );
+          ? findNextPendingSheet(sheet.id, 'PENDING_KSCL')
+          : null;
       await loadWorkspaceData();
       if (onSheetsChanged) onSheetsChanged();
+      if (nextPending) {
+        setActiveSheetId(nextPending.id);
+        toast.success(
+          `KSCL đã thẩm tra ${sheet.code} → Trình GĐKT. Đã mở phiếu kế tiếp ${nextPending.code}.`,
+        );
+      } else {
+        toast.success(
+          decision === 'approve'
+            ? `Phòng KSCL đã thẩm tra phiếu ${sheet.code} và trình GĐKT phê duyệt.`
+            : `Đã trả lại phiếu ${sheet.code} cho phân xưởng điều chỉnh.`,
+        );
+      }
     } catch (err) {
-      setErrorMsg((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
   const handleDirectorSheetDecision = async (
     sheet: PieceworkClaimSheetItem,
     decision: 'approve' | 'return',
+    overrideNote?: string,
   ) => {
-    setErrorMsg(null);
+    const noteToSend = (overrideNote ?? decisionNote).trim() || null;
     try {
       await apiFetch<PieceworkClaimSheetItem>(
         `/api/piecework/sheets/${sheet.id}/director-decision?decision=${decision}`,
         {
           method: 'POST',
           body: JSON.stringify({
-            actor_name: decisionActorName.trim() || session.user.full_name,
-            note: decisionNote.trim() || null,
+            note: noteToSend,
           }),
         },
       );
       setDecisionNote('');
-      setSuccessMsg(
+      const nextPending =
         decision === 'approve'
-          ? `GĐKT đã phê duyệt chính thức phiếu ${sheet.code}.`
-          : `GĐKT đã trả lại phiếu ${sheet.code} để rà soát.`,
+          ? findNextPendingSheet(sheet.id, 'PENDING_TECH_DIRECTOR')
+          : null;
+      await loadWorkspaceData();
+      if (onSheetsChanged) onSheetsChanged();
+      if (nextPending) {
+        setActiveSheetId(nextPending.id);
+        toast.success(
+          `GĐKT đã phê duyệt ${sheet.code}. Đã mở phiếu kế tiếp ${nextPending.code}.`,
+        );
+      } else {
+        toast.success(
+          decision === 'approve'
+            ? `GĐKT đã phê duyệt chính thức phiếu ${sheet.code}.`
+            : `GĐKT đã trả lại phiếu ${sheet.code} để rà soát.`,
+        );
+      }
+    } catch (err) {
+      toast.error((err as Error).message);
+    }
+  };
+
+  const handleBatchSheetReview = async (
+    sheetIds: number[],
+    stage: 'kscl' | 'director',
+    decision: 'approve' | 'return',
+    noteText?: string,
+  ) => {
+    if (sheetIds.length === 0) return;
+    setBatchProcessing(true);
+    try {
+      const endpoint =
+        stage === 'kscl'
+          ? '/api/piecework/sheets/batch-kscl-review'
+          : '/api/piecework/sheets/batch-director-decision';
+      const res = await apiFetch<PieceworkBatchReviewOut>(endpoint, {
+        method: 'POST',
+        body: JSON.stringify({
+          sheet_ids: sheetIds,
+          decision,
+          note: noteText?.trim() || null,
+        }),
+      });
+      setSelectedSheetIds([]);
+      toast.success(
+        decision === 'approve'
+          ? stage === 'kscl'
+            ? `KSCL đã thẩm tra ${res.updated_count} phiếu và trình GĐKT phê duyệt.`
+            : `GĐKT đã phê duyệt hàng loạt ${res.updated_count} phiếu.`
+          : `Đã trả lại ${res.updated_count} phiếu.`,
       );
       await loadWorkspaceData();
       if (onSheetsChanged) onSheetsChanged();
     } catch (err) {
-      setErrorMsg((err as Error).message);
+      toast.error((err as Error).message);
+    } finally {
+      setBatchProcessing(false);
     }
   };
 
-  const handleDeleteDraftSheet = async (sheet: PieceworkClaimSheetItem) => {
-    if (
-      !window.confirm(
-        `Hủy phiếu ${sheet.code}? (Các dòng kê khai bên trong sẽ quay về Sổ hằng ngày, không bị mất).`,
-      )
-    ) {
-      return;
-    }
-    setErrorMsg(null);
+  const executeDeleteDraftSheet = async (sheet: PieceworkClaimSheetItem) => {
     try {
       await apiFetch<void>(`/api/piecework/sheets/${sheet.id}`, {
         method: 'DELETE',
@@ -907,11 +1543,11 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
       if (activeSheetId === sheet.id) {
         setSheetDetailModalOpen(false);
       }
-      setSuccessMsg(`Đã hủy phiếu ${sheet.code}.`);
+      toast.success(`Đã hủy phiếu ${sheet.code}.`);
       await loadWorkspaceData();
       if (onSheetsChanged) onSheetsChanged();
     } catch (err) {
-      setErrorMsg((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
@@ -929,31 +1565,138 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
       a.remove();
       URL.revokeObjectURL(url);
     } catch (err) {
-      setErrorMsg((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
-  const handleInlineUnitPriceBlur = async (
-    ent: PieceworkEntryItem,
-    rawVal: string,
-  ) => {
+  const handlePriceInputChange = (ent: PieceworkEntryItem, rawVal: string) => {
     const trimmed = rawVal.trim();
-    const nextPrice = trimmed === '' ? null : Number(trimmed);
-    if (nextPrice !== null && (Number.isNaN(nextPrice) || nextPrice < 0)) return;
-    if (nextPrice === ent.unit_price_vnd) return;
+    const parsed = trimmed === '' ? null : Number(trimmed);
+    setDirtyPrices((prev) => {
+      const next = { ...prev };
+      if (
+        (trimmed === '' || (!Number.isNaN(parsed) && parsed !== null)) &&
+        parsed === ent.unit_price_vnd
+      ) {
+        delete next[ent.id];
+      } else {
+        next[ent.id] = rawVal;
+      }
+      return next;
+    });
+  };
+
+  const dirtyPriceCount = Object.keys(dirtyPrices).length;
+
+  const handleSaveDirtyPrices = useCallback(async (): Promise<boolean> => {
+    const entriesList = Object.entries(dirtyPrices);
+    if (entriesList.length === 0) return true;
+
+    const updates: { id: number; nextPrice: number | null }[] = [];
+    for (const [idStr, rawVal] of entriesList) {
+      const trimmed = rawVal.trim();
+      const parsed = trimmed === '' ? null : Number(trimmed);
+      if (parsed !== null && (Number.isNaN(parsed) || parsed < 0)) {
+        toast.error('Đơn giá phải là số không âm hợp lệ.');
+        return false;
+      }
+      updates.push({ id: Number(idStr), nextPrice: parsed });
+    }
+
+    setSavingDirtyPrices(true);
     try {
-      await apiFetch<PieceworkEntryItem>(`/api/piecework/entries/${ent.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ unit_price_vnd: nextPrice }),
-      });
+      await Promise.all(
+        updates.map((u) =>
+          apiFetch<PieceworkEntryItem>(`/api/piecework/entries/${u.id}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ unit_price_vnd: u.nextPrice }),
+          }),
+        ),
+      );
+      setDirtyPrices({});
+      toast.success(`Đã lưu ${updates.length} đơn giá đã sửa.`);
       await loadWorkspaceData();
+      return true;
     } catch (err) {
-      setErrorMsg((err as Error).message);
+      toast.error((err as Error).message);
+      return false;
+    } finally {
+      setSavingDirtyPrices(false);
+    }
+  }, [dirtyPrices, toast]);
+
+  useEffect(() => {
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') {
+        if (sheetDetailModalOpen && Object.keys(dirtySheetRows).length > 0 && !savingSheetRows) {
+          ev.preventDefault();
+          void handleSaveDirtySheetRows();
+          return;
+        }
+        if (Object.keys(dirtyPrices).length > 0 && !savingDirtyPrices) {
+          ev.preventDefault();
+          void handleSaveDirtyPrices();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    sheetDetailModalOpen,
+    dirtySheetRows,
+    savingSheetRows,
+    handleSaveDirtySheetRows,
+    dirtyPrices,
+    savingDirtyPrices,
+    handleSaveDirtyPrices,
+  ]);
+
+  const handleConfirmModalSubmit = async (reason: string) => {
+    if (!confirmAction) return;
+    setConfirmLoading(true);
+    try {
+      if (confirmAction.kind === 'delete_entry') {
+        await executeDeleteEntry(confirmAction.entryId);
+      } else if (confirmAction.kind === 'unlock_kcs') {
+        await handleKcsVerify([confirmAction.entryId], false);
+      } else if (confirmAction.kind === 'delete_sheet') {
+        await executeDeleteDraftSheet(confirmAction.sheet);
+      } else if (confirmAction.kind === 'return_sheet') {
+        if (confirmAction.stage === 'kscl') {
+          await handleKsclSheetDecision(confirmAction.sheet, 'return', reason);
+        } else {
+          await handleDirectorSheetDecision(
+            confirmAction.sheet,
+            'return',
+            reason,
+          );
+        }
+      } else if (confirmAction.kind === 'batch_return') {
+        await handleBatchSheetReview(
+          confirmAction.sheetIds,
+          confirmAction.stage,
+          'return',
+          reason,
+        );
+      }
+      setConfirmAction(null);
+    } finally {
+      setConfirmLoading(false);
     }
   };
 
   const toggleSelectEntry = (id: number) => {
     setSelectedEntryIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+  };
+
+  const isSheetBatchEligible = (s: PieceworkClaimSheetItem) =>
+    (canVerifyKscl && s.status === 'PENDING_KSCL') ||
+    (canApproveDirector && s.status === 'PENDING_TECH_DIRECTOR');
+
+  const toggleSelectSheet = (id: number) => {
+    setSelectedSheetIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
     );
   };
@@ -1014,9 +1757,9 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
 
   const renderFilterToolbar = (rightActions?: React.ReactNode) => (
     <div className="p-4 border-b border-slate-200 flex flex-wrap items-end justify-between gap-3">
-      <div className="flex flex-wrap items-end gap-2.5">
+      <div className="flex flex-wrap items-end gap-2.5 w-full lg:w-auto">
         {!isWorkshopRole && (
-          <div>
+          <div className="w-full sm:w-auto">
             <label className="block text-[11px] font-semibold text-slate-600 mb-1">
               Phân xưởng
             </label>
@@ -1029,7 +1772,7 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                 setSelectedEntryIds([]);
               }}
               aria-label="Lọc theo phân xưởng"
-              className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold bg-white text-slate-900"
+              className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold bg-white text-slate-900 w-full sm:w-auto"
             >
               <option value="">Tất cả 3 phân xưởng (HT · GCCK · NL1)</option>
               {workshops.map((w) => (
@@ -1041,7 +1784,7 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
           </div>
         )}
 
-        <div>
+        <div className="w-full sm:w-auto">
           <label className="block text-[11px] font-semibold text-slate-600 mb-1">
             Họ sản phẩm
           </label>
@@ -1062,7 +1805,7 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
               setSelectedEntryIds([]);
             }}
             aria-label="Lọc theo họ sản phẩm"
-            className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium bg-white text-slate-900 min-w-[165px]"
+            className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium bg-white text-slate-900 w-full sm:w-auto sm:min-w-[165px]"
           >
             <option value="">Tất cả họ sản phẩm</option>
             {productFamilies.map((f) => (
@@ -1073,7 +1816,7 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
           </select>
         </div>
 
-        <div>
+        <div className="w-full sm:w-auto">
           <label className="block text-[11px] font-semibold text-slate-600 mb-1">
             Sản phẩm
           </label>
@@ -1086,7 +1829,7 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
               setSelectedEntryIds([]);
             }}
             aria-label="Lọc theo sản phẩm"
-            className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium bg-white text-slate-900 min-w-[200px] max-w-[240px]"
+            className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium bg-white text-slate-900 w-full sm:w-auto sm:min-w-[200px] sm:max-w-[240px]"
           >
             <option value="">
               Tất cả sản phẩm ({filteredProductOptions.length})
@@ -1111,7 +1854,7 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
           />
         )}
 
-        <div>
+        <div className="w-full sm:w-auto">
           <label className="block text-[11px] font-semibold text-slate-600 mb-1">
             Từ ngày
           </label>
@@ -1119,11 +1862,11 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
             type="date"
             value={dateFrom}
             onChange={(e) => setDateFrom(e.target.value)}
-            className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900"
+            className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900 w-full sm:w-auto"
           />
         </div>
 
-        <div>
+        <div className="w-full sm:w-auto">
           <label className="block text-[11px] font-semibold text-slate-600 mb-1">
             Đến ngày
           </label>
@@ -1131,11 +1874,11 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
             type="date"
             value={dateTo}
             onChange={(e) => setDateTo(e.target.value)}
-            className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900"
+            className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900 w-full sm:w-auto"
           />
         </div>
 
-        <div className="relative">
+        <div className="relative w-full sm:w-auto">
           <label className="block text-[11px] font-semibold text-slate-600 mb-1">
             Tìm kiếm nhanh
           </label>
@@ -1146,7 +1889,7 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Mã SP, tên SP, số phôi, nguyên nhân..."
-              className="border border-slate-300 rounded-lg pl-8 pr-3 py-1.5 text-xs w-52 bg-white text-slate-900"
+              className="border border-slate-300 rounded-lg pl-8 pr-3 py-1.5 text-xs w-full sm:w-52 bg-white text-slate-900"
             />
           </div>
         </div>
@@ -1253,7 +1996,7 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
             <button
               type="button"
               onClick={loadWorkspaceData}
-              className="h-9 px-3.5 rounded-lg bg-white border border-[#D0D5DD] text-[13px] font-medium text-[#344054] hover:bg-[#F9FAFB] inline-flex items-center gap-1.5 transition"
+              className="min-h-[44px] sm:min-h-0 sm:h-9 px-3.5 rounded-lg bg-white border border-[#D0D5DD] text-[13px] font-medium text-[#344054] hover:bg-[#F9FAFB] inline-flex items-center gap-1.5 transition"
             >
               <RefreshCw className={`w-3.5 h-3.5 text-[#667085] ${loading ? 'animate-spin' : ''}`} />
               <span>Làm mới</span>
@@ -1267,7 +2010,7 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                     mainTab === 'rework_ledger' ? 'REWORK' : 'SCRAP',
                   )
                 }
-                className="h-9 px-4 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white text-[13px] font-semibold inline-flex items-center gap-1.5 shadow-2xs transition"
+                className="min-h-[44px] sm:min-h-0 sm:h-9 px-4 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white text-[13px] font-semibold inline-flex items-center gap-1.5 shadow-2xs transition"
               >
                 <Plus className="w-4 h-4" />
                 <span>
@@ -1288,7 +2031,7 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                 setMainTab('scrap_ledger');
                 setSelectedEntryIds([]);
               }}
-              className={`pb-2.5 -mb-px text-[13.5px] inline-flex items-center gap-2 whitespace-nowrap transition-colors ${
+              className={`min-h-[44px] sm:min-h-0 pt-2 sm:pt-0 pb-2.5 -mb-px text-[13.5px] inline-flex items-center gap-2 whitespace-nowrap transition-colors ${
                 mainTab === 'scrap_ledger'
                   ? 'border-b-2 border-[#4F46E5] text-[#4F46E5] font-semibold'
                   : 'text-[#667085] hover:text-[#101828] font-medium'
@@ -1304,7 +2047,7 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                 setMainTab('rework_ledger');
                 setSelectedEntryIds([]);
               }}
-              className={`pb-2.5 -mb-px text-[13.5px] inline-flex items-center gap-2 whitespace-nowrap transition-colors ${
+              className={`min-h-[44px] sm:min-h-0 pt-2 sm:pt-0 pb-2.5 -mb-px text-[13.5px] inline-flex items-center gap-2 whitespace-nowrap transition-colors ${
                 mainTab === 'rework_ledger'
                   ? 'border-b-2 border-[#4F46E5] text-[#4F46E5] font-semibold'
                   : 'text-[#667085] hover:text-[#101828] font-medium'
@@ -1320,7 +2063,7 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                 setMainTab('claim_sheets');
                 setSelectedEntryIds([]);
               }}
-              className={`pb-2.5 -mb-px text-[13.5px] inline-flex items-center gap-2 whitespace-nowrap transition-colors ${
+              className={`min-h-[44px] sm:min-h-0 pt-2 sm:pt-0 pb-2.5 -mb-px text-[13.5px] inline-flex items-center gap-2 whitespace-nowrap transition-colors ${
                 mainTab === 'claim_sheets'
                   ? 'border-b-2 border-[#4F46E5] text-[#4F46E5] font-semibold'
                   : 'text-[#667085] hover:text-[#101828] font-medium'
@@ -1332,38 +2075,6 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
           </div>
         )}
       </div>
-
-      {/* Thông báo lỗi / thành công */}
-      {errorMsg && (
-        <div className="p-3 rounded-xl bg-[#FEF3F2] border border-[#FECDCA] text-[#B42318] text-xs font-medium flex items-center justify-between gap-2">
-          <span className="flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 shrink-0" />
-            {errorMsg}
-          </span>
-          <button
-            type="button"
-            onClick={() => setErrorMsg(null)}
-            className="p-1 hover:bg-rose-100 rounded"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
-      {successMsg && (
-        <div className="p-3 rounded-xl bg-[#ECFDF3] border border-[#ABEFC6] text-[#027A48] text-xs font-medium flex items-center justify-between gap-2">
-          <span className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            {successMsg}
-          </span>
-          <button
-            type="button"
-            onClick={() => setSuccessMsg(null)}
-            className="p-1 hover:bg-emerald-100 rounded"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
 
       {/* 2. Dải 4 Thẻ Pastel Tổng kết theo đúng trang đang mở */}
       {mainTab === 'scrap_ledger' && (
@@ -1561,13 +2272,19 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
           {scrapSuggestions.length > 0 && (
             <div className="rounded-xl bg-[#FFFDF5] border border-[#FDE68A] p-3 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs font-bold text-[#92400E] flex items-center gap-1.5">
+                <div
+                  className="text-xs font-bold flex items-center gap-1.5"
+                  style={{ color: 'var(--vico-warning-text)' }}
+                >
                   <FileText className="w-3.5 h-3.5 text-[#D97706]" />
                   <span>
                     Có {scrapSuggestions.length} mục Hàng Hủy từ Báo cáo Ca (BM.KTCN.04.03) chờ kê khai bù công đoạn
                   </span>
                 </div>
-                <span className="text-[11px] text-[#B45309]">
+                <span
+                  className="text-[11px]"
+                  style={{ color: 'var(--vico-warning-text)' }}
+                >
                   Bấm &ldquo;Kê khai hủy&rdquo; để kế thừa tự động
                 </span>
               </div>
@@ -1576,20 +2293,20 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                 {scrapSuggestions.map((sug) => (
                   <div
                     key={`${sug.source_defect_row_id}-SCRAP`}
-                    className="bg-white border border-[#EAECF0] rounded-lg px-3 py-1.5 flex items-center justify-between gap-2 text-xs"
+                    className="bg-white border border-[#EAECF0] rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
                   >
-                    <div className="flex items-center gap-2 min-w-0 truncate">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
                       <span className="px-1.5 py-0.5 rounded text-[11px] font-bold bg-[#FEF3F2] text-[#B42318] shrink-0">
                         Hủy: {sug.remaining_qty} phôi
                       </span>
-                      <span className="font-bold text-slate-900 shrink-0">
+                      <span className="font-bold text-slate-900 whitespace-normal break-words leading-snug">
                         {sug.product.name}
                       </span>
-                      <span className="text-slate-500 shrink-0">
+                      <span className="text-slate-500 whitespace-normal break-words leading-snug">
                         ({sug.product.steel_grade} · {formatDateVn(sug.report_date)} ·{' '}
                         {sug.workshop_unit.name})
                       </span>
-                      <span className="text-slate-600 truncate">
+                      <span className="text-slate-600 whitespace-normal break-words leading-snug">
                         — Nguyên nhân: {sug.suggested_cause_text || '—'}
                       </span>
                     </div>
@@ -1598,7 +2315,7 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                       <button
                         type="button"
                         onClick={() => openModalFromSuggestion(sug)}
-                        className="shrink-0 h-7 px-2.5 rounded-md bg-[#4F46E5] hover:bg-[#4338CA] text-white text-[11.5px] font-semibold inline-flex items-center gap-1"
+                        className="shrink-0 min-h-[44px] sm:min-h-0 sm:h-7 px-3 sm:px-2.5 rounded-md bg-[#4F46E5] hover:bg-[#4338CA] text-white text-[11.5px] font-semibold inline-flex items-center gap-1"
                       >
                         <span>Kê khai hủy</span>
                         <ArrowRight className="w-3 h-3" />
@@ -1653,6 +2370,245 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
               </>,
             )}
 
+            {isMobile ? (
+              <div className="p-3 space-y-3">
+                {scrapEntries.length === 0 ? (
+                  <div className="py-10 text-center text-xs text-slate-400">
+                    Chưa có dòng Hàng Hủy bù công đoạn nào phù hợp bộ lọc.
+                  </div>
+                ) : (
+                  <>
+                    {scrapEntries.map((ent) => {
+                      const lockedBySheet =
+                        ent.claim_sheet_status !== null &&
+                        ent.claim_sheet_status !== 'DRAFT' &&
+                        ent.claim_sheet_status !== 'RETURNED';
+                      const canUnlock =
+                        canVerifyKscl && ent.kcs_verified && !lockedBySheet;
+                      const canEdit = canCreateEdit && !lockedBySheet;
+                      const canDel =
+                        canCreateEdit &&
+                        !ent.kcs_verified &&
+                        ent.claim_sheet_id === null;
+                      const previewAmt =
+                        dirtyPrices[ent.id] !== undefined
+                          ? (() => {
+                              const raw = dirtyPrices[ent.id].trim();
+                              const parsed = raw === '' ? null : Number(raw);
+                              return calcHalfUpAmount(
+                                ent.weight_kg,
+                                ent.stage_completion_pct,
+                                parsed,
+                              );
+                            })()
+                          : ent.amount_vnd;
+
+                      return (
+                        <article
+                          key={ent.id}
+                          className="rounded-xl border p-3.5 space-y-2.5 text-xs"
+                          style={{
+                            backgroundColor: 'var(--vico-bg-surface)',
+                            borderColor: 'var(--vico-border)',
+                          }}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="inline-flex items-center gap-2 cursor-pointer min-h-[32px]">
+                              <input
+                                type="checkbox"
+                                checked={selectedEntryIds.includes(ent.id)}
+                                onChange={() => toggleSelectEntry(ent.id)}
+                                className="rounded border-slate-300 text-[#4F46E5] w-4 h-4"
+                              />
+                              <span className="font-mono font-bold text-slate-900 whitespace-nowrap">
+                                {formatDateVn(ent.entry_date)}
+                              </span>
+                              {!selectedWorkshopId && (
+                                <span className="font-semibold text-slate-700 whitespace-normal break-words">
+                                  · {ent.workshop_unit.name}
+                                </span>
+                              )}
+                            </label>
+
+                            {ent.kcs_verified ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold whitespace-nowrap">
+                                <CheckCircle2 className="w-3 h-3" />
+                                <span>{ent.kcs_verified_by || 'Đã XN'}</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-medium whitespace-nowrap">
+                                Chờ KCS
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="space-y-1">
+                            <div className="font-bold text-slate-900 whitespace-normal break-words leading-snug">
+                              {ent.product.name}
+                              {ent.claim_sheet_code && (
+                                <span className="ml-1.5 text-[11px] font-semibold text-[#4F46E5] whitespace-nowrap">
+                                  [{ent.claim_sheet_code}]
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
+                              <span className="font-mono font-bold text-blue-800 whitespace-nowrap">
+                                Mã phôi: {ent.piece_serial_code || 'Chưa nhập'}
+                              </span>
+                              <span className="text-slate-600 whitespace-normal break-words">
+                                · Mác: {ent.product.steel_grade}
+                              </span>
+                              {ent.handover_destination && (
+                                <span className="text-slate-600 whitespace-normal break-words">
+                                  · Giao: {ent.handover_destination}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="rounded-lg bg-rose-50/70 border border-rose-200/80 px-2.5 py-2 text-rose-800 font-medium whitespace-normal break-words leading-snug">
+                            Nguyên nhân: {ent.cause_text || '—'}
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-2 rounded-lg bg-slate-50 border border-slate-200 p-2 text-[11.5px] tabular-nums">
+                            <div>
+                              <div className="text-[10.5px] text-slate-500">KL (kg)</div>
+                              <div className="font-bold text-slate-900 whitespace-nowrap">
+                                {ent.weight_kg ?? '—'}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[10.5px] text-slate-500">% CĐ</div>
+                              <div className="font-semibold text-slate-800 whitespace-nowrap">
+                                {ent.stage_completion_pct !== null
+                                  ? `${ent.stage_completion_pct}%`
+                                  : '—'}
+                              </div>
+                            </div>
+                            <div className="text-right">
+                              <div className="text-[10.5px] text-slate-500">Thành tiền</div>
+                              <div className="font-extrabold text-[#4F46E5] whitespace-nowrap">
+                                {formatVnd(previewAmt)} đ
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold text-slate-600">
+                              Đơn giá (đ/kg):
+                            </span>
+                            {canCreateEdit && !lockedBySheet ? (
+                              <input
+                                type="number"
+                                min={0}
+                                step="any"
+                                aria-label={`Đơn giá phôi ${ent.piece_serial_code || ent.id}`}
+                                value={
+                                  dirtyPrices[ent.id] !== undefined
+                                    ? dirtyPrices[ent.id]
+                                    : ent.unit_price_vnd ?? ''
+                                }
+                                placeholder="Giá..."
+                                onChange={(ev) =>
+                                  handlePriceInputChange(ent, ev.target.value)
+                                }
+                                className="w-36 min-h-[40px] px-2.5 text-right border rounded-lg text-xs tabular-nums focus:outline-none"
+                                style={{
+                                  backgroundColor:
+                                    dirtyPrices[ent.id] !== undefined
+                                      ? 'var(--vico-warning-soft)'
+                                      : 'var(--vico-bg-surface)',
+                                  borderColor:
+                                    dirtyPrices[ent.id] !== undefined
+                                      ? 'var(--vico-warning)'
+                                      : 'var(--vico-border-strong)',
+                                  color: 'var(--vico-text-primary)',
+                                }}
+                              />
+                            ) : (
+                              <span className="font-mono font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                                {formatVnd(ent.unit_price_vnd)} đ
+                              </span>
+                            )}
+                          </div>
+
+                          {(canVerifyKscl && !ent.kcs_verified) || canEdit || canUnlock || canDel ? (
+                            <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-2">
+                              {!ent.kcs_verified && canVerifyKscl && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleKcsVerify([ent.id], true)}
+                                  className="vico-btn-tonal min-h-[44px] flex-1 px-3 py-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                                >
+                                  <Check className="w-4 h-4" />
+                                  <span>Xác nhận</span>
+                                </button>
+                              )}
+                              {canEdit && (
+                                <button
+                                  type="button"
+                                  onClick={() => openEditEntry(ent)}
+                                  className="vico-btn-secondary min-h-[44px] px-3 py-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                  <span>Sửa</span>
+                                </button>
+                              )}
+                              {canUnlock && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setConfirmAction({
+                                      kind: 'unlock_kcs',
+                                      entryId: ent.id,
+                                      label: `${ent.product.name}${ent.piece_serial_code ? ` (${ent.piece_serial_code})` : ''}`,
+                                    })
+                                  }
+                                  className="vico-btn-secondary min-h-[44px] px-3 py-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                                  style={{ color: 'var(--vico-warning-text)' }}
+                                >
+                                  <Unlock className="w-3.5 h-3.5" />
+                                  <span>Mở khóa KCS</span>
+                                </button>
+                              )}
+                              {canDel && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setConfirmAction({
+                                      kind: 'delete_entry',
+                                      entryId: ent.id,
+                                      label: `${ent.product.name}${ent.piece_serial_code ? ` (${ent.piece_serial_code})` : ''}`,
+                                    })
+                                  }
+                                  className="min-h-[44px] px-3 py-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Xóa</span>
+                                </button>
+                              )}
+                            </div>
+                          ) : null}
+                        </article>
+                      );
+                    })}
+
+                    <div className="rounded-xl bg-slate-100/90 border border-slate-200 p-3 flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-slate-900 tabular-nums">
+                      <span>Tổng cộng ({scrapEntries.length} phôi):</span>
+                      <div className="flex items-center gap-3">
+                        <span>
+                          {scrapTotalWeight.toLocaleString('en-US', {
+                            maximumFractionDigits: 2,
+                          })}{' '}
+                          kg
+                        </span>
+                        <span className="text-[#4F46E5]">{formatVnd(scrapTotalAmount)} đ</span>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-xs border-collapse">
                 <thead>
@@ -1698,7 +2654,7 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                     <th className="py-2 px-2.5 font-bold text-center whitespace-nowrap">
                       KCS
                     </th>
-                    <th className="py-2 px-2.5 font-bold text-right whitespace-nowrap sticky right-0 bg-slate-100">
+                    <th className="py-2 px-2.5 font-bold text-right whitespace-nowrap sticky right-0 z-20 bg-slate-100 dark:bg-[#1E2430] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                       Thao tác
                     </th>
                   </tr>
@@ -1737,19 +2693,19 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                             {formatDateVn(ent.entry_date)}
                           </td>
                           {!selectedWorkshopId && (
-                            <td className="py-1.5 px-2.5 font-semibold text-slate-800 whitespace-nowrap">
+                            <td className="py-1.5 px-2.5 font-semibold text-slate-800 min-w-[110px] whitespace-normal break-words leading-snug">
                               {ent.workshop_unit.name}
                             </td>
                           )}
                           <td
-                            className="py-1.5 px-2.5 whitespace-nowrap max-w-[200px] truncate"
+                            className="py-1.5 px-2.5 min-w-[150px] max-w-[240px] whitespace-normal break-words leading-snug"
                             title={`${ent.product.name}${famName ? ` · Họ SP: ${famName}` : ''}`}
                           >
                             <span className="font-bold text-slate-900">
                               {ent.product.name}
                             </span>
                             {ent.claim_sheet_code && (
-                              <span className="ml-1 text-[11px] font-semibold text-[#4F46E5]">
+                              <span className="ml-1 text-[11px] font-semibold text-[#4F46E5] whitespace-nowrap">
                                 [{ent.claim_sheet_code}]
                               </span>
                             )}
@@ -1761,11 +2717,11 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                               </span>
                             )}
                           </td>
-                          <td className="py-1.5 px-2.5 text-slate-700 whitespace-nowrap">
+                          <td className="py-1.5 px-2.5 text-slate-700 min-w-[90px] whitespace-normal break-words leading-snug">
                             {ent.product.steel_grade}
                           </td>
                           <td
-                            className="py-1.5 px-2.5 text-rose-800 font-medium max-w-[180px] truncate whitespace-nowrap"
+                            className="py-1.5 px-2.5 text-rose-800 font-medium min-w-[150px] max-w-[240px] whitespace-normal break-words leading-snug"
                             title={ent.cause_text || ''}
                           >
                             {ent.cause_text || '—'}
@@ -1778,29 +2734,56 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                               ? `${ent.stage_completion_pct}%`
                               : '—'}
                           </td>
-                          <td className="py-1.5 px-2.5 text-slate-700 whitespace-nowrap">
+                          <td className="py-1.5 px-2.5 text-slate-700 min-w-[100px] whitespace-normal break-words leading-snug">
                             {ent.handover_destination || '—'}
                           </td>
                           <td className="py-1.5 px-2.5 text-right tabular-nums whitespace-nowrap">
                             {canCreateEdit && !lockedBySheet ? (
                               <input
-                                key={`${ent.id}-${ent.unit_price_vnd ?? 'empty'}`}
                                 type="number"
                                 min={0}
                                 step="any"
-                                defaultValue={ent.unit_price_vnd ?? ''}
-                                placeholder="Giá..."
-                                onBlur={(ev) =>
-                                  handleInlineUnitPriceBlur(ent, ev.target.value)
+                                aria-label={`Đơn giá phôi ${ent.piece_serial_code || ent.id}`}
+                                value={
+                                  dirtyPrices[ent.id] !== undefined
+                                    ? dirtyPrices[ent.id]
+                                    : ent.unit_price_vnd ?? ''
                                 }
-                                className="w-20 h-6 px-1.5 text-right border border-slate-300 rounded text-xs tabular-nums bg-white focus:border-[#4F46E5]"
+                                placeholder="Giá..."
+                                onChange={(ev) =>
+                                  handlePriceInputChange(ent, ev.target.value)
+                                }
+                                className="w-24 h-7 px-1.5 text-right border rounded text-xs tabular-nums focus:outline-none"
+                                style={{
+                                  backgroundColor:
+                                    dirtyPrices[ent.id] !== undefined
+                                      ? 'var(--vico-warning-soft)'
+                                      : 'var(--vico-bg-surface)',
+                                  borderColor:
+                                    dirtyPrices[ent.id] !== undefined
+                                      ? 'var(--vico-warning)'
+                                      : 'var(--vico-border-strong)',
+                                  color: 'var(--vico-text-primary)',
+                                }}
                               />
                             ) : (
                               formatVnd(ent.unit_price_vnd)
                             )}
                           </td>
                           <td className="py-1.5 px-2.5 text-right tabular-nums font-extrabold text-slate-900 whitespace-nowrap">
-                            {formatVnd(ent.amount_vnd)}
+                            {(() => {
+                              if (dirtyPrices[ent.id] !== undefined) {
+                                const raw = dirtyPrices[ent.id].trim();
+                                const parsed = raw === '' ? null : Number(raw);
+                                const previewAmt = calcHalfUpAmount(
+                                  ent.weight_kg,
+                                  ent.stage_completion_pct,
+                                  parsed,
+                                );
+                                return formatVnd(previewAmt);
+                              }
+                              return formatVnd(ent.amount_vnd);
+                            })()}
                           </td>
                           <td className="py-1.5 px-2.5 text-center whitespace-nowrap">
                             {ent.kcs_verified ? (
@@ -1812,7 +2795,7 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleKcsVerify([ent.id], true)}
-                                className="px-2 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-semibold"
+                                className="vico-btn-tonal px-2.5 py-0.5 rounded text-xs font-semibold"
                               >
                                 Xác nhận
                               </button>
@@ -1822,48 +2805,102 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                               </span>
                             )}
                           </td>
-                          <td className="py-1.5 px-2.5 text-right whitespace-nowrap sticky right-0 bg-white/95">
-                            <div className="inline-flex items-center gap-1">
-                              {canVerifyKscl &&
-                                ent.kcs_verified &&
-                                !lockedBySheet && (
-                                  <button
-                                    type="button"
-                                    title="Mở khóa xác nhận KCS"
-                                    onClick={() =>
-                                      handleKcsVerify([ent.id], false)
-                                    }
-                                    className="px-1.5 py-0.5 rounded bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-semibold inline-flex items-center gap-1"
-                                  >
-                                    <Unlock className="w-3 h-3 text-amber-700" />
-                                    <span>Mở khóa</span>
-                                  </button>
-                                )}
-                              {canCreateEdit && !lockedBySheet && (
-                                <button
-                                  type="button"
-                                  title="Chỉnh sửa dòng"
-                                  onClick={() => openEditEntry(ent)}
-                                  className="px-1.5 py-0.5 rounded bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 font-semibold inline-flex items-center gap-1"
-                                >
-                                  <Pencil className="w-3 h-3 text-orange-600" />
-                                  <span>Sửa</span>
-                                </button>
-                              )}
-                              {canCreateEdit &&
+                          <td className={`py-1.5 px-2.5 text-right whitespace-nowrap sticky right-0 bg-white dark:bg-[#161B26] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)] ${openRowMenuKey === `scrap-${ent.id}` ? 'z-40' : 'z-10'}`}>
+                            {(() => {
+                              const canUnlock =
+                                canVerifyKscl && ent.kcs_verified && !lockedBySheet;
+                              const canEdit = canCreateEdit && !lockedBySheet;
+                              const canDel =
+                                canCreateEdit &&
                                 !ent.kcs_verified &&
-                                ent.claim_sheet_id === null && (
+                                ent.claim_sheet_id === null;
+                              if (!canUnlock && !canEdit && !canDel) {
+                                return <span className="text-slate-400">—</span>;
+                              }
+                              const menuKey = `scrap-${ent.id}`;
+                              return (
+                                <div className="relative inline-block" data-pw-row-menu>
                                   <button
                                     type="button"
-                                    title="Xóa dòng"
-                                    onClick={() => handleDeleteEntry(ent.id)}
-                                    className="px-1.5 py-0.5 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold inline-flex items-center gap-1"
+                                    aria-label={`Thao tác dòng ${ent.id}`}
+                                    aria-expanded={openRowMenuKey === menuKey}
+                                    onClick={() =>
+                                      setOpenRowMenuKey((prev) =>
+                                        prev === menuKey ? null : menuKey,
+                                      )
+                                    }
+                                    className="vico-btn-secondary w-7 h-7 rounded-md inline-flex items-center justify-center"
                                   >
-                                    <Trash2 className="w-3 h-3 text-rose-600" />
-                                    <span>Xóa</span>
+                                    <MoreHorizontal className="w-3.5 h-3.5" />
                                   </button>
-                                )}
-                            </div>
+                                  {openRowMenuKey === menuKey && (
+                                    <div
+                                      role="menu"
+                                      className="absolute right-0 mt-1 w-40 rounded-xl border py-1 z-50 text-left"
+                                      style={{
+                                        backgroundColor: 'var(--vico-bg-surface)',
+                                        borderColor: 'var(--vico-border)',
+                                        boxShadow: 'var(--vico-shadow-md)',
+                                      }}
+                                    >
+                                      {canEdit && (
+                                        <button
+                                          type="button"
+                                          role="menuitem"
+                                          onClick={() => {
+                                            setOpenRowMenuKey(null);
+                                            openEditEntry(ent);
+                                          }}
+                                          className="w-full px-3 py-1.5 text-xs font-medium flex items-center gap-2 hover:bg-slate-100"
+                                          style={{ color: 'var(--vico-text-primary)' }}
+                                        >
+                                          <Pencil className="w-3.5 h-3.5" />
+                                          <span>Sửa dòng</span>
+                                        </button>
+                                      )}
+                                      {canUnlock && (
+                                        <button
+                                          type="button"
+                                          role="menuitem"
+                                          onClick={() => {
+                                            setOpenRowMenuKey(null);
+                                            setConfirmAction({
+                                              kind: 'unlock_kcs',
+                                              entryId: ent.id,
+                                              label: `${ent.product.name}${ent.piece_serial_code ? ` (${ent.piece_serial_code})` : ''}`,
+                                            });
+                                          }}
+                                          className="w-full px-3 py-1.5 text-xs font-medium flex items-center gap-2 hover:bg-amber-50"
+                                          style={{ color: 'var(--vico-warning-text)' }}
+                                        >
+                                          <Unlock className="w-3.5 h-3.5" />
+                                          <span>Mở khóa KCS</span>
+                                        </button>
+                                      )}
+                                      {canDel && (
+                                        <button
+                                          type="button"
+                                          role="menuitem"
+                                          onClick={() => {
+                                            setOpenRowMenuKey(null);
+                                            setConfirmAction({
+                                              kind: 'delete_entry',
+                                              entryId: ent.id,
+                                              label: `${ent.product.name}${ent.piece_serial_code ? ` (${ent.piece_serial_code})` : ''}`,
+                                            });
+                                          }}
+                                          className="w-full px-3 py-1.5 text-xs font-semibold flex items-center gap-2 hover:bg-rose-50"
+                                          style={{ color: 'var(--vico-danger-text)' }}
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                          <span>Xóa dòng</span>
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </td>
                         </tr>
                       );
@@ -1895,6 +2932,56 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                 )}
               </table>
             </div>
+            )}
+
+            {dirtyPriceCount > 0 && (
+              <div
+                className="sticky bottom-0 z-30 border-t px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 rounded-b-xl"
+                style={{
+                  backgroundColor: 'var(--vico-bg-elevated)',
+                  borderColor: 'var(--vico-warning)',
+                  boxShadow: 'var(--vico-shadow-md)',
+                }}
+              >
+                <div className="flex items-center gap-2 text-xs font-semibold tabular-nums">
+                  <span
+                    className="px-2 py-0.5 rounded-full font-bold"
+                    style={{
+                      backgroundColor: 'var(--vico-warning-soft)',
+                      color: 'var(--vico-warning-text)',
+                    }}
+                  >
+                    {dirtyPriceCount} thay đổi
+                  </span>
+                  <span style={{ color: 'var(--vico-text-primary)' }}>
+                    Có {dirtyPriceCount} đơn giá đã chỉnh sửa chưa lưu (Ctrl+S)
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={savingDirtyPrices}
+                    onClick={() => setDirtyPrices({})}
+                    className="vico-btn-secondary px-3 py-1.5 rounded-lg text-xs font-semibold"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingDirtyPrices}
+                    onClick={handleSaveDirtyPrices}
+                    className="vico-btn-primary px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 tabular-nums"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>
+                      {savingDirtyPrices
+                        ? 'Đang lưu...'
+                        : `Lưu đơn giá đã sửa (${dirtyPriceCount})`}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1907,13 +2994,19 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
           {reworkSuggestions.length > 0 && (
             <div className="rounded-xl bg-[#FFFDF5] border border-[#FDE68A] p-3 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs font-bold text-[#92400E] flex items-center gap-1.5">
+                <div
+                  className="text-xs font-bold flex items-center gap-1.5"
+                  style={{ color: 'var(--vico-warning-text)' }}
+                >
                   <FileText className="w-3.5 h-3.5 text-[#D97706]" />
                   <span>
                     Có {reworkSuggestions.length} mục Hàng Lỗi xử lý từ Báo cáo Ca (BM.KTCN.04.03) chờ kê khai giờ công
                   </span>
                 </div>
-                <span className="text-[11px] text-[#B45309]">
+                <span
+                  className="text-[11px]"
+                  style={{ color: 'var(--vico-warning-text)' }}
+                >
                   Bấm &ldquo;Kê khai giờ công&rdquo; để kế thừa tự động
                 </span>
               </div>
@@ -1922,20 +3015,20 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                 {reworkSuggestions.map((sug) => (
                   <div
                     key={`${sug.source_defect_row_id}-REWORK`}
-                    className="bg-white border border-[#EAECF0] rounded-lg px-3 py-1.5 flex items-center justify-between gap-2 text-xs"
+                    className="bg-white border border-[#EAECF0] rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
                   >
-                    <div className="flex items-center gap-2 min-w-0 truncate">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
                       <span className="px-1.5 py-0.5 rounded text-[11px] font-bold bg-[#FFFAEB] text-[#B54708] shrink-0">
                         Xử lý: {sug.remaining_qty} cái
                       </span>
-                      <span className="font-bold text-slate-900 shrink-0">
+                      <span className="font-bold text-slate-900 whitespace-normal break-words leading-snug">
                         {sug.product.name}
                       </span>
-                      <span className="text-slate-500 shrink-0">
+                      <span className="text-slate-500 whitespace-normal break-words leading-snug">
                         ({sug.product.steel_grade} · {formatDateVn(sug.report_date)} ·{' '}
                         {sug.workshop_unit.name})
                       </span>
-                      <span className="text-slate-600 truncate">
+                      <span className="text-slate-600 whitespace-normal break-words leading-snug">
                         — Nguyên nhân: {sug.suggested_cause_text || '—'}
                       </span>
                     </div>
@@ -1944,7 +3037,7 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                       <button
                         type="button"
                         onClick={() => openModalFromSuggestion(sug)}
-                        className="shrink-0 h-7 px-2.5 rounded-md bg-[#4F46E5] hover:bg-[#4338CA] text-white text-[11.5px] font-semibold inline-flex items-center gap-1"
+                        className="shrink-0 min-h-[44px] sm:min-h-0 sm:h-7 px-3 sm:px-2.5 rounded-md bg-[#4F46E5] hover:bg-[#4338CA] text-white text-[11.5px] font-semibold inline-flex items-center gap-1"
                       >
                         <span>Kê khai giờ công</span>
                         <ArrowRight className="w-3 h-3" />
@@ -1999,6 +3092,195 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
               </>,
             )}
 
+            {isMobile ? (
+              <div className="p-3 space-y-3">
+                {reworkEntries.length === 0 ? (
+                  <div className="py-10 text-center text-xs text-slate-400">
+                    Chưa có dòng Hàng Lỗi xử lý phát sinh nào phù hợp bộ lọc.
+                  </div>
+                ) : (
+                  <>
+                    {reworkEntries.map((ent) => {
+                      const lockedBySheet =
+                        ent.claim_sheet_status !== null &&
+                        ent.claim_sheet_status !== 'DRAFT' &&
+                        ent.claim_sheet_status !== 'RETURNED';
+                      const canUnlock =
+                        canVerifyKscl && ent.kcs_verified && !lockedBySheet;
+                      const canEdit = canCreateEdit && !lockedBySheet;
+                      const canDel =
+                        canCreateEdit &&
+                        !ent.kcs_verified &&
+                        ent.claim_sheet_id === null;
+
+                      return (
+                        <article
+                          key={ent.id}
+                          className="rounded-xl border p-3.5 space-y-2.5 text-xs"
+                          style={{
+                            backgroundColor: 'var(--vico-bg-surface)',
+                            borderColor: 'var(--vico-border)',
+                          }}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="inline-flex items-center gap-2 cursor-pointer min-h-[32px]">
+                              <input
+                                type="checkbox"
+                                checked={selectedEntryIds.includes(ent.id)}
+                                onChange={() => toggleSelectEntry(ent.id)}
+                                className="rounded border-slate-300 text-[#4F46E5] w-4 h-4"
+                              />
+                              <span className="font-mono font-bold text-slate-900 whitespace-nowrap">
+                                {formatDateVn(ent.entry_date)}
+                              </span>
+                              {!selectedWorkshopId && (
+                                <span className="font-semibold text-slate-700 whitespace-normal break-words">
+                                  · {ent.workshop_unit.name}
+                                </span>
+                              )}
+                            </label>
+
+                            {ent.kcs_verified ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold whitespace-nowrap">
+                                <CheckCircle2 className="w-3 h-3" />
+                                <span>{ent.kcs_verified_by || 'Đã XN'}</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-medium whitespace-nowrap">
+                                Chờ KCS
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="space-y-1">
+                            <div className="font-bold text-slate-900 whitespace-normal break-words leading-snug">
+                              {ent.product.name}
+                              {ent.claim_sheet_code && (
+                                <span className="ml-1.5 text-[11px] font-semibold text-[#4F46E5] whitespace-nowrap">
+                                  [{ent.claim_sheet_code}]
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11.5px] text-slate-600 whitespace-normal break-words leading-snug">
+                              KH: {ent.product.customer?.name || '—'} · Mác:{' '}
+                              {ent.product.steel_grade}
+                              {ent.handover_destination
+                                ? ` · Giao: ${ent.handover_destination}`
+                                : ''}
+                            </div>
+                          </div>
+
+                          <div className="rounded-lg bg-amber-50/70 border border-amber-200/80 px-2.5 py-2 space-y-1">
+                            <div className="text-amber-900 font-medium whitespace-normal break-words leading-snug">
+                              Nguyên nhân: {ent.cause_text || '—'}
+                            </div>
+                            {ent.note && (
+                              <div className="text-[11px] text-slate-600 whitespace-normal break-words leading-snug">
+                                Ghi chú: {ent.note}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-2 rounded-lg bg-slate-50 border border-slate-200 p-2 text-[11.5px] tabular-nums">
+                            <div>
+                              <div className="text-[10.5px] text-slate-500">SL lỗi</div>
+                              <div className="font-extrabold text-slate-900 whitespace-nowrap">
+                                {ent.quantity} cái
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[10.5px] text-slate-500">Giờ XL</div>
+                              <div className="font-bold text-amber-700 whitespace-nowrap">
+                                {ent.rework_hours !== null
+                                  ? `${ent.rework_hours}h`
+                                  : 'Chưa nhập'}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[10.5px] text-slate-500">Người lập</div>
+                              <div className="font-medium text-slate-700 whitespace-normal break-words leading-snug">
+                                {ent.workshop_preparer_name || '—'}
+                              </div>
+                            </div>
+                          </div>
+
+                          {(canVerifyKscl && !ent.kcs_verified) || canEdit || canUnlock || canDel ? (
+                            <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-2">
+                              {!ent.kcs_verified && canVerifyKscl && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleKcsVerify([ent.id], true)}
+                                  className="vico-btn-tonal min-h-[44px] flex-1 px-3 py-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                                >
+                                  <Check className="w-4 h-4" />
+                                  <span>Xác nhận</span>
+                                </button>
+                              )}
+                              {canEdit && (
+                                <button
+                                  type="button"
+                                  onClick={() => openEditEntry(ent)}
+                                  className="vico-btn-secondary min-h-[44px] px-3 py-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                  <span>Sửa</span>
+                                </button>
+                              )}
+                              {canUnlock && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setConfirmAction({
+                                      kind: 'unlock_kcs',
+                                      entryId: ent.id,
+                                      label: ent.product.name,
+                                    })
+                                  }
+                                  className="vico-btn-secondary min-h-[44px] px-3 py-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                                  style={{ color: 'var(--vico-warning-text)' }}
+                                >
+                                  <Unlock className="w-3.5 h-3.5" />
+                                  <span>Mở khóa KCS</span>
+                                </button>
+                              )}
+                              {canDel && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setConfirmAction({
+                                      kind: 'delete_entry',
+                                      entryId: ent.id,
+                                      label: ent.product.name,
+                                    })
+                                  }
+                                  className="min-h-[44px] px-3 py-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Xóa</span>
+                                </button>
+                              )}
+                            </div>
+                          ) : null}
+                        </article>
+                      );
+                    })}
+
+                    <div className="rounded-xl bg-slate-100/90 border border-slate-200 p-3 flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-slate-900 tabular-nums">
+                      <span>Tổng cộng chốt chuyển Kế toán:</span>
+                      <div className="flex items-center gap-3 text-[#4F46E5]">
+                        <span>{reworkTotalQty} cái</span>
+                        <span>
+                          {reworkTotalHours.toLocaleString('en-US', {
+                            maximumFractionDigits: 2,
+                          })}{' '}
+                          giờ
+                        </span>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-xs border-collapse">
                 <thead>
@@ -2044,7 +3326,7 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                     <th className="py-2 px-2.5 font-bold whitespace-nowrap">
                       Ghi chú
                     </th>
-                    <th className="py-2 px-2.5 font-bold text-right whitespace-nowrap sticky right-0 bg-slate-100">
+                    <th className="py-2 px-2.5 font-bold text-right whitespace-nowrap sticky right-0 z-20 bg-slate-100 dark:bg-[#1E2430] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                       Thao tác
                     </th>
                   </tr>
@@ -2083,30 +3365,30 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                             {formatDateVn(ent.entry_date)}
                           </td>
                           {!selectedWorkshopId && (
-                            <td className="py-1.5 px-2.5 font-semibold text-slate-800 whitespace-nowrap">
+                            <td className="py-1.5 px-2.5 font-semibold text-slate-800 min-w-[110px] whitespace-normal break-words leading-snug">
                               {ent.workshop_unit.name}
                             </td>
                           )}
                           <td
-                            className="py-1.5 px-2.5 whitespace-nowrap max-w-[200px] truncate"
+                            className="py-1.5 px-2.5 min-w-[150px] max-w-[240px] whitespace-normal break-words leading-snug"
                             title={`${ent.product.name}${famName ? ` · Họ SP: ${famName}` : ''}`}
                           >
                             <span className="font-bold text-slate-900">
                               {ent.product.name}
                             </span>
                             {ent.claim_sheet_code && (
-                              <span className="ml-1 text-[11px] font-semibold text-[#4F46E5]">
+                              <span className="ml-1 text-[11px] font-semibold text-[#4F46E5] whitespace-nowrap">
                                 [{ent.claim_sheet_code}]
                               </span>
                             )}
                           </td>
                           <td
-                            className="py-1.5 px-2.5 text-slate-600 max-w-[130px] truncate whitespace-nowrap"
+                            className="py-1.5 px-2.5 text-slate-600 min-w-[120px] max-w-[180px] whitespace-normal break-words leading-snug"
                             title={ent.product.customer?.name || ''}
                           >
                             {ent.product.customer?.name || '—'}
                           </td>
-                          <td className="py-1.5 px-2.5 text-slate-700 whitespace-nowrap">
+                          <td className="py-1.5 px-2.5 text-slate-700 min-w-[90px] whitespace-normal break-words leading-snug">
                             {ent.product.steel_grade}
                           </td>
                           <td className="py-1.5 px-2.5 text-center tabular-nums font-extrabold text-slate-900 whitespace-nowrap">
@@ -2122,12 +3404,12 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                             )}
                           </td>
                           <td
-                            className="py-1.5 px-2.5 text-amber-900 font-medium max-w-[180px] truncate whitespace-nowrap"
+                            className="py-1.5 px-2.5 text-amber-900 font-medium min-w-[140px] max-w-[220px] whitespace-normal break-words leading-snug"
                             title={ent.cause_text || ''}
                           >
                             {ent.cause_text || '—'}
                           </td>
-                          <td className="py-1.5 px-2.5 text-slate-700 whitespace-nowrap">
+                          <td className="py-1.5 px-2.5 text-slate-700 min-w-[100px] whitespace-normal break-words leading-snug">
                             {ent.handover_destination || '—'}
                           </td>
                           <td className="py-1.5 px-2.5 text-center whitespace-nowrap">
@@ -2140,7 +3422,7 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleKcsVerify([ent.id], true)}
-                                className="px-2 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-semibold"
+                                className="vico-btn-tonal px-2.5 py-0.5 rounded text-xs font-semibold"
                               >
                                 Xác nhận
                               </button>
@@ -2150,57 +3432,111 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                               </span>
                             )}
                           </td>
-                          <td className="py-1.5 px-2.5 text-slate-700 whitespace-nowrap">
+                          <td className="py-1.5 px-2.5 text-slate-700 min-w-[110px] whitespace-normal break-words leading-snug">
                             {ent.workshop_preparer_name || '—'}
                           </td>
                           <td
-                            className="py-1.5 px-2.5 text-slate-600 max-w-[130px] truncate whitespace-nowrap"
+                            className="py-1.5 px-2.5 text-slate-600 min-w-[120px] max-w-[200px] whitespace-normal break-words leading-snug"
                             title={ent.note || ''}
                           >
                             {ent.note || '—'}
                           </td>
-                          <td className="py-1.5 px-2.5 text-right whitespace-nowrap sticky right-0 bg-white/95">
-                            <div className="inline-flex items-center gap-1">
-                              {canVerifyKscl &&
-                                ent.kcs_verified &&
-                                !lockedBySheet && (
-                                  <button
-                                    type="button"
-                                    title="Mở khóa xác nhận KCS"
-                                    onClick={() =>
-                                      handleKcsVerify([ent.id], false)
-                                    }
-                                    className="px-1.5 py-0.5 rounded bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-semibold inline-flex items-center gap-1"
-                                  >
-                                    <Unlock className="w-3 h-3 text-amber-700" />
-                                    <span>Mở khóa</span>
-                                  </button>
-                                )}
-                              {canCreateEdit && !lockedBySheet && (
-                                <button
-                                  type="button"
-                                  title="Chỉnh sửa dòng"
-                                  onClick={() => openEditEntry(ent)}
-                                  className="px-1.5 py-0.5 rounded bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 font-semibold inline-flex items-center gap-1"
-                                >
-                                  <Pencil className="w-3 h-3 text-orange-600" />
-                                  <span>Sửa</span>
-                                </button>
-                              )}
-                              {canCreateEdit &&
+                          <td className={`py-1.5 px-2.5 text-right whitespace-nowrap sticky right-0 bg-white dark:bg-[#161B26] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)] ${openRowMenuKey === `rework-${ent.id}` ? 'z-40' : 'z-10'}`}>
+                            {(() => {
+                              const canUnlock =
+                                canVerifyKscl && ent.kcs_verified && !lockedBySheet;
+                              const canEdit = canCreateEdit && !lockedBySheet;
+                              const canDel =
+                                canCreateEdit &&
                                 !ent.kcs_verified &&
-                                ent.claim_sheet_id === null && (
+                                ent.claim_sheet_id === null;
+                              if (!canUnlock && !canEdit && !canDel) {
+                                return <span className="text-slate-400">—</span>;
+                              }
+                              const menuKey = `rework-${ent.id}`;
+                              return (
+                                <div className="relative inline-block" data-pw-row-menu>
                                   <button
                                     type="button"
-                                    title="Xóa dòng"
-                                    onClick={() => handleDeleteEntry(ent.id)}
-                                    className="px-1.5 py-0.5 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold inline-flex items-center gap-1"
+                                    aria-label={`Thao tác dòng ${ent.id}`}
+                                    aria-expanded={openRowMenuKey === menuKey}
+                                    onClick={() =>
+                                      setOpenRowMenuKey((prev) =>
+                                        prev === menuKey ? null : menuKey,
+                                      )
+                                    }
+                                    className="vico-btn-secondary w-7 h-7 rounded-md inline-flex items-center justify-center"
                                   >
-                                    <Trash2 className="w-3 h-3 text-rose-600" />
-                                    <span>Xóa</span>
+                                    <MoreHorizontal className="w-3.5 h-3.5" />
                                   </button>
-                                )}
-                            </div>
+                                  {openRowMenuKey === menuKey && (
+                                    <div
+                                      role="menu"
+                                      className="absolute right-0 mt-1 w-40 rounded-xl border py-1 z-50 text-left"
+                                      style={{
+                                        backgroundColor: 'var(--vico-bg-surface)',
+                                        borderColor: 'var(--vico-border)',
+                                        boxShadow: 'var(--vico-shadow-md)',
+                                      }}
+                                    >
+                                      {canEdit && (
+                                        <button
+                                          type="button"
+                                          role="menuitem"
+                                          onClick={() => {
+                                            setOpenRowMenuKey(null);
+                                            openEditEntry(ent);
+                                          }}
+                                          className="w-full px-3 py-1.5 text-xs font-medium flex items-center gap-2 hover:bg-slate-100"
+                                          style={{ color: 'var(--vico-text-primary)' }}
+                                        >
+                                          <Pencil className="w-3.5 h-3.5" />
+                                          <span>Sửa dòng</span>
+                                        </button>
+                                      )}
+                                      {canUnlock && (
+                                        <button
+                                          type="button"
+                                          role="menuitem"
+                                          onClick={() => {
+                                            setOpenRowMenuKey(null);
+                                            setConfirmAction({
+                                              kind: 'unlock_kcs',
+                                              entryId: ent.id,
+                                              label: ent.product.name,
+                                            });
+                                          }}
+                                          className="w-full px-3 py-1.5 text-xs font-medium flex items-center gap-2 hover:bg-amber-50"
+                                          style={{ color: 'var(--vico-warning-text)' }}
+                                        >
+                                          <Unlock className="w-3.5 h-3.5" />
+                                          <span>Mở khóa KCS</span>
+                                        </button>
+                                      )}
+                                      {canDel && (
+                                        <button
+                                          type="button"
+                                          role="menuitem"
+                                          onClick={() => {
+                                            setOpenRowMenuKey(null);
+                                            setConfirmAction({
+                                              kind: 'delete_entry',
+                                              entryId: ent.id,
+                                              label: ent.product.name,
+                                            });
+                                          }}
+                                          className="w-full px-3 py-1.5 text-xs font-semibold flex items-center gap-2 hover:bg-rose-50"
+                                          style={{ color: 'var(--vico-danger-text)' }}
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                          <span>Xóa dòng</span>
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </td>
                         </tr>
                       );
@@ -2231,6 +3567,7 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                 )}
               </table>
             </div>
+            )}
           </div>
         </div>
       )}
@@ -2256,10 +3593,217 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
               ) : null,
             )}
 
+            {isMobile ? (
+              <div className="p-3 space-y-3">
+                {canBatchReviewSheets && (() => {
+                  const eligibleIds = filteredSheets
+                    .filter(isSheetBatchEligible)
+                    .map((s) => s.id);
+                  const allChecked =
+                    eligibleIds.length > 0 &&
+                    eligibleIds.every((id) => selectedSheetIds.includes(id));
+                  return eligibleIds.length > 0 ? (
+                    <label className="flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer min-h-[44px]">
+                      <input
+                        type="checkbox"
+                        aria-label="Chọn tất cả phiếu đủ điều kiện duyệt"
+                        checked={allChecked}
+                        onChange={() => {
+                          if (allChecked) {
+                            setSelectedSheetIds([]);
+                          } else {
+                            setSelectedSheetIds(eligibleIds);
+                          }
+                        }}
+                        className="rounded border-slate-300 text-[#4F46E5] w-4 h-4"
+                      />
+                      <span>Chọn tất cả phiếu đủ điều kiện duyệt ({eligibleIds.length})</span>
+                    </label>
+                  ) : null;
+                })()}
+
+                {filteredSheets.length === 0 ? (
+                  <div className="py-10 text-center text-xs text-slate-400">
+                    Chưa có Phiếu tổng hợp trình duyệt nào phù hợp bộ lọc.
+                  </div>
+                ) : (
+                  filteredSheets.map((s) => {
+                    const batchEligible = isSheetBatchEligible(s);
+                    const isChecked = selectedSheetIds.includes(s.id);
+                    const canEditSheetRow =
+                      canCreateEdit && (s.status === 'DRAFT' || s.status === 'RETURNED');
+                    return (
+                      <article
+                        key={s.id}
+                        onClick={() => {
+                          setActiveSheetId(s.id);
+                          setSheetDetailModalOpen(true);
+                        }}
+                        className="rounded-xl border p-3.5 space-y-2.5 text-xs cursor-pointer"
+                        style={{
+                          backgroundColor: 'var(--vico-bg-surface)',
+                          borderColor: 'var(--vico-border)',
+                        }}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label
+                            onClick={(ev) => ev.stopPropagation()}
+                            className="inline-flex items-center gap-2 min-h-[32px]"
+                          >
+                            {canBatchReviewSheets && (
+                              <input
+                                type="checkbox"
+                                aria-label={`Chọn phiếu ${s.code}`}
+                                disabled={!batchEligible}
+                                checked={isChecked}
+                                onChange={() => toggleSelectSheet(s.id)}
+                                className="rounded border-slate-300 text-[#4F46E5] disabled:opacity-35 w-4 h-4"
+                              />
+                            )}
+                            <span className="font-mono font-bold text-[#4F46E5] whitespace-nowrap">
+                              {s.code}
+                            </span>
+                          </label>
+                          {renderStatusPill(s.status)}
+                        </div>
+
+                        <div className="space-y-1">
+                          <div className="font-semibold text-slate-900 whitespace-normal break-words leading-snug">
+                            {s.title}
+                          </div>
+                          <div className="text-[11.5px] text-slate-600 whitespace-normal break-words leading-snug">
+                            <strong className="text-slate-800">{s.workshop_unit.name}</strong> · Kỳ:{' '}
+                            <span className="font-mono tabular-nums whitespace-nowrap">
+                              {formatDateVn(s.period_start)} – {formatDateVn(s.period_end)}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 whitespace-normal break-words">
+                            Người lập: {s.prepared_by || '—'}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-50 border border-slate-200 p-2 text-[11.5px] tabular-nums">
+                          <div>
+                            <div className="text-[10.5px] text-slate-500">Hàng hủy</div>
+                            {s.summary.scrap_piece_count > 0 ? (
+                              <div className="font-semibold text-rose-700 whitespace-normal break-words leading-snug">
+                                {s.summary.scrap_piece_count} phôi · {s.summary.scrap_total_weight_kg} kg ·{' '}
+                                <strong>{formatVnd(s.summary.scrap_total_amount_vnd)} đ</strong>
+                              </div>
+                            ) : (
+                              <div className="text-slate-400">0</div>
+                            )}
+                          </div>
+                          <div>
+                            <div className="text-[10.5px] text-slate-500">Hàng lỗi XL</div>
+                            {s.summary.rework_total_qty > 0 ? (
+                              <div className="font-semibold text-amber-700 whitespace-normal break-words leading-snug">
+                                {s.summary.rework_total_qty} cái ·{' '}
+                                <strong>{s.summary.rework_total_hours}h</strong>
+                              </div>
+                            ) : (
+                              <div className="text-slate-400">0</div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div
+                          onClick={(ev) => ev.stopPropagation()}
+                          className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-2"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveSheetId(s.id);
+                              setSheetDetailModalOpen(true);
+                            }}
+                            className="vico-btn-tonal min-h-[44px] flex-1 px-3 py-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                          >
+                            {canEditSheetRow ? (
+                              <>
+                                <Pencil className="w-4 h-4" />
+                                <span>Sửa &amp; Trình</span>
+                              </>
+                            ) : (
+                              <>
+                                <Eye className="w-4 h-4" />
+                                <span>Xem</span>
+                              </>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadXlsx(s)}
+                            className="vico-btn-secondary min-h-[44px] px-3 py-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Excel</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveSheetId(s.id);
+                              setPrintPreviewOpen(true);
+                            }}
+                            className="vico-btn-secondary min-h-[44px] px-3 py-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                            <span>In A4</span>
+                          </button>
+                          {canEditSheetRow && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setConfirmAction({
+                                    kind: 'delete_sheet',
+                                    sheet: s,
+                                  })
+                                }
+                                className="min-h-[44px] px-3 py-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Hủy phiếu</span>
+                              </button>
+                            )}
+                        </div>
+                      </article>
+                    );
+                  })
+                )}
+              </div>
+            ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-xs border-collapse">
+              <table className="vico-table-fit w-full text-xs border-collapse">
                 <thead>
                   <tr className="bg-slate-100/90 text-slate-700 border-b border-slate-200 text-left">
+                    {canBatchReviewSheets && (
+                    <th className="py-2 px-2.5 w-8 text-center font-bold whitespace-nowrap">
+                      {(() => {
+                        const eligibleIds = filteredSheets
+                          .filter(isSheetBatchEligible)
+                          .map((s) => s.id);
+                        const allChecked =
+                          eligibleIds.length > 0 &&
+                          eligibleIds.every((id) => selectedSheetIds.includes(id));
+                        return (
+                          <input
+                            type="checkbox"
+                            aria-label="Chọn tất cả phiếu đủ điều kiện duyệt"
+                            disabled={eligibleIds.length === 0}
+                            checked={allChecked}
+                            onChange={() => {
+                              if (allChecked) {
+                                setSelectedSheetIds([]);
+                              } else {
+                                setSelectedSheetIds(eligibleIds);
+                              }
+                            }}
+                            className="rounded border-slate-300 text-[#4F46E5] disabled:opacity-40"
+                          />
+                        );
+                      })()}
+                    </th>
+                    )}
                     <th className="py-2 px-2.5 font-bold whitespace-nowrap">
                       Mã phiếu
                     </th>
@@ -2284,7 +3828,7 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                     <th className="py-2 px-2.5 font-bold whitespace-nowrap">
                       Trạng thái
                     </th>
-                    <th className="py-2 px-2.5 font-bold text-right whitespace-nowrap sticky right-0 bg-slate-100">
+                    <th className="py-2 px-2.5 font-bold text-right whitespace-nowrap sticky right-0 z-20 bg-slate-100 dark:bg-[#1E2430] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                       Thao tác
                     </th>
                   </tr>
@@ -2293,612 +3837,2715 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                   {filteredSheets.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={9}
+                        colSpan={canBatchReviewSheets ? 10 : 9}
                         className="py-10 text-center text-slate-400"
                       >
                         Chưa có Phiếu tổng hợp trình duyệt nào phù hợp bộ lọc.
                       </td>
                     </tr>
                   ) : (
-                    filteredSheets.map((s) => (
-                      <tr
-                        key={s.id}
-                        onClick={() => {
-                          setActiveSheetId(s.id);
-                          setSheetDetailModalOpen(true);
-                        }}
-                        className="cursor-pointer hover:bg-slate-50/80 transition"
-                      >
-                        <td className="py-1.5 px-2.5 font-mono font-bold text-[#4F46E5] whitespace-nowrap">
-                          {s.code}
-                        </td>
-                        <td
-                          className="py-1.5 px-2.5 font-semibold text-slate-900 max-w-[240px] truncate whitespace-nowrap"
-                          title={s.title}
+                    filteredSheets.map((s) => {
+                      const batchEligible = isSheetBatchEligible(s);
+                      const isChecked = selectedSheetIds.includes(s.id);
+                      const canEditSheetRow =
+                        canCreateEdit && (s.status === 'DRAFT' || s.status === 'RETURNED');
+                      const menuKey = `sheet-${s.id}`;
+                      return (
+                        <tr
+                          key={s.id}
+                          onClick={() => {
+                            setActiveSheetId(s.id);
+                            setSheetDetailModalOpen(true);
+                          }}
+                          className="cursor-pointer hover:bg-slate-50/80 transition"
                         >
-                          {s.title}
-                        </td>
-                        <td className="py-1.5 px-2.5 font-semibold text-slate-800 whitespace-nowrap">
-                          {s.workshop_unit.name}
-                        </td>
-                        <td className="py-1.5 px-2.5 font-mono text-slate-600 whitespace-nowrap">
-                          {formatDateVn(s.period_start)} – {formatDateVn(s.period_end)}
-                        </td>
-                        <td className="py-1.5 px-2.5 text-slate-700 whitespace-nowrap">
-                          {s.prepared_by || '—'}
-                        </td>
-                        <td className="py-1.5 px-2.5 text-right tabular-nums whitespace-nowrap">
-                          {s.summary.scrap_piece_count > 0 ? (
-                            <span className="font-semibold text-rose-700">
-                              {s.summary.scrap_piece_count} phôi ·{' '}
-                              {s.summary.scrap_total_weight_kg} kg ·{' '}
-                              <strong>{formatVnd(s.summary.scrap_total_amount_vnd)} đ</strong>
-                            </span>
-                          ) : (
-                            <span className="text-slate-400">0</span>
+                          {canBatchReviewSheets && (
+                          <td
+                            onClick={(ev) => ev.stopPropagation()}
+                            className="py-1.5 px-2.5 text-center whitespace-nowrap"
+                          >
+                            <input
+                              type="checkbox"
+                              aria-label={`Chọn phiếu ${s.code}`}
+                              disabled={!batchEligible}
+                              checked={isChecked}
+                              title={
+                                batchEligible
+                                  ? 'Chọn phiếu để duyệt hàng loạt'
+                                  : 'Phiếu không thuộc bước chờ duyệt của bạn'
+                              }
+                              onChange={() => toggleSelectSheet(s.id)}
+                              className="rounded border-slate-300 text-[#4F46E5] disabled:opacity-35"
+                            />
+                          </td>
                           )}
-                        </td>
-                        <td className="py-1.5 px-2.5 text-right tabular-nums whitespace-nowrap">
-                          {s.summary.rework_total_qty > 0 ? (
-                            <span className="font-semibold text-amber-700">
-                              {s.summary.rework_total_qty} cái ·{' '}
-                              <strong>{s.summary.rework_total_hours}h</strong>
-                            </span>
-                          ) : (
-                            <span className="text-slate-400">0</span>
-                          )}
-                        </td>
-                        <td className="py-1.5 px-2.5 whitespace-nowrap">
-                          {renderStatusPill(s.status)}
-                        </td>
-                        <td
-                          onClick={(ev) => ev.stopPropagation()}
-                          className="py-1.5 px-2.5 text-right whitespace-nowrap sticky right-0 bg-white/95"
-                        >
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setActiveSheetId(s.id);
-                                setSheetDetailModalOpen(true);
-                              }}
-                              className="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold inline-flex items-center gap-1"
-                            >
-                              <Eye className="w-3 h-3 text-blue-600" />
-                              <span>Xem</span>
-                            </button>
+                          <td className="py-1.5 px-2.5 font-mono font-bold text-[#4F46E5] whitespace-nowrap">
+                            {s.code}
+                          </td>
+                          <td
+                            className="py-1.5 px-2.5 font-semibold text-slate-900 min-w-[140px] max-w-[260px] whitespace-normal break-words leading-snug"
+                            title={s.title}
+                          >
+                            {s.title}
+                          </td>
+                          <td className="py-1.5 px-2.5 font-semibold text-slate-800 min-w-[90px] whitespace-normal break-words leading-snug">
+                            {s.workshop_unit.name}
+                          </td>
+                          <td className="py-1.5 px-2.5 font-mono text-slate-600 tabular-nums leading-snug">
+                            <span className="whitespace-nowrap">{formatDateVn(s.period_start)} –</span>{' '}
+                            <span className="whitespace-nowrap">{formatDateVn(s.period_end)}</span>
+                          </td>
+                          <td className="py-1.5 px-2.5 text-slate-700 min-w-[90px] whitespace-normal break-words leading-snug">
+                            {s.prepared_by || '—'}
+                          </td>
+                          <td className="py-1.5 px-2.5 text-right tabular-nums leading-snug">
+                            {s.summary.scrap_piece_count > 0 ? (
+                              <span className="font-semibold text-rose-700">
+                                <span className="whitespace-nowrap">
+                                  {s.summary.scrap_piece_count} phôi ·{' '}
+                                  {s.summary.scrap_total_weight_kg} kg ·
+                                </span>{' '}
+                                <strong className="whitespace-nowrap">{formatVnd(s.summary.scrap_total_amount_vnd)} đ</strong>
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">0</span>
+                            )}
+                          </td>
+                          <td className="py-1.5 px-2.5 text-right tabular-nums leading-snug">
+                            {s.summary.rework_total_qty > 0 ? (
+                              <span className="font-semibold text-amber-700">
+                                <span className="whitespace-nowrap">
+                                  {s.summary.rework_total_qty} cái ·
+                                </span>{' '}
+                                <strong className="whitespace-nowrap">{s.summary.rework_total_hours}h</strong>
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">0</span>
+                            )}
+                          </td>
+                          <td className="py-1.5 px-2.5 whitespace-nowrap">
+                            {renderStatusPill(s.status)}
+                          </td>
+                          <td
+                            onClick={(ev) => ev.stopPropagation()}
+                            className={`py-1.5 px-2.5 text-right whitespace-nowrap sticky right-0 bg-white dark:bg-[#161B26] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)] ${openRowMenuKey === menuKey ? 'z-40' : 'z-10'}`}
+                          >
+                            <div className="inline-flex items-center gap-1" data-pw-row-menu>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActiveSheetId(s.id);
+                                  setSheetDetailModalOpen(true);
+                                }}
+                                className="vico-btn-tonal px-2 py-1 rounded text-xs font-semibold inline-flex items-center gap-1"
+                              >
+                                {canEditSheetRow ? (
+                                  <>
+                                    <Pencil className="w-3 h-3" />
+                                    <span>Sửa &amp; Trình</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Eye className="w-3 h-3" />
+                                    <span>Xem</span>
+                                  </>
+                                )}
+                              </button>
 
-                            <button
-                              type="button"
-                              onClick={() => handleDownloadXlsx(s)}
-                              title="Xuất file Excel (.xlsx)"
-                              className="px-1.5 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-semibold inline-flex items-center gap-1"
-                            >
-                              <Download className="w-3 h-3 text-emerald-700" />
-                              <span>Excel</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setActiveSheetId(s.id);
-                                setPrintPreviewOpen(true);
-                              }}
-                              title="In phiếu chuẩn A4"
-                              className="px-1.5 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-white font-semibold inline-flex items-center gap-1"
-                            >
-                              <Printer className="w-3 h-3" />
-                              <span>In</span>
-                            </button>
-
-                            {canCreateEdit &&
-                              (s.status === 'DRAFT' || s.status === 'RETURNED') && (
+                              <div className="relative inline-block">
                                 <button
                                   type="button"
-                                  onClick={() => handleDeleteDraftSheet(s)}
-                                  title="Hủy phiếu nháp"
-                                  className="px-1.5 py-0.5 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold inline-flex items-center gap-1"
+                                  aria-label={`Thao tác phiếu ${s.code}`}
+                                  aria-expanded={openRowMenuKey === menuKey}
+                                  onClick={() =>
+                                    setOpenRowMenuKey((prev) =>
+                                      prev === menuKey ? null : menuKey,
+                                    )
+                                  }
+                                  className="vico-btn-secondary w-7 h-7 rounded inline-flex items-center justify-center"
                                 >
-                                  <Trash2 className="w-3 h-3 text-rose-600" />
-                                  <span>Xóa</span>
+                                  <MoreHorizontal className="w-3.5 h-3.5" />
                                 </button>
-                              )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))
+                                {openRowMenuKey === menuKey && (
+                                  <div
+                                    role="menu"
+                                    className="absolute right-0 mt-1 w-48 rounded-xl border py-1 z-40 text-left"
+                                    style={{
+                                      backgroundColor: 'var(--vico-bg-surface)',
+                                      borderColor: 'var(--vico-border)',
+                                      boxShadow: 'var(--vico-shadow-md)',
+                                    }}
+                                  >
+                                    {canEditSheetRow && (
+                                      <button
+                                        type="button"
+                                        role="menuitem"
+                                        onClick={() => {
+                                          setOpenRowMenuKey(null);
+                                          setActiveSheetId(s.id);
+                                          setSheetDetailModalOpen(true);
+                                        }}
+                                        className="w-full px-3 py-1.5 text-xs font-semibold flex items-center gap-2 hover:bg-indigo-50 text-[#4F46E5]"
+                                      >
+                                        <Pencil className="w-3.5 h-3.5" />
+                                        <span>Chỉnh sửa phiếu</span>
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      onClick={() => {
+                                        setOpenRowMenuKey(null);
+                                        handleDownloadXlsx(s);
+                                      }}
+                                      className="w-full px-3 py-1.5 text-xs font-medium flex items-center gap-2 hover:bg-slate-100"
+                                      style={{ color: 'var(--vico-text-primary)' }}
+                                    >
+                                      <Download className="w-3.5 h-3.5" />
+                                      <span>Xuất Excel (.xlsx)</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      onClick={() => {
+                                        setOpenRowMenuKey(null);
+                                        setActiveSheetId(s.id);
+                                        setPrintPreviewOpen(true);
+                                      }}
+                                      className="w-full px-3 py-1.5 text-xs font-medium flex items-center gap-2 hover:bg-slate-100"
+                                      style={{ color: 'var(--vico-text-primary)' }}
+                                    >
+                                      <Printer className="w-3.5 h-3.5" />
+                                      <span>In phiếu chuẩn A4</span>
+                                    </button>
+                                    {canEditSheetRow && (
+                                        <button
+                                          type="button"
+                                          role="menuitem"
+                                          onClick={() => {
+                                            setOpenRowMenuKey(null);
+                                            setConfirmAction({
+                                              kind: 'delete_sheet',
+                                              sheet: s,
+                                            });
+                                          }}
+                                          className="w-full px-3 py-1.5 text-xs font-semibold flex items-center gap-2 hover:bg-rose-50"
+                                          style={{ color: 'var(--vico-danger-text)' }}
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                          <span>Hủy phiếu (giữ dòng sổ)</span>
+                                        </button>
+                                      )}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
             </div>
+            )}
+
+            {selectedSheetIds.length > 0 && (() => {
+              const selectedList = filteredSheets.filter((s) =>
+                selectedSheetIds.includes(s.id),
+              );
+              const ksclIds = selectedList
+                .filter((s) => s.status === 'PENDING_KSCL' && canVerifyKscl)
+                .map((s) => s.id);
+              const directorIds = selectedList
+                .filter((s) => s.status === 'PENDING_TECH_DIRECTOR' && canApproveDirector)
+                .map((s) => s.id);
+              const isMixed = ksclIds.length > 0 && directorIds.length > 0;
+              const totalAmt = selectedList.reduce(
+                (acc, s) => acc + (s.summary.scrap_total_amount_vnd || 0),
+                0,
+              );
+              const totalHrs = selectedList.reduce(
+                (acc, s) => acc + (s.summary.rework_total_hours || 0),
+                0,
+              );
+
+              return (
+                <div
+                  className="sticky bottom-0 z-30 border-t px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 rounded-b-xl"
+                  style={{
+                    backgroundColor: 'var(--vico-bg-elevated)',
+                    borderColor: 'var(--vico-primary)',
+                    boxShadow: 'var(--vico-shadow-md)',
+                  }}
+                >
+                  <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
+                    <span
+                      className="px-2 py-0.5 rounded-full font-bold"
+                      style={{
+                        backgroundColor: 'var(--vico-primary-soft)',
+                        color: 'var(--vico-primary-text)',
+                      }}
+                    >
+                      Đã chọn {selectedList.length} phiếu
+                    </span>
+                    <span style={{ color: 'var(--vico-text-secondary)' }}>
+                      Tổng hủy: <strong>{formatVnd(totalAmt)} đ</strong> · Xử lý:{' '}
+                      <strong>{totalHrs} giờ</strong>
+                    </span>
+                    {isMixed && (
+                      <span
+                        className="font-semibold"
+                        style={{ color: 'var(--vico-warning-text)' }}
+                      >
+                        — Vui lòng chỉ chọn các phiếu cùng 1 bước chờ duyệt (KSCL hoặc GĐKT).
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={batchProcessing}
+                      onClick={() => setSelectedSheetIds([])}
+                      className="vico-btn-secondary px-3 py-1.5 rounded-lg text-xs font-semibold"
+                    >
+                      Bỏ chọn
+                    </button>
+
+                    {!isMixed && ksclIds.length > 0 && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={batchProcessing}
+                          onClick={() =>
+                            setConfirmAction({
+                              kind: 'batch_return',
+                              sheetIds: ksclIds,
+                              stage: 'kscl',
+                            })
+                          }
+                          className="vico-btn-secondary px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5"
+                          style={{ color: 'var(--vico-danger-text)' }}
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>Trả lại ({ksclIds.length})</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={batchProcessing}
+                          onClick={() =>
+                            handleBatchSheetReview(ksclIds, 'kscl', 'approve')
+                          }
+                          className="vico-btn-primary px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 tabular-nums"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>
+                            {batchProcessing
+                              ? 'Đang xử lý...'
+                              : `KSCL Thẩm tra Đạt → Trình GĐKT (${ksclIds.length})`}
+                          </span>
+                        </button>
+                      </>
+                    )}
+
+                    {!isMixed && directorIds.length > 0 && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={batchProcessing}
+                          onClick={() =>
+                            setConfirmAction({
+                              kind: 'batch_return',
+                              sheetIds: directorIds,
+                              stage: 'director',
+                            })
+                          }
+                          className="vico-btn-secondary px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5"
+                          style={{ color: 'var(--vico-danger-text)' }}
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>Trả lại ({directorIds.length})</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={batchProcessing}
+                          onClick={() =>
+                            handleBatchSheetReview(
+                              directorIds,
+                              'director',
+                              'approve',
+                            )
+                          }
+                          className="vico-btn-primary px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 tabular-nums"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          <span>
+                            {batchProcessing
+                              ? 'Đang xử lý...'
+                              : `Phê duyệt hàng loạt (${directorIds.length})`}
+                          </span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}
 
       {/* ===================================================================== */}
-      {/* POPUP MODAL CHI TIẾT & PHÊ DUYỆT PHIẾU TỔNG HỢP (KHI BẤM "XEM")      */}
+      {/* POPUP MODAL CHI TIẾT & PHÊ DUYỆT PHIẾU TỔNG HỢP (GATE 2: 6 GIÂY/PHIẾU) */}
       {/* ===================================================================== */}
-      {sheetDetailModalOpen && activeSheet && (
+      {sheetDetailModalOpen && activeSheet && (() => {
+        const scrapList = activeSheet.entries.filter((e) => e.item_type === 'SCRAP');
+        const destinations = Array.from(
+          new Set(
+            activeSheet.entries
+              .map((e) => (e.handover_destination || '').trim())
+              .filter(Boolean),
+          ),
+        );
+        const kcsVerifiedCount = activeSheet.entries.filter(
+          (e) => e.kcs_verified,
+        ).length;
+
+        const pricePairs = scrapList
+          .map((e) => {
+            const curr =
+              dirtyPrices[e.id] !== undefined
+                ? dirtyPrices[e.id].trim() === ''
+                  ? null
+                  : Number(dirtyPrices[e.id])
+                : e.unit_price_vnd;
+            const prev = lastPrices[e.product_id];
+            if (
+              curr === null ||
+              curr === undefined ||
+              Number.isNaN(curr) ||
+              prev === undefined ||
+              prev <= 0
+            ) {
+              return null;
+            }
+            return { curr, prev };
+          })
+          .filter((x): x is { curr: number; prev: number } => x !== null);
+
+        const avgCurrPrice =
+          pricePairs.length > 0
+            ? pricePairs.reduce((a, b) => a + b.curr, 0) / pricePairs.length
+            : null;
+        const avgPrevPrice =
+          pricePairs.length > 0
+            ? pricePairs.reduce((a, b) => a + b.prev, 0) / pricePairs.length
+            : null;
+        const avgDeltaPct = calcPriceDeltaPct(avgCurrPrice, avgPrevPrice);
+
+        const isKsclActionable =
+          canVerifyKscl && activeSheet.status === 'PENDING_KSCL';
+        const isDirectorActionable =
+          canApproveDirector && activeSheet.status === 'PENDING_TECH_DIRECTOR';
+        const isDraftEditable =
+          canCreateEdit &&
+          (activeSheet.status === 'DRAFT' || activeSheet.status === 'RETURNED');
+        const unverifiedSheetEntries = activeSheet.entries.filter(
+          (e) => !e.kcs_verified,
+        );
+        const availableUnbundledEntries = entries.filter(
+          (e) =>
+            e.workshop_unit_id === activeSheet.workshop_unit_id &&
+            e.kcs_verified &&
+            e.claim_sheet_id === null,
+        );
+        const nextQueueCount = isKsclActionable
+          ? filteredSheets.filter(
+              (s) => s.status === 'PENDING_KSCL' && s.id !== activeSheet.id,
+            ).length
+          : isDirectorActionable
+            ? filteredSheets.filter(
+                (s) =>
+                  s.status === 'PENDING_TECH_DIRECTOR' && s.id !== activeSheet.id,
+              ).length
+            : 0;
+
+        return (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4 overflow-y-auto"
+          className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-2 sm:p-4"
           role="dialog"
           aria-modal="true"
         >
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-5xl max-h-[90vh] overflow-y-auto p-5 space-y-4">
-            {/* Header Phiếu */}
-            <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 border-b border-slate-200 pb-3">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-[13px] font-mono font-bold text-[#4F46E5]">
-                    {activeSheet.code}
-                  </span>
-                  {renderStatusPill(activeSheet.status)}
-                  {activeSheet.status === 'APPROVED' && (
-                    <span className="inline-flex items-center gap-1 text-[11px] text-[#027A48] font-medium">
-                      <Lock className="w-3 h-3" /> Đã khóa sổ
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-[96vw] xl:max-w-[1440px] max-h-[92dvh] flex flex-col overflow-hidden">
+            {/* Header Phiếu cố định đỉnh */}
+            <div className="shrink-0 px-3.5 sm:px-5 pt-3.5 sm:pt-4 pb-3 flex items-start justify-between gap-3 border-b border-slate-200">
+              <div className="min-w-0 flex-1 flex flex-wrap items-start justify-between gap-2.5">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[13px] font-mono font-bold text-[#4F46E5]">
+                      {activeSheet.code}
                     </span>
+                    {renderStatusPill(activeSheet.status)}
+                    {activeSheet.status === 'APPROVED' && (
+                      <span className="inline-flex items-center gap-1 text-[11px] text-[#027A48] font-medium">
+                        <Lock className="w-3 h-3" /> Đã khóa sổ
+                      </span>
+                    )}
+                  </div>
+                  <h2 className="text-base font-bold text-[#101828] whitespace-normal break-words leading-snug">
+                    {activeSheet.title}
+                  </h2>
+                  <div className="text-[12px] text-[#667085] tabular-nums whitespace-normal break-words leading-snug">
+                    Đơn vị: <strong>{activeSheet.workshop_unit.name}</strong> · Kỳ:{' '}
+                    {formatDateVn(activeSheet.period_start)} –{' '}
+                    {formatDateVn(activeSheet.period_end)} · Người lập:{' '}
+                    {activeSheet.prepared_by || '—'}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadXlsx(activeSheet)}
+                    className="vico-btn-secondary min-h-[44px] sm:min-h-0 sm:h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5 text-emerald-700" />
+                    <span>Xuất Excel (.xlsx)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPrintPreviewOpen(true)}
+                    className="vico-btn-secondary min-h-[44px] sm:min-h-0 sm:h-8 px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>Xem Bản in A4</span>
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setSheetDetailModalOpen(false)}
+                className="vico-btn-secondary min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:h-8 sm:w-8 rounded-lg inline-flex items-center justify-center shrink-0"
+                title="Đóng"
+                aria-label="Đóng chi tiết phiếu"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Body cuộn */}
+            <div className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-4">
+              {/* KHUNG TÓM TẮT 1 KHUNG NHÌN ("6 Giây / Phiếu") */}
+              <div
+                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 p-3 rounded-xl border text-xs tabular-nums"
+                style={{
+                  backgroundColor: 'var(--vico-bg-elevated)',
+                  borderColor: 'var(--vico-border)',
+                }}
+              >
+                <div className="space-y-0.5">
+                  <div className="text-[11px] font-semibold" style={{ color: 'var(--vico-text-muted)' }}>
+                    Đối tượng &amp; Kỳ
+                  </div>
+                  <div className="font-bold" style={{ color: 'var(--vico-text-primary)' }}>
+                    {activeSheet.workshop_unit.name}
+                  </div>
+                  <div className="text-[11px]" style={{ color: 'var(--vico-text-secondary)' }}>
+                    Lập: {activeSheet.prepared_by || '—'} · {formatDateVn(activeSheet.period_start)}–{formatDateVn(activeSheet.period_end)}
+                  </div>
+                </div>
+
+                <div className="space-y-0.5">
+                  <div className="text-[11px] font-semibold" style={{ color: 'var(--vico-text-muted)' }}>
+                    Nơi giao / Tồn
+                  </div>
+                  <div className="font-bold whitespace-normal break-words leading-snug" title={destinations.join(', ')} style={{ color: 'var(--vico-text-primary)' }}>
+                    {destinations.length > 0 ? destinations.join(', ') : '—'}
+                  </div>
+                  <div className="text-[11px]" style={{ color: 'var(--vico-text-secondary)' }}>
+                    {activeSheet.summary.scrap_piece_count} phôi hủy · {activeSheet.summary.rework_total_qty} cái lỗi
+                  </div>
+                </div>
+
+                <div className="space-y-0.5">
+                  <div className="text-[11px] font-semibold" style={{ color: 'var(--vico-text-muted)' }}>
+                    Tổng tiền &amp; giờ công
+                  </div>
+                  <div className="font-bold" style={{ color: 'var(--vico-primary-text)' }}>
+                    {formatVnd(activeSheet.summary.scrap_total_amount_vnd)} đ
+                  </div>
+                  <div className="text-[11px]" style={{ color: 'var(--vico-text-secondary)' }}>
+                    {activeSheet.summary.scrap_total_weight_kg} kg · {activeSheet.summary.rework_total_hours} giờ XL
+                  </div>
+                </div>
+
+                <div className="space-y-0.5">
+                  <div className="text-[11px] font-semibold" style={{ color: 'var(--vico-text-muted)' }}>
+                    Giá TB kỳ này vs kỳ trước (%Δ)
+                  </div>
+                  {avgCurrPrice !== null && avgPrevPrice !== null && avgDeltaPct !== null ? (
+                    <>
+                      <div className="font-bold flex items-center gap-1.5 flex-wrap" style={{ color: 'var(--vico-text-primary)' }}>
+                        <span>{formatVnd(Math.round(avgCurrPrice))}</span>
+                        <span
+                          className="px-1.5 py-0.5 rounded text-[10.5px] font-bold"
+                          style={{
+                            backgroundColor:
+                              avgDeltaPct > 25
+                                ? 'var(--vico-danger-soft)'
+                                : avgDeltaPct > 10
+                                  ? 'var(--vico-warning-soft)'
+                                  : 'var(--vico-success-soft)',
+                            color:
+                              avgDeltaPct > 25
+                                ? 'var(--vico-danger-text)'
+                                : avgDeltaPct > 10
+                                  ? 'var(--vico-warning-text)'
+                                  : 'var(--vico-success-text)',
+                          }}
+                        >
+                          {avgDeltaPct > 0 ? '+' : ''}
+                          {avgDeltaPct.toFixed(1)}%
+                        </span>
+                      </div>
+                      <div className="text-[11px]" style={{ color: 'var(--vico-text-secondary)' }}>
+                        Kỳ trước TB: {formatVnd(Math.round(avgPrevPrice))} đ/kg
+                      </div>
+                    </>
+                  ) : (
+                    <div className="text-[11px] font-medium" style={{ color: 'var(--vico-text-muted)' }}>
+                      Chưa có giá kỳ trước đối chiếu
+                    </div>
                   )}
                 </div>
-                <h2 className="text-base font-bold text-[#101828]">
-                  {activeSheet.title}
-                </h2>
-                <div className="text-[12px] text-[#667085]">
-                  Đơn vị: <strong>{activeSheet.workshop_unit.name}</strong> · Kỳ:{' '}
-                  {formatDateVn(activeSheet.period_start)} –{' '}
-                  {formatDateVn(activeSheet.period_end)} · Người lập:{' '}
-                  {activeSheet.prepared_by || '—'}
-                </div>
-              </div>
 
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => handleDownloadXlsx(activeSheet)}
-                  className="h-8 px-3 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
-                >
-                  <Download className="w-3.5 h-3.5 text-emerald-700" />
-                  <span>Xuất Excel (.xlsx)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPrintPreviewOpen(true)}
-                  className="h-8 px-3.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>Xem Bản in A4</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSheetDetailModalOpen(false)}
-                  className="h-8 w-8 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 inline-flex items-center justify-center"
-                  title="Đóng"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            {/* Tiến trình chữ ký phê duyệt 4 ô */}
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-xs">
-              <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
-                <div className="text-[11px] font-semibold text-slate-500">
-                  1. {activeSheet.workshop_unit.name}
-                </div>
-                <div className="font-bold text-slate-900 mt-0.5">
-                  {activeSheet.prepared_by || '—'}
-                </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">
-                  {activeSheet.submitted_at
-                    ? `Trình: ${formatDateTimeVn(activeSheet.submitted_at)}`
-                    : 'Chưa gửi trình'}
-                </div>
-              </div>
-
-              <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
-                <div className="text-[11px] font-semibold text-slate-500">
-                  2. Người Kiểm tra (P.KSCL)
-                </div>
-                <div className="font-bold text-slate-900 mt-0.5">
-                  {activeSheet.kscl_verified_by || 'Chờ thẩm tra'}
-                </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">
-                  {activeSheet.kscl_verified_at
-                    ? formatDateTimeVn(activeSheet.kscl_verified_at)
-                    : '—'}
-                </div>
-              </div>
-
-              <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
-                <div className="text-[11px] font-semibold text-slate-500">
-                  3. Nơi nhận bàn giao
-                </div>
-                <div className="font-bold text-slate-900 mt-0.5">
-                  Ký trên phiếu in giấy
-                </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">
-                  PX Liệu / Kho nhận phôi thực tế
-                </div>
-              </div>
-
-              <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
-                <div className="text-[11px] font-semibold text-slate-500">
-                  4. Phê Duyệt (GĐKT)
-                </div>
-                <div className="font-bold text-slate-900 mt-0.5">
-                  {activeSheet.approved_by || 'Chờ phê duyệt'}
-                </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">
-                  {activeSheet.approved_at
-                    ? formatDateTimeVn(activeSheet.approved_at)
-                    : '—'}
-                </div>
-              </div>
-            </div>
-
-            {activeSheet.approval_note && (
-              <div
-                className={`p-2.5 rounded-lg border text-xs ${
-                  activeSheet.status === 'RETURNED'
-                    ? 'bg-[#FEF3F2] border-[#FECDCA] text-[#B42318]'
-                    : 'bg-[#EEF2FF] border-[#C7D2FE] text-[#3730A3]'
-                }`}
-              >
-                <strong>Ý kiến phê duyệt / phản hồi:</strong>{' '}
-                {activeSheet.approval_note}
-              </div>
-            )}
-
-            {canCreateEdit &&
-              (activeSheet.status === 'DRAFT' ||
-                activeSheet.status === 'RETURNED') && (
-                <div className="p-3 rounded-xl bg-[#EEF2FF]/60 border border-[#C7D2FE] flex flex-wrap items-center justify-between gap-3">
-                  <div className="text-xs text-[#344054]">
-                    Kiểm tra kỹ cột <strong>Đơn giá</strong> của các phôi hủy trước khi gửi Phòng KSCL thẩm tra.
+                <div className="space-y-0.5">
+                  <div className="text-[11px] font-semibold" style={{ color: 'var(--vico-text-muted)' }}>
+                    Ý kiến KCS / KSCL
                   </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteDraftSheet(activeSheet)}
-                      className="h-8 px-3 rounded-lg bg-white border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-semibold inline-flex items-center gap-1.5"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Hủy phiếu nháp</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleSubmitSheetToKscl(activeSheet)}
-                      className="h-8 px-4 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white text-xs font-semibold inline-flex items-center gap-1.5"
-                    >
-                      <Send className="w-3.5 h-3.5" />
-                      <span>Gửi Phòng KSCL thẩm tra</span>
-                    </button>
+                  <div className="font-bold" style={{ color: 'var(--vico-success-text)' }}>
+                    KCS: {kcsVerifiedCount}/{activeSheet.entries.length} dòng đạt
                   </div>
+                  <div
+                    className="text-[11px] whitespace-normal break-words leading-snug"
+                    title={activeSheet.kscl_note || activeSheet.approval_note || ''}
+                    style={{ color: 'var(--vico-text-secondary)' }}
+                  >
+                    {activeSheet.kscl_note || activeSheet.approval_note || 'Chưa có ghi chú KSCL'}
+                  </div>
+                </div>
+              </div>
+
+              {/* Tiến trình chữ ký phê duyệt 4 ô */}
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-xs">
+                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                  <div className="text-[11px] font-semibold text-slate-500">
+                    1. {activeSheet.workshop_unit.name}
+                  </div>
+                  <div className="font-bold text-slate-900 mt-0.5">
+                    {activeSheet.prepared_by || '—'}
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    {activeSheet.submitted_at
+                      ? `Trình: ${formatDateTimeVn(activeSheet.submitted_at)}`
+                      : 'Chưa gửi trình'}
+                  </div>
+                </div>
+
+                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                  <div className="text-[11px] font-semibold text-slate-500">
+                    2. Người Kiểm tra (P.KSCL)
+                  </div>
+                  <div className="font-bold text-slate-900 mt-0.5">
+                    {activeSheet.kscl_verified_by || 'Chờ thẩm tra'}
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    {activeSheet.kscl_verified_at
+                      ? formatDateTimeVn(activeSheet.kscl_verified_at)
+                      : '—'}
+                  </div>
+                </div>
+
+                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                  <div className="text-[11px] font-semibold text-slate-500">
+                    3. Nơi nhận bàn giao
+                  </div>
+                  <div className="font-bold text-slate-900 mt-0.5">
+                    Ký trên phiếu in giấy
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    PX Liệu / Kho nhận phôi thực tế
+                  </div>
+                </div>
+
+                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                  <div className="text-[11px] font-semibold text-slate-500">
+                    4. Phê Duyệt (GĐKT)
+                  </div>
+                  <div className="font-bold text-slate-900 mt-0.5">
+                    {activeSheet.approved_by || 'Chờ phê duyệt'}
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    {activeSheet.approved_at
+                      ? formatDateTimeVn(activeSheet.approved_at)
+                      : '—'}
+                  </div>
+                </div>
+              </div>
+
+              {activeSheet.approval_note && (
+                <div
+                  className="p-2.5 rounded-lg border text-xs"
+                  style={
+                    activeSheet.status === 'RETURNED'
+                      ? {
+                          backgroundColor: 'var(--vico-danger-soft)',
+                          borderColor: 'var(--vico-danger)',
+                          color: 'var(--vico-danger-text)',
+                        }
+                      : {
+                          backgroundColor: 'var(--vico-primary-soft)',
+                          borderColor: 'var(--vico-primary)',
+                          color: 'var(--vico-primary-text)',
+                        }
+                  }
+                >
+                  <strong>Ý kiến phê duyệt / phản hồi:</strong>{' '}
+                  {activeSheet.approval_note}
                 </div>
               )}
 
-            {canVerifyKscl && activeSheet.status === 'PENDING_KSCL' && (
-              <div className="p-3.5 rounded-xl bg-[#FFFDF5] border border-[#FDE68A] space-y-2.5">
-                <div className="text-xs font-bold text-[#92400E]">
-                  Bước 1 — Phòng KSCL thẩm tra Phiếu bổ sung lương khoán
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <input
-                    type="text"
-                    value={decisionActorName}
-                    onChange={(e) => setDecisionActorName(e.target.value)}
-                    placeholder="Họ tên người thẩm tra KSCL"
-                    className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs"
-                  />
-                  <input
-                    type="text"
-                    value={decisionNote}
-                    onChange={(e) => setDecisionNote(e.target.value)}
-                    placeholder="Nhận xét thẩm tra / Lý do trả lại (bắt buộc nếu trả lại)"
-                    className="sm:col-span-2 h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs"
-                  />
-                </div>
-                <div className="flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleKsclSheetDecision(activeSheet, 'return')}
-                    className="h-8 px-3 rounded-lg bg-white border border-rose-300 text-rose-700 hover:bg-rose-50 text-xs font-semibold inline-flex items-center gap-1.5"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Trả lại Phân xưởng</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleKsclSheetDecision(activeSheet, 'approve')}
-                    className="h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>KSCL Thẩm tra Đạt → Trình GĐKT</span>
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {canApproveDirector &&
-              activeSheet.status === 'PENDING_TECH_DIRECTOR' && (
-                <div className="p-3.5 rounded-xl bg-[#EEF2FF] border border-[#C7D2FE] space-y-2.5">
-                  <div className="text-xs font-bold text-[#3730A3]">
-                    Bước 2 — Giám đốc Kỹ thuật Phê duyệt cuối Bổ sung Lương khoán
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <input
-                      type="text"
-                      value={decisionActorName}
-                      onChange={(e) => setDecisionActorName(e.target.value)}
-                      placeholder="Họ tên người phê duyệt (GĐKT)"
-                      className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs"
-                    />
-                    <input
-                      type="text"
-                      value={decisionNote}
-                      onChange={(e) => setDecisionNote(e.target.value)}
-                      placeholder="Ý kiến chỉ đạo / Lý do trả lại (bắt buộc nếu trả lại)"
-                      className="sm:col-span-2 h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs"
-                    />
-                  </div>
-                  <div className="flex justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleDirectorSheetDecision(activeSheet, 'return')
-                      }
-                      className="h-8 px-3 rounded-lg bg-white border border-rose-300 text-rose-700 hover:bg-rose-50 text-xs font-semibold inline-flex items-center gap-1.5"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      <span>Trả lại rà soát</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleDirectorSheetDecision(activeSheet, 'approve')
-                      }
-                      className="h-8 px-3.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white text-xs font-semibold inline-flex items-center gap-1.5"
-                    >
-                      <ShieldCheck className="w-3.5 h-3.5" />
-                      <span>Phê duyệt Bổ sung Lương khoán</span>
-                    </button>
-                  </div>
+              {!isDraftEditable && activeSheet.notes && (
+                <div className="p-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-700 whitespace-normal break-words leading-snug">
+                  <strong>Ghi chú / Giải trình của phân xưởng:</strong>{' '}
+                  {activeSheet.notes}
                 </div>
               )}
 
-            {/* Bảng chi tiết I: Hàng Hủy (Trình bày gọn 1 dòng) */}
-            {activeSheet.entries.some((e) => e.item_type === 'SCRAP') && (
-              <div className="space-y-1.5">
-                <h3 className="text-xs font-bold text-slate-900">
-                  I. Bảng kê Hàng Hủy bù lương khoán công đoạn (
-                  {activeSheet.summary.scrap_piece_count} phôi —{' '}
-                  {activeSheet.summary.scrap_total_weight_kg} kg —{' '}
-                  {formatVnd(activeSheet.summary.scrap_total_amount_vnd)} đ)
-                </h3>
-                <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                  <table className="w-full text-xs border-collapse">
-                    <thead>
-                      <tr className="bg-slate-100/90 text-slate-700 border-b border-slate-200 text-left">
-                        <th className="py-2 px-2.5 text-center font-bold whitespace-nowrap">
-                          STT
-                        </th>
-                        <th className="py-2 px-2.5 font-bold whitespace-nowrap">
-                          Sản phẩm
-                        </th>
-                        <th className="py-2 px-2.5 font-bold whitespace-nowrap">
-                          Mã phôi
-                        </th>
-                        <th className="py-2 px-2.5 font-bold whitespace-nowrap">
-                          Mác thép
-                        </th>
-                        <th className="py-2 px-2.5 font-bold whitespace-nowrap">
-                          Nguyên nhân hủy
-                        </th>
-                        <th className="py-2 px-2.5 font-bold text-right whitespace-nowrap">
-                          KL (kg)
-                        </th>
-                        <th className="py-2 px-2.5 font-bold text-center whitespace-nowrap">
-                          % CĐ
-                        </th>
-                        <th className="py-2 px-2.5 font-bold whitespace-nowrap">
-                          Nơi giao
-                        </th>
-                        <th className="py-2 px-2.5 font-bold text-right whitespace-nowrap">
-                          Đơn giá
-                        </th>
-                        <th className="py-2 px-2.5 font-bold text-right whitespace-nowrap">
-                          Thành tiền
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {activeSheet.entries
-                        .filter((e) => e.item_type === 'SCRAP')
-                        .map((ent, idx) => {
-                          const editablePrice =
-                            canCreateEdit &&
-                            (activeSheet.status === 'DRAFT' ||
-                              activeSheet.status === 'RETURNED');
-                          return (
-                            <tr key={ent.id} className="hover:bg-slate-50/80 transition">
-                              <td className="py-1.5 px-2.5 text-center font-semibold text-slate-700 whitespace-nowrap">
-                                {idx + 1}
-                              </td>
-                              <td className="py-1.5 px-2.5 font-bold text-slate-900 whitespace-nowrap">
-                                {ent.product.name}
-                              </td>
-                              <td className="py-1.5 px-2.5 font-mono text-blue-800 font-bold whitespace-nowrap">
-                                {ent.piece_serial_code}
-                              </td>
-                              <td className="py-1.5 px-2.5 text-slate-700 whitespace-nowrap">
-                                {ent.product.steel_grade}
-                              </td>
-                              <td
-                                className="py-1.5 px-2.5 text-rose-800 font-medium max-w-[220px] truncate whitespace-nowrap"
-                                title={ent.cause_text || ''}
-                              >
-                                {ent.cause_text}
-                              </td>
-                              <td className="py-1.5 px-2.5 text-right tabular-nums font-bold text-slate-900 whitespace-nowrap">
-                                {ent.weight_kg}
-                              </td>
-                              <td className="py-1.5 px-2.5 text-center tabular-nums font-semibold text-slate-800 whitespace-nowrap">
-                                {ent.stage_completion_pct}%
-                              </td>
-                              <td className="py-1.5 px-2.5 text-slate-700 whitespace-nowrap">
-                                {ent.handover_destination}
-                              </td>
-                              <td className="py-1.5 px-2.5 text-right tabular-nums whitespace-nowrap">
-                                {editablePrice ? (
+              {canVerifyKscl &&
+                (activeSheet.status === 'DRAFT' || activeSheet.status === 'RETURNED') &&
+                unverifiedSheetEntries.length > 0 && (
+                  <div className="p-3 rounded-xl border border-emerald-300 bg-emerald-50/90 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+                    <div className="text-emerald-900 font-medium whitespace-normal break-words leading-snug">
+                      Phân xưởng đã chỉnh sửa thông số kỹ thuật cho{' '}
+                      <strong>{unverifiedSheetEntries.length} dòng</strong> trên phiếu đang sửa. Vui lòng kiểm tra lại và bấm xác nhận KCS để phân xưởng trình duyệt.
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleKcsVerify(
+                          unverifiedSheetEntries.map((e) => e.id),
+                          true,
+                        )
+                      }
+                      className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold inline-flex items-center gap-1.5 shrink-0"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>
+                        KCS xác nhận lại ({unverifiedSheetEntries.length} dòng)
+                      </span>
+                    </button>
+                  </div>
+                )}
+
+              {isDraftEditable && unverifiedSheetEntries.length > 0 && (
+                <div
+                  className="p-2.5 rounded-lg border text-xs font-medium whitespace-normal break-words leading-snug"
+                  style={{
+                    backgroundColor: 'var(--vico-warning-soft)',
+                    borderColor: 'var(--vico-warning)',
+                    color: 'var(--vico-warning-text)',
+                  }}
+                >
+                  Có <strong>{unverifiedSheetEntries.length} dòng</strong> vừa thay đổi thông số kỹ thuật và đang chờ KCS xác nhận lại. Sau khi KCS xác nhận xong, bấm &quot;Gửi Phòng KSCL thẩm tra&quot;.
+                </div>
+              )}
+
+              {isDraftEditable && (
+                <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/40 p-3.5 space-y-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                      <Pencil className="w-3.5 h-3.5 text-[#4F46E5]" />
+                      <span>
+                        Chỉnh sửa thông tin phiếu{' '}
+                        {activeSheet.status === 'RETURNED'
+                          ? '(Phiếu bị trả lại — sửa xong bấm Lưu hoặc Gửi trình lại)'
+                          : '(Bản nháp)'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={savingSheetMeta}
+                      onClick={() => handleSaveSheetMeta(activeSheet)}
+                      className="vico-btn-primary h-8 px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>{savingSheetMeta ? 'Đang lưu...' : 'Lưu thông tin phiếu'}</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                    <div className="sm:col-span-2">
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Tiêu đề phiếu *
+                      </label>
+                      <input
+                        type="text"
+                        aria-label="Tiêu đề phiếu tổng hợp"
+                        value={editSheetTitle}
+                        onChange={(e) => setEditSheetTitle(e.target.value)}
+                        className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Từ ngày *
+                      </label>
+                      <input
+                        type="date"
+                        aria-label="Từ ngày kỳ phiếu"
+                        value={editSheetPeriodStart}
+                        onChange={(e) => setEditSheetPeriodStart(e.target.value)}
+                        className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Đến ngày *
+                      </label>
+                      <input
+                        type="date"
+                        aria-label="Đến ngày kỳ phiếu"
+                        value={editSheetPeriodEnd}
+                        onChange={(e) => setEditSheetPeriodEnd(e.target.value)}
+                        className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Người lập phiếu
+                      </label>
+                      <input
+                        type="text"
+                        aria-label="Người lập phiếu tổng hợp"
+                        value={editSheetPreparedBy}
+                        onChange={(e) => setEditSheetPreparedBy(e.target.value)}
+                        className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900"
+                      />
+                    </div>
+                    <div className="sm:col-span-2 lg:col-span-3">
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Ghi chú / Nội dung đã chỉnh sửa (gửi KSCL &amp; GĐKT)
+                      </label>
+                      <input
+                        type="text"
+                        aria-label="Ghi chú phiếu tổng hợp"
+                        placeholder="Nhập giải trình hoặc ghi chú thay đổi sau khi được trả lại..."
+                        value={editSheetNotes}
+                        onChange={(e) => setEditSheetNotes(e.target.value)}
+                        className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900"
+                      />
+                    </div>
+                  </div>
+
+                  {availableUnbundledEntries.length > 0 && (
+                    <div className="pt-2 border-t border-indigo-200/70 flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-slate-700 whitespace-nowrap">
+                        Bổ sung dòng đã KCS xác nhận vào phiếu:
+                      </span>
+                      <select
+                        aria-label="Chọn dòng bổ sung vào phiếu"
+                        value={addingEntryId}
+                        onChange={(e) => setAddingEntryId(e.target.value)}
+                        className="flex-1 min-w-[220px] h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900"
+                      >
+                        <option value="">
+                          -- Chọn 1 dòng từ sổ ({availableUnbundledEntries.length} dòng sẵn sàng) --
+                        </option>
+                        {availableUnbundledEntries.map((cand) => (
+                          <option key={cand.id} value={String(cand.id)}>
+                            {formatDateVn(cand.entry_date)} ·{' '}
+                            {cand.item_type === 'SCRAP'
+                              ? `Hủy ${cand.piece_serial_code || `#${cand.id}`} (${cand.weight_kg ?? '?'}kg)`
+                              : `Lỗi XL (${cand.quantity} cái · ${cand.rework_hours ?? '?'}h)`}{' '}
+                            — {cand.product.name}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={!addingEntryId || savingSheetMeta}
+                        onClick={() => {
+                          const addId = Number(addingEntryId);
+                          if (!addId) return;
+                          const nextIds = [
+                            ...activeSheet.entries.map((e) => e.id),
+                            addId,
+                          ];
+                          void handleSheetEntryMembership(
+                            activeSheet,
+                            nextIds,
+                            'Đã bổ sung dòng vào phiếu tổng hợp.',
+                          );
+                        }}
+                        className="vico-btn-tonal h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Thêm vào phiếu</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Bảng chi tiết I: Hàng Hủy (kèm cột Giá cũ & %Δ) */}
+              {scrapList.length > 0 && (() => {
+                const canEditSheetRow =
+                  canCreateEdit &&
+                  (activeSheet.status === 'DRAFT' ||
+                    activeSheet.status === 'RETURNED');
+                const liveScrapTotalWeight =
+                  Math.round(
+                    scrapList.reduce((acc, ent) => {
+                      const d = dirtySheetRows[ent.id];
+                      const w =
+                        d?.weight_kg !== undefined
+                          ? Number(d.weight_kg)
+                          : Number(ent.weight_kg ?? 0);
+                      return acc + (Number.isFinite(w) ? w : 0);
+                    }, 0) * 100,
+                  ) / 100;
+                const liveScrapTotalAmount = scrapList.reduce((acc, ent) => {
+                  const d = dirtySheetRows[ent.id];
+                  if (!d) return acc + Number(ent.amount_vnd ?? 0);
+                  const w =
+                    d.weight_kg !== undefined
+                      ? d.weight_kg.trim() === ''
+                        ? null
+                        : Number(d.weight_kg)
+                      : ent.weight_kg;
+                  const p =
+                    d.stage_completion_pct !== undefined
+                      ? d.stage_completion_pct.trim() === ''
+                        ? null
+                        : Number(d.stage_completion_pct)
+                      : ent.stage_completion_pct;
+                  const u =
+                    d.unit_price_vnd !== undefined
+                      ? d.unit_price_vnd.trim() === ''
+                        ? null
+                        : Number(d.unit_price_vnd)
+                      : ent.unit_price_vnd;
+                  const amt = calcHalfUpAmount(
+                    w !== null && Number.isFinite(w) ? w : null,
+                    p !== null && Number.isFinite(p) ? p : null,
+                    u !== null && Number.isFinite(u) ? u : null,
+                  );
+                  return acc + Number(amt ?? 0);
+                }, 0);
+
+                return (
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-xs font-bold text-slate-900 tabular-nums">
+                      I. Bảng kê Hàng Hủy bù lương khoán công đoạn (
+                      {activeSheet.summary.scrap_piece_count} phôi —{' '}
+                      {liveScrapTotalWeight} kg —{' '}
+                      {formatVnd(liveScrapTotalAmount)} đ)
+                    </h3>
+                    {canEditSheetRow && (
+                      <span className="text-[11px] text-slate-500">
+                        Bấm trực tiếp vào các ô trong bảng để sửa · Nhấn Ctrl+S hoặc nút Lưu bên dưới
+                      </span>
+                    )}
+                  </div>
+                  <datalist id="sheet-scrap-dest-options">
+                    {SCRAP_DESTINATIONS.map((dest) => (
+                      <option key={dest} value={dest} />
+                    ))}
+                  </datalist>
+                  {isMobile ? (
+                    <div className="space-y-2.5">
+                      {scrapList.map((ent, idx) => {
+                        const canEditRowTech =
+                          canEditSheetRow &&
+                          (!ent.kcs_verified || activeSheet.status === 'RETURNED');
+                        const rowDraft = dirtySheetRows[ent.id];
+                        const valSerial =
+                          rowDraft?.piece_serial_code !== undefined
+                            ? rowDraft.piece_serial_code
+                            : ent.piece_serial_code || '';
+                        const valCause =
+                          rowDraft?.cause_text !== undefined
+                            ? rowDraft.cause_text
+                            : ent.cause_text || '';
+                        const valWeight =
+                          rowDraft?.weight_kg !== undefined
+                            ? rowDraft.weight_kg
+                            : ent.weight_kg !== null
+                              ? String(ent.weight_kg)
+                              : '';
+                        const valPct =
+                          rowDraft?.stage_completion_pct !== undefined
+                            ? rowDraft.stage_completion_pct
+                            : ent.stage_completion_pct !== null
+                              ? String(ent.stage_completion_pct)
+                              : '';
+                        const valDest =
+                          rowDraft?.handover_destination !== undefined
+                            ? rowDraft.handover_destination
+                            : ent.handover_destination || '';
+                        const valUnitPrice =
+                          rowDraft?.unit_price_vnd !== undefined
+                            ? rowDraft.unit_price_vnd
+                            : ent.unit_price_vnd !== null
+                              ? String(ent.unit_price_vnd)
+                              : '';
+
+                        const effWeight =
+                          rowDraft?.weight_kg !== undefined
+                            ? rowDraft.weight_kg.trim() === ''
+                              ? null
+                              : Number(rowDraft.weight_kg)
+                            : ent.weight_kg;
+                        const effPct =
+                          rowDraft?.stage_completion_pct !== undefined
+                            ? rowDraft.stage_completion_pct.trim() === ''
+                              ? null
+                              : Number(rowDraft.stage_completion_pct)
+                            : ent.stage_completion_pct;
+                        const effUnitPrice =
+                          rowDraft?.unit_price_vnd !== undefined
+                            ? rowDraft.unit_price_vnd.trim() === ''
+                              ? null
+                              : Number(rowDraft.unit_price_vnd)
+                            : ent.unit_price_vnd;
+                        const prevPrice = lastPrices[ent.product_id];
+                        const deltaPct = calcPriceDeltaPct(
+                          Number.isNaN(effUnitPrice as number) ? null : effUnitPrice,
+                          prevPrice,
+                        );
+                        const hasCalcChange =
+                          rowDraft?.weight_kg !== undefined ||
+                          rowDraft?.stage_completion_pct !== undefined ||
+                          rowDraft?.unit_price_vnd !== undefined;
+                        const liveAmount = hasCalcChange
+                          ? calcHalfUpAmount(
+                              effWeight !== null && Number.isFinite(effWeight)
+                                ? effWeight
+                                : null,
+                              effPct !== null && Number.isFinite(effPct) ? effPct : null,
+                              effUnitPrice !== null && Number.isFinite(effUnitPrice)
+                                ? effUnitPrice
+                                : null,
+                            )
+                          : ent.amount_vnd;
+                        const isHighIncrease = deltaPct !== null && deltaPct > 10;
+                        const isExtremeIncrease = deltaPct !== null && deltaPct > 25;
+
+                        return (
+                          <div
+                            key={ent.id}
+                            data-entry-id={ent.id}
+                            className="rounded-xl border border-slate-200 p-3 space-y-2 text-xs bg-white"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 flex-wrap flex-1 min-w-0">
+                                <span className="px-1.5 py-0.5 rounded bg-slate-100 font-mono font-bold text-slate-600 tabular-nums">
+                                  #{idx + 1}
+                                </span>
+                                {canEditRowTech ? (
                                   <input
-                                    key={`${ent.id}-${ent.unit_price_vnd ?? 'empty'}`}
-                                    type="number"
-                                    min={0}
-                                    step="any"
-                                    defaultValue={ent.unit_price_vnd ?? ''}
-                                    onBlur={(ev) =>
-                                      handleInlineUnitPriceBlur(
+                                    type="text"
+                                    aria-label={`Mã phôi dòng ${ent.id}`}
+                                    data-entry-id={ent.id}
+                                    data-field="piece_serial_code"
+                                    value={valSerial}
+                                    onChange={(ev) =>
+                                      handleSheetRowFieldChange(
                                         ent,
+                                        'piece_serial_code',
                                         ev.target.value,
                                       )
                                     }
-                                    className="w-20 h-6 px-1.5 text-right border border-slate-300 rounded text-xs bg-white"
+                                    className="min-h-[36px] w-36 px-2 py-1 border rounded font-mono text-xs font-bold text-blue-800 focus:outline-none"
+                                    style={{
+                                      backgroundColor:
+                                        rowDraft?.piece_serial_code !== undefined
+                                          ? 'var(--vico-warning-soft)'
+                                          : 'var(--vico-bg-surface)',
+                                      borderColor:
+                                        rowDraft?.piece_serial_code !== undefined
+                                          ? 'var(--vico-warning)'
+                                          : 'var(--vico-border-strong)',
+                                    }}
+                                  />
+                                ) : (
+                                  <span className="font-mono text-blue-800 font-bold whitespace-nowrap">
+                                    {ent.piece_serial_code}
+                                  </span>
+                                )}
+                                {!ent.kcs_verified && (
+                                  <span className="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10.5px] font-semibold">
+                                    Chờ KCS XN lại
+                                  </span>
+                                )}
+                              </div>
+                              <span className="font-extrabold text-[#4F46E5] tabular-nums whitespace-nowrap">
+                                {formatVnd(liveAmount)} đ
+                              </span>
+                            </div>
+
+                            <div className="font-bold text-slate-900 whitespace-normal break-words leading-snug">
+                              {ent.product.name} ·{' '}
+                              <span className="font-normal text-slate-600">
+                                Mác {ent.product.steel_grade}
+                              </span>
+                            </div>
+
+                            {canEditRowTech ? (
+                              <div className="space-y-2">
+                                <div>
+                                  <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                                    Nguyên nhân hủy
+                                  </label>
+                                  <textarea
+                                    rows={2}
+                                    aria-label={`Nguyên nhân hủy dòng ${ent.id}`}
+                                    data-entry-id={ent.id}
+                                    data-field="cause_text"
+                                    value={valCause}
+                                    onChange={(ev) =>
+                                      handleSheetRowFieldChange(
+                                        ent,
+                                        'cause_text',
+                                        ev.target.value,
+                                      )
+                                    }
+                                    className="w-full px-2 py-1.5 border rounded-lg text-xs text-rose-900 font-medium focus:outline-none"
+                                    style={{
+                                      backgroundColor:
+                                        rowDraft?.cause_text !== undefined
+                                          ? 'var(--vico-warning-soft)'
+                                          : 'var(--vico-bg-surface)',
+                                      borderColor:
+                                        rowDraft?.cause_text !== undefined
+                                          ? 'var(--vico-warning)'
+                                          : 'var(--vico-border-strong)',
+                                    }}
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                                    Nơi giao
+                                  </label>
+                                  <input
+                                    type="text"
+                                    list="sheet-scrap-dest-options"
+                                    aria-label={`Nơi giao dòng ${ent.id}`}
+                                    data-entry-id={ent.id}
+                                    data-field="handover_destination"
+                                    value={valDest}
+                                    onChange={(ev) =>
+                                      handleSheetRowFieldChange(
+                                        ent,
+                                        'handover_destination',
+                                        ev.target.value,
+                                      )
+                                    }
+                                    className="w-full min-h-[38px] px-2 py-1 border rounded-lg text-xs text-slate-800 focus:outline-none"
+                                    style={{
+                                      backgroundColor:
+                                        rowDraft?.handover_destination !== undefined
+                                          ? 'var(--vico-warning-soft)'
+                                          : 'var(--vico-bg-surface)',
+                                      borderColor:
+                                        rowDraft?.handover_destination !== undefined
+                                          ? 'var(--vico-warning)'
+                                          : 'var(--vico-border-strong)',
+                                    }}
+                                  />
+                                </div>
+                              </div>
+                            ) : (
+                              <>
+                                <div className="text-[11px] text-slate-600 whitespace-normal break-words leading-snug">
+                                  Giao: {ent.handover_destination}
+                                </div>
+                                <div className="rounded-lg bg-rose-50/70 border border-rose-200/80 px-2.5 py-1.5 text-rose-800 font-medium whitespace-normal break-words leading-snug">
+                                  Nguyên nhân: {ent.cause_text}
+                                </div>
+                              </>
+                            )}
+
+                            <div className="grid grid-cols-3 gap-2 rounded-lg bg-slate-50 border border-slate-200 p-2 text-[11px] tabular-nums">
+                              <div>
+                                <div className="text-slate-500 mb-0.5">KL (kg)</div>
+                                {canEditRowTech ? (
+                                  <input
+                                    type="number"
+                                    min={0.01}
+                                    step="any"
+                                    aria-label={`KL (kg) dòng ${ent.id}`}
+                                    data-entry-id={ent.id}
+                                    data-field="weight_kg"
+                                    value={valWeight}
+                                    onChange={(ev) =>
+                                      handleSheetRowFieldChange(
+                                        ent,
+                                        'weight_kg',
+                                        ev.target.value,
+                                      )
+                                    }
+                                    className="w-full min-h-[36px] px-1.5 text-right border rounded font-bold text-slate-900 tabular-nums focus:outline-none"
+                                    style={{
+                                      backgroundColor:
+                                        rowDraft?.weight_kg !== undefined
+                                          ? 'var(--vico-warning-soft)'
+                                          : 'var(--vico-bg-surface)',
+                                      borderColor:
+                                        rowDraft?.weight_kg !== undefined
+                                          ? 'var(--vico-warning)'
+                                          : 'var(--vico-border-strong)',
+                                    }}
+                                  />
+                                ) : (
+                                  <div className="font-bold text-slate-900">{ent.weight_kg}</div>
+                                )}
+                              </div>
+                              <div>
+                                <div className="text-slate-500 mb-0.5">% CĐ</div>
+                                {canEditRowTech ? (
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={100}
+                                    step="any"
+                                    aria-label={`% CĐ dòng ${ent.id}`}
+                                    data-entry-id={ent.id}
+                                    data-field="stage_completion_pct"
+                                    value={valPct}
+                                    onChange={(ev) =>
+                                      handleSheetRowFieldChange(
+                                        ent,
+                                        'stage_completion_pct',
+                                        ev.target.value,
+                                      )
+                                    }
+                                    className="w-full min-h-[36px] px-1.5 text-center border rounded font-semibold text-slate-800 tabular-nums focus:outline-none"
+                                    style={{
+                                      backgroundColor:
+                                        rowDraft?.stage_completion_pct !== undefined
+                                          ? 'var(--vico-warning-soft)'
+                                          : 'var(--vico-bg-surface)',
+                                      borderColor:
+                                        rowDraft?.stage_completion_pct !== undefined
+                                          ? 'var(--vico-warning)'
+                                          : 'var(--vico-border-strong)',
+                                    }}
+                                  />
+                                ) : (
+                                  <div className="font-semibold text-slate-800">
+                                    {ent.stage_completion_pct}%
+                                  </div>
+                                )}
+                              </div>
+                              <div className="text-right">
+                                <div className="text-slate-500 mb-0.5">Giá cũ</div>
+                                {prevPrice !== undefined && prevPrice > 0 ? (
+                                  <div className="inline-flex items-center gap-1 flex-wrap justify-end">
+                                    <span className="text-slate-600">{formatVnd(prevPrice)}</span>
+                                    {deltaPct !== null && (
+                                      <span
+                                        className="px-1 py-0.5 rounded text-[10px] font-bold"
+                                        style={
+                                          isExtremeIncrease
+                                            ? {
+                                                backgroundColor: 'var(--vico-danger-soft)',
+                                                color: 'var(--vico-danger-text)',
+                                              }
+                                            : isHighIncrease
+                                              ? {
+                                                  backgroundColor: 'var(--vico-warning-soft)',
+                                                  color: 'var(--vico-warning-text)',
+                                                }
+                                              : {
+                                                  backgroundColor: 'var(--vico-bg-muted)',
+                                                  color: 'var(--vico-text-secondary)',
+                                                }
+                                        }
+                                      >
+                                        {deltaPct > 0 ? '+' : ''}
+                                        {deltaPct.toFixed(1)}%
+                                      </span>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="text-slate-400">—</span>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-[11px] font-semibold text-slate-600">
+                                Đơn giá (đ/kg):
+                              </span>
+                              {canEditSheetRow ? (
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step="any"
+                                  aria-label={`Đơn giá phôi ${ent.piece_serial_code || ent.id}`}
+                                  data-entry-id={ent.id}
+                                  data-field="unit_price_vnd"
+                                  value={valUnitPrice}
+                                  onChange={(ev) =>
+                                    handleSheetRowFieldChange(
+                                      ent,
+                                      'unit_price_vnd',
+                                      ev.target.value,
+                                    )
+                                  }
+                                  className="w-36 min-h-[40px] px-2.5 text-right border rounded-lg text-xs tabular-nums focus:outline-none"
+                                  style={{
+                                    backgroundColor:
+                                      rowDraft?.unit_price_vnd !== undefined
+                                        ? 'var(--vico-warning-soft)'
+                                        : 'var(--vico-bg-surface)',
+                                    borderColor:
+                                      rowDraft?.unit_price_vnd !== undefined
+                                        ? 'var(--vico-warning)'
+                                        : 'var(--vico-border-strong)',
+                                    color: 'var(--vico-text-primary)',
+                                  }}
+                                />
+                              ) : (
+                                <span className="font-mono font-bold text-slate-900 tabular-nums">
+                                  {formatVnd(ent.unit_price_vnd)} đ
+                                </span>
+                              )}
+                            </div>
+
+                            {isDraftEditable && (
+                              <div className="pt-2 border-t border-slate-100 flex items-center justify-end gap-2">
+                                <button
+                                  type="button"
+                                  disabled={
+                                    activeSheet.entries.length <= 1 ||
+                                    savingSheetMeta ||
+                                    savingSheetRows
+                                  }
+                                  onClick={() =>
+                                    handleSheetEntryMembership(
+                                      activeSheet,
+                                      activeSheet.entries
+                                        .filter((x) => x.id !== ent.id)
+                                        .map((x) => x.id),
+                                      'Đã gỡ dòng khỏi phiếu tổng hợp.',
+                                    )
+                                  }
+                                  className="min-h-[40px] px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold inline-flex items-center justify-center gap-1 disabled:opacity-40"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Gỡ</span>
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                  <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                    <table className="w-full text-xs border-collapse tabular-nums">
+                      <thead>
+                        <tr className="bg-slate-100/90 text-slate-700 border-b border-slate-200 text-left">
+                          <th className="py-2 px-1.5 text-center font-bold whitespace-nowrap">
+                            STT
+                          </th>
+                          <th className="py-2 px-1.5 font-bold whitespace-nowrap">
+                            Sản phẩm
+                          </th>
+                          <th className="py-2 px-1.5 font-bold whitespace-nowrap">
+                            Mã phôi
+                          </th>
+                          <th className="py-2 px-1.5 font-bold whitespace-nowrap">
+                            Mác thép
+                          </th>
+                          <th className="py-2 px-1.5 font-bold whitespace-nowrap">
+                            Nguyên nhân hủy
+                          </th>
+                          <th className="py-2 px-1.5 font-bold text-right whitespace-nowrap">
+                            KL (kg)
+                          </th>
+                          <th className="py-2 px-1.5 font-bold text-center whitespace-nowrap">
+                            % CĐ
+                          </th>
+                          <th className="py-2 px-1.5 font-bold whitespace-nowrap">
+                            Nơi giao
+                          </th>
+                          <th className="py-2 px-1.5 font-bold text-right whitespace-nowrap">
+                            Giá cũ &amp; %Δ
+                          </th>
+                          <th className="py-2 px-1.5 font-bold text-right whitespace-nowrap">
+                            Đơn giá
+                          </th>
+                          <th className="py-2 px-1.5 font-bold text-right whitespace-nowrap">
+                            Thành tiền
+                          </th>
+                          {isDraftEditable && (
+                            <th className="py-2 px-1.5 font-bold text-right whitespace-nowrap">
+                              Thao tác
+                            </th>
+                          )}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {scrapList.map((ent, idx) => {
+                          const canEditRowTech =
+                            canEditSheetRow &&
+                            (!ent.kcs_verified || activeSheet.status === 'RETURNED');
+                          const rowDraft = dirtySheetRows[ent.id];
+                          const valSerial =
+                            rowDraft?.piece_serial_code !== undefined
+                              ? rowDraft.piece_serial_code
+                              : ent.piece_serial_code || '';
+                          const valCause =
+                            rowDraft?.cause_text !== undefined
+                              ? rowDraft.cause_text
+                              : ent.cause_text || '';
+                          const valWeight =
+                            rowDraft?.weight_kg !== undefined
+                              ? rowDraft.weight_kg
+                              : ent.weight_kg !== null
+                                ? String(ent.weight_kg)
+                                : '';
+                          const valPct =
+                            rowDraft?.stage_completion_pct !== undefined
+                              ? rowDraft.stage_completion_pct
+                              : ent.stage_completion_pct !== null
+                                ? String(ent.stage_completion_pct)
+                                : '';
+                          const valDest =
+                            rowDraft?.handover_destination !== undefined
+                              ? rowDraft.handover_destination
+                              : ent.handover_destination || '';
+                          const valUnitPrice =
+                            rowDraft?.unit_price_vnd !== undefined
+                              ? rowDraft.unit_price_vnd
+                              : ent.unit_price_vnd !== null
+                                ? String(ent.unit_price_vnd)
+                                : '';
+
+                          const effWeight =
+                            rowDraft?.weight_kg !== undefined
+                              ? rowDraft.weight_kg.trim() === ''
+                                ? null
+                                : Number(rowDraft.weight_kg)
+                              : ent.weight_kg;
+                          const effPct =
+                            rowDraft?.stage_completion_pct !== undefined
+                              ? rowDraft.stage_completion_pct.trim() === ''
+                                ? null
+                                : Number(rowDraft.stage_completion_pct)
+                              : ent.stage_completion_pct;
+                          const effUnitPrice =
+                            rowDraft?.unit_price_vnd !== undefined
+                              ? rowDraft.unit_price_vnd.trim() === ''
+                                ? null
+                                : Number(rowDraft.unit_price_vnd)
+                              : ent.unit_price_vnd;
+                          const prevPrice = lastPrices[ent.product_id];
+                          const deltaPct = calcPriceDeltaPct(
+                            Number.isNaN(effUnitPrice as number) ? null : effUnitPrice,
+                            prevPrice,
+                          );
+                          const hasCalcChange =
+                            rowDraft?.weight_kg !== undefined ||
+                            rowDraft?.stage_completion_pct !== undefined ||
+                            rowDraft?.unit_price_vnd !== undefined;
+                          const liveAmount = hasCalcChange
+                            ? calcHalfUpAmount(
+                                effWeight !== null && Number.isFinite(effWeight)
+                                  ? effWeight
+                                  : null,
+                                effPct !== null && Number.isFinite(effPct) ? effPct : null,
+                                effUnitPrice !== null && Number.isFinite(effUnitPrice)
+                                  ? effUnitPrice
+                                  : null,
+                              )
+                            : ent.amount_vnd;
+                          const isHighIncrease = deltaPct !== null && deltaPct > 10;
+                          const isExtremeIncrease = deltaPct !== null && deltaPct > 25;
+
+                          return (
+                            <tr
+                              key={ent.id}
+                              data-entry-id={ent.id}
+                              className="hover:bg-slate-50/80 transition"
+                            >
+                              <td className="py-1.5 px-1.5 text-center font-semibold text-slate-700 whitespace-nowrap tabular-nums">
+                                {idx + 1}
+                              </td>
+                              <td className="py-1.5 px-1.5 font-bold text-slate-900 min-w-[100px] whitespace-normal break-words leading-snug">
+                                {ent.product.name}
+                              </td>
+                              <td className="py-1.5 px-1.5 font-mono text-blue-800 font-bold whitespace-nowrap">
+                                {canEditRowTech ? (
+                                  <input
+                                    type="text"
+                                    aria-label={`Mã phôi dòng ${ent.id}`}
+                                    data-entry-id={ent.id}
+                                    data-field="piece_serial_code"
+                                    value={valSerial}
+                                    onChange={(ev) =>
+                                      handleSheetRowFieldChange(
+                                        ent,
+                                        'piece_serial_code',
+                                        ev.target.value,
+                                      )
+                                    }
+                                    className="w-24 h-7 px-1.5 border rounded font-mono text-xs font-bold text-blue-800 focus:outline-none"
+                                    style={{
+                                      backgroundColor:
+                                        rowDraft?.piece_serial_code !== undefined
+                                          ? 'var(--vico-warning-soft)'
+                                          : 'var(--vico-bg-surface)',
+                                      borderColor:
+                                        rowDraft?.piece_serial_code !== undefined
+                                          ? 'var(--vico-warning)'
+                                          : 'var(--vico-border-strong)',
+                                    }}
+                                  />
+                                ) : (
+                                  <div>{ent.piece_serial_code}</div>
+                                )}
+                                {!ent.kcs_verified && (
+                                  <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 font-sans text-[10px] font-semibold">
+                                    Chờ KCS XN lại
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-1.5 px-1.5 text-slate-700 min-w-[75px] whitespace-normal break-words leading-snug">
+                                {ent.product.steel_grade}
+                              </td>
+                              <td
+                                className="py-1.5 px-1.5 text-rose-800 font-medium min-w-[125px] whitespace-normal break-words leading-snug"
+                                title={valCause || ''}
+                              >
+                                {canEditRowTech ? (
+                                  <textarea
+                                    rows={2}
+                                    aria-label={`Nguyên nhân hủy dòng ${ent.id}`}
+                                    data-entry-id={ent.id}
+                                    data-field="cause_text"
+                                    value={valCause}
+                                    onChange={(ev) =>
+                                      handleSheetRowFieldChange(
+                                        ent,
+                                        'cause_text',
+                                        ev.target.value,
+                                      )
+                                    }
+                                    className="w-full min-w-[125px] px-1.5 py-1 border rounded text-xs text-rose-800 font-medium leading-snug focus:outline-none resize-y"
+                                    style={{
+                                      backgroundColor:
+                                        rowDraft?.cause_text !== undefined
+                                          ? 'var(--vico-warning-soft)'
+                                          : 'var(--vico-bg-surface)',
+                                      borderColor:
+                                        rowDraft?.cause_text !== undefined
+                                          ? 'var(--vico-warning)'
+                                          : 'var(--vico-border-strong)',
+                                    }}
+                                  />
+                                ) : (
+                                  ent.cause_text
+                                )}
+                              </td>
+                              <td className="py-1.5 px-1.5 text-right tabular-nums font-bold text-slate-900 whitespace-nowrap">
+                                {canEditRowTech ? (
+                                  <input
+                                    type="number"
+                                    min={0.01}
+                                    step="any"
+                                    aria-label={`KL (kg) dòng ${ent.id}`}
+                                    data-entry-id={ent.id}
+                                    data-field="weight_kg"
+                                    value={valWeight}
+                                    onChange={(ev) =>
+                                      handleSheetRowFieldChange(
+                                        ent,
+                                        'weight_kg',
+                                        ev.target.value,
+                                      )
+                                    }
+                                    className="w-16 h-7 px-1 text-right border rounded text-xs font-bold tabular-nums focus:outline-none"
+                                    style={{
+                                      backgroundColor:
+                                        rowDraft?.weight_kg !== undefined
+                                          ? 'var(--vico-warning-soft)'
+                                          : 'var(--vico-bg-surface)',
+                                      borderColor:
+                                        rowDraft?.weight_kg !== undefined
+                                          ? 'var(--vico-warning)'
+                                          : 'var(--vico-border-strong)',
+                                      color: 'var(--vico-text-primary)',
+                                    }}
+                                  />
+                                ) : (
+                                  ent.weight_kg
+                                )}
+                              </td>
+                              <td className="py-1.5 px-1.5 text-center tabular-nums font-semibold text-slate-800 whitespace-nowrap">
+                                {canEditRowTech ? (
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={100}
+                                    step="any"
+                                    aria-label={`% CĐ dòng ${ent.id}`}
+                                    data-entry-id={ent.id}
+                                    data-field="stage_completion_pct"
+                                    value={valPct}
+                                    onChange={(ev) =>
+                                      handleSheetRowFieldChange(
+                                        ent,
+                                        'stage_completion_pct',
+                                        ev.target.value,
+                                      )
+                                    }
+                                    className="w-14 h-7 px-1 text-center border rounded text-xs font-semibold tabular-nums focus:outline-none"
+                                    style={{
+                                      backgroundColor:
+                                        rowDraft?.stage_completion_pct !== undefined
+                                          ? 'var(--vico-warning-soft)'
+                                          : 'var(--vico-bg-surface)',
+                                      borderColor:
+                                        rowDraft?.stage_completion_pct !== undefined
+                                          ? 'var(--vico-warning)'
+                                          : 'var(--vico-border-strong)',
+                                      color: 'var(--vico-text-primary)',
+                                    }}
+                                  />
+                                ) : (
+                                  `${ent.stage_completion_pct}%`
+                                )}
+                              </td>
+                              <td className="py-1.5 px-1.5 text-slate-700 min-w-[80px] whitespace-normal break-words leading-snug">
+                                {canEditRowTech ? (
+                                  <input
+                                    type="text"
+                                    list="sheet-scrap-dest-options"
+                                    aria-label={`Nơi giao dòng ${ent.id}`}
+                                    data-entry-id={ent.id}
+                                    data-field="handover_destination"
+                                    value={valDest}
+                                    onChange={(ev) =>
+                                      handleSheetRowFieldChange(
+                                        ent,
+                                        'handover_destination',
+                                        ev.target.value,
+                                      )
+                                    }
+                                    className="w-24 h-7 px-1.5 border rounded text-xs text-slate-800 focus:outline-none"
+                                    style={{
+                                      backgroundColor:
+                                        rowDraft?.handover_destination !== undefined
+                                          ? 'var(--vico-warning-soft)'
+                                          : 'var(--vico-bg-surface)',
+                                      borderColor:
+                                        rowDraft?.handover_destination !== undefined
+                                          ? 'var(--vico-warning)'
+                                          : 'var(--vico-border-strong)',
+                                    }}
+                                  />
+                                ) : (
+                                  ent.handover_destination
+                                )}
+                              </td>
+                              <td className="py-1.5 px-1.5 text-right tabular-nums whitespace-nowrap">
+                                {prevPrice !== undefined && prevPrice > 0 ? (
+                                  <div className="inline-flex items-center justify-end gap-1">
+                                    <span className="text-slate-500">
+                                      {formatVnd(prevPrice)}
+                                    </span>
+                                    {deltaPct !== null && (
+                                      <span
+                                        className="px-1 py-0.5 rounded text-[10px] font-bold"
+                                        title={
+                                          isHighIncrease
+                                            ? `Đơn giá tăng ${deltaPct.toFixed(1)}% so với kỳ trước`
+                                            : undefined
+                                        }
+                                        style={
+                                          isExtremeIncrease
+                                            ? {
+                                                backgroundColor: 'var(--vico-danger-soft)',
+                                                color: 'var(--vico-danger-text)',
+                                              }
+                                            : isHighIncrease
+                                              ? {
+                                                  backgroundColor: 'var(--vico-warning-soft)',
+                                                  color: 'var(--vico-warning-text)',
+                                                }
+                                              : {
+                                                  backgroundColor: 'var(--vico-bg-muted)',
+                                                  color: 'var(--vico-text-secondary)',
+                                                }
+                                        }
+                                      >
+                                        {deltaPct > 0 ? '+' : ''}
+                                        {deltaPct.toFixed(1)}%
+                                      </span>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="text-slate-400">—</span>
+                                )}
+                              </td>
+                              <td className="py-1.5 px-1.5 text-right tabular-nums whitespace-nowrap">
+                                {canEditSheetRow ? (
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    step="any"
+                                    aria-label={`Đơn giá phôi ${ent.piece_serial_code || ent.id}`}
+                                    data-entry-id={ent.id}
+                                    data-field="unit_price_vnd"
+                                    value={valUnitPrice}
+                                    onChange={(ev) =>
+                                      handleSheetRowFieldChange(
+                                        ent,
+                                        'unit_price_vnd',
+                                        ev.target.value,
+                                      )
+                                    }
+                                    className="w-20 h-7 px-1 text-right border rounded text-xs tabular-nums focus:outline-none"
+                                    style={{
+                                      backgroundColor:
+                                        rowDraft?.unit_price_vnd !== undefined
+                                          ? 'var(--vico-warning-soft)'
+                                          : 'var(--vico-bg-surface)',
+                                      borderColor:
+                                        rowDraft?.unit_price_vnd !== undefined
+                                          ? 'var(--vico-warning)'
+                                          : 'var(--vico-border-strong)',
+                                      color: 'var(--vico-text-primary)',
+                                    }}
                                   />
                                 ) : (
                                   formatVnd(ent.unit_price_vnd)
                                 )}
                               </td>
-                              <td className="py-1.5 px-2.5 text-right tabular-nums font-extrabold text-slate-900 whitespace-nowrap">
-                                {formatVnd(ent.amount_vnd)}
+                              <td className="py-1.5 px-1.5 text-right tabular-nums font-extrabold text-slate-900 whitespace-nowrap">
+                                {formatVnd(liveAmount)}
                               </td>
+                              {isDraftEditable && (
+                                <td className="py-1.5 px-1.5 text-right whitespace-nowrap">
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      activeSheet.entries.length <= 1 ||
+                                      savingSheetMeta ||
+                                      savingSheetRows
+                                    }
+                                    title={
+                                      activeSheet.entries.length <= 1
+                                        ? 'Phiếu phải giữ ít nhất 1 dòng'
+                                        : 'Gỡ dòng khỏi phiếu (giữ trong sổ)'
+                                    }
+                                    onClick={() =>
+                                      handleSheetEntryMembership(
+                                        activeSheet,
+                                        activeSheet.entries
+                                          .filter((x) => x.id !== ent.id)
+                                          .map((x) => x.id),
+                                        'Đã gỡ dòng khỏi phiếu tổng hợp.',
+                                      )
+                                    }
+                                    className="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold disabled:opacity-40"
+                                  >
+                                    Gỡ
+                                  </button>
+                                </td>
+                              )}
                             </tr>
                           );
                         })}
-                    </tbody>
-                    <tfoot>
-                      <tr className="bg-slate-100/80 border-t border-slate-200 font-bold text-slate-900 whitespace-nowrap">
-                        <td colSpan={5} className="py-2 px-2.5 text-right">
-                          Tổng cộng:
-                        </td>
-                        <td className="py-2 px-2.5 text-right tabular-nums">
-                          {activeSheet.summary.scrap_total_weight_kg} kg
-                        </td>
-                        <td colSpan={3} />
-                        <td className="py-2 px-2.5 text-right tabular-nums text-[#4F46E5]">
-                          {formatVnd(activeSheet.summary.scrap_total_amount_vnd)} đ
-                        </td>
-                      </tr>
-                    </tfoot>
-                  </table>
+                      </tbody>
+                      <tfoot>
+                        <tr className="bg-slate-100/80 border-t border-slate-200 font-bold text-slate-900 whitespace-nowrap tabular-nums">
+                          <td colSpan={5} className="py-2 px-1.5 text-right">
+                            Tổng cộng:
+                          </td>
+                          <td className="py-2 px-1.5 text-right tabular-nums">
+                            {liveScrapTotalWeight} kg
+                          </td>
+                          <td colSpan={4} />
+                          <td className="py-2 px-1.5 text-right tabular-nums text-[#4F46E5]">
+                            {formatVnd(liveScrapTotalAmount)} đ
+                          </td>
+                          {isDraftEditable && <td />}
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                  )}
                 </div>
-              </div>
-            )}
+                );
+              })()}
 
-            {/* Bảng chi tiết II: Hàng Lỗi Xử lý (Trình bày gọn 1 dòng) */}
-            {activeSheet.entries.some((e) => e.item_type === 'REWORK') && (
-              <div className="space-y-1.5">
-                <h3 className="text-xs font-bold text-slate-900">
-                  II. Bảng tổng hợp Hàng Lỗi phải Xử lý phát sinh (
-                  {activeSheet.summary.rework_total_qty} chi tiết —{' '}
-                  {activeSheet.summary.rework_total_hours} giờ công)
-                </h3>
-                <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                  <table className="w-full text-xs border-collapse">
-                    <thead>
-                      <tr className="bg-slate-100/90 text-slate-700 border-b border-slate-200 text-left">
-                        <th className="py-2 px-2.5 text-center font-bold whitespace-nowrap">
-                          STT
-                        </th>
-                        <th className="py-2 px-2.5 font-bold whitespace-nowrap">
-                          Ngày
-                        </th>
-                        <th className="py-2 px-2.5 font-bold whitespace-nowrap">
-                          Sản phẩm
-                        </th>
-                        <th className="py-2 px-2.5 font-bold whitespace-nowrap">
-                          Khách hàng
-                        </th>
-                        <th className="py-2 px-2.5 font-bold whitespace-nowrap">
-                          Mác thép
-                        </th>
-                        <th className="py-2 px-2.5 font-bold text-center whitespace-nowrap">
-                          SL
-                        </th>
-                        <th className="py-2 px-2.5 font-bold text-right whitespace-nowrap">
-                          Giờ XL
-                        </th>
-                        <th className="py-2 px-2.5 font-bold whitespace-nowrap">
-                          Nguyên nhân
-                        </th>
-                        <th className="py-2 px-2.5 font-bold whitespace-nowrap">
-                          Nơi giao
-                        </th>
-                        <th className="py-2 px-2.5 font-bold whitespace-nowrap">
-                          KCS
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {activeSheet.entries
-                        .filter((e) => e.item_type === 'REWORK')
-                        .map((ent, idx) => (
-                          <tr key={ent.id} className="hover:bg-slate-50/80 transition">
-                            <td className="py-1.5 px-2.5 text-center font-semibold text-slate-700 whitespace-nowrap">
-                              {idx + 1}
-                            </td>
-                            <td className="py-1.5 px-2.5 font-mono font-bold text-slate-900 whitespace-nowrap">
-                              {formatDateVn(ent.entry_date)}
-                            </td>
-                            <td className="py-1.5 px-2.5 font-bold text-slate-900 whitespace-nowrap">
+              {/* Bảng chi tiết II: Hàng Lỗi Xử lý */}
+              {activeSheet.entries.some((e) => e.item_type === 'REWORK') && (() => {
+                const reworkList = activeSheet.entries.filter(
+                  (e) => e.item_type === 'REWORK',
+                );
+                const canEditSheetRow =
+                  canCreateEdit &&
+                  (activeSheet.status === 'DRAFT' ||
+                    activeSheet.status === 'RETURNED');
+                const liveReworkTotalQty = reworkList.reduce((acc, ent) => {
+                  const d = dirtySheetRows[ent.id];
+                  const q =
+                    d?.quantity !== undefined ? Number(d.quantity) : Number(ent.quantity ?? 0);
+                  return acc + (Number.isFinite(q) ? q : 0);
+                }, 0);
+                const liveReworkTotalHours =
+                  Math.round(
+                    reworkList.reduce((acc, ent) => {
+                      const d = dirtySheetRows[ent.id];
+                      const h =
+                        d?.rework_hours !== undefined
+                          ? Number(d.rework_hours)
+                          : Number(ent.rework_hours ?? 0);
+                      return acc + (Number.isFinite(h) ? h : 0);
+                    }, 0) * 100,
+                  ) / 100;
+
+                return (
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-xs font-bold text-slate-900 tabular-nums">
+                      II. Bảng tổng hợp Hàng Lỗi phải Xử lý phát sinh (
+                      {liveReworkTotalQty} chi tiết — {liveReworkTotalHours} giờ công)
+                    </h3>
+                    {canEditSheetRow && scrapList.length === 0 && (
+                      <span className="text-[11px] text-slate-500">
+                        Bấm trực tiếp vào các ô trong bảng để sửa · Nhấn Ctrl+S hoặc nút Lưu bên dưới
+                      </span>
+                    )}
+                  </div>
+                  <datalist id="sheet-rework-dest-options">
+                    {REWORK_DESTINATIONS.map((dest) => (
+                      <option key={dest} value={dest} />
+                    ))}
+                  </datalist>
+                  {isMobile ? (
+                    <div className="space-y-2.5">
+                      {reworkList.map((ent, idx) => {
+                        const canEditRowTech =
+                          canEditSheetRow &&
+                          (!ent.kcs_verified || activeSheet.status === 'RETURNED');
+                        const rowDraft = dirtySheetRows[ent.id];
+                        const valQty =
+                          rowDraft?.quantity !== undefined
+                            ? rowDraft.quantity
+                            : String(ent.quantity || 1);
+                        const valHours =
+                          rowDraft?.rework_hours !== undefined
+                            ? rowDraft.rework_hours
+                            : ent.rework_hours !== null
+                              ? String(ent.rework_hours)
+                              : '';
+                        const valCause =
+                          rowDraft?.cause_text !== undefined
+                            ? rowDraft.cause_text
+                            : ent.cause_text || '';
+                        const valDest =
+                          rowDraft?.handover_destination !== undefined
+                            ? rowDraft.handover_destination
+                            : ent.handover_destination || '';
+
+                        return (
+                          <div
+                            key={ent.id}
+                            data-entry-id={ent.id}
+                            className="rounded-xl border border-slate-200 p-3 space-y-2 text-xs bg-white"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5">
+                                <span className="px-1.5 py-0.5 rounded bg-slate-100 font-mono font-bold text-slate-600 tabular-nums">
+                                  #{idx + 1}
+                                </span>
+                                <span className="font-mono font-bold text-slate-900 whitespace-nowrap">
+                                  {formatDateVn(ent.entry_date)}
+                                </span>
+                              </div>
+                              <span
+                                className={
+                                  ent.kcs_verified
+                                    ? 'text-emerald-700 font-semibold whitespace-nowrap'
+                                    : 'text-amber-700 font-semibold whitespace-nowrap'
+                                }
+                              >
+                                {ent.kcs_verified
+                                  ? `KCS: ${ent.kcs_verified_by || 'Đã XN'}`
+                                  : 'Chờ KCS XN lại'}
+                              </span>
+                            </div>
+
+                            <div className="font-bold text-slate-900 whitespace-normal break-words leading-snug">
                               {ent.product.name}
-                            </td>
-                            <td className="py-1.5 px-2.5 text-slate-600 whitespace-nowrap">
-                              {ent.product.customer?.name || '—'}
-                            </td>
-                            <td className="py-1.5 px-2.5 text-slate-700 whitespace-nowrap">
+                            </div>
+                            <div className="text-[11px] text-slate-600 whitespace-normal break-words leading-snug">
+                              KH: {ent.product.customer?.name || '—'} · Mác:{' '}
                               {ent.product.steel_grade}
-                            </td>
-                            <td className="py-1.5 px-2.5 text-center tabular-nums font-extrabold text-slate-900 whitespace-nowrap">
-                              {ent.quantity}
-                            </td>
-                            <td className="py-1.5 px-2.5 text-right tabular-nums font-bold text-amber-700 whitespace-nowrap">
-                              {ent.rework_hours}h
-                            </td>
-                            <td
-                              className="py-1.5 px-2.5 text-amber-900 font-medium max-w-[220px] truncate whitespace-nowrap"
-                              title={ent.cause_text || ''}
+                              {!canEditRowTech ? ` · Giao: ${ent.handover_destination}` : ''}
+                            </div>
+
+                            {canEditRowTech ? (
+                              <div className="space-y-2">
+                                <div>
+                                  <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                                    Nguyên nhân
+                                  </label>
+                                  <textarea
+                                    rows={2}
+                                    aria-label={`Nguyên nhân lỗi dòng ${ent.id}`}
+                                    data-entry-id={ent.id}
+                                    data-field="cause_text"
+                                    value={valCause}
+                                    onChange={(ev) =>
+                                      handleSheetRowFieldChange(
+                                        ent,
+                                        'cause_text',
+                                        ev.target.value,
+                                      )
+                                    }
+                                    className="w-full px-2 py-1.5 border rounded-lg text-xs text-amber-900 font-medium focus:outline-none"
+                                    style={{
+                                      backgroundColor:
+                                        rowDraft?.cause_text !== undefined
+                                          ? 'var(--vico-warning-soft)'
+                                          : 'var(--vico-bg-surface)',
+                                      borderColor:
+                                        rowDraft?.cause_text !== undefined
+                                          ? 'var(--vico-warning)'
+                                          : 'var(--vico-border-strong)',
+                                    }}
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                                    Nơi giao
+                                  </label>
+                                  <input
+                                    type="text"
+                                    list="sheet-rework-dest-options"
+                                    aria-label={`Nơi giao dòng ${ent.id}`}
+                                    data-entry-id={ent.id}
+                                    data-field="handover_destination"
+                                    value={valDest}
+                                    onChange={(ev) =>
+                                      handleSheetRowFieldChange(
+                                        ent,
+                                        'handover_destination',
+                                        ev.target.value,
+                                      )
+                                    }
+                                    className="w-full min-h-[38px] px-2 py-1 border rounded-lg text-xs text-slate-800 focus:outline-none"
+                                    style={{
+                                      backgroundColor:
+                                        rowDraft?.handover_destination !== undefined
+                                          ? 'var(--vico-warning-soft)'
+                                          : 'var(--vico-bg-surface)',
+                                      borderColor:
+                                        rowDraft?.handover_destination !== undefined
+                                          ? 'var(--vico-warning)'
+                                          : 'var(--vico-border-strong)',
+                                    }}
+                                  />
+                                </div>
+                                <div className="grid grid-cols-2 gap-2">
+                                  <div>
+                                    <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                                      SL (cái)
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      step={1}
+                                      aria-label={`Số lượng dòng ${ent.id}`}
+                                      data-entry-id={ent.id}
+                                      data-field="quantity"
+                                      value={valQty}
+                                      onChange={(ev) =>
+                                        handleSheetRowFieldChange(
+                                          ent,
+                                          'quantity',
+                                          ev.target.value,
+                                        )
+                                      }
+                                      className="w-full min-h-[36px] px-2 text-center border rounded font-bold text-slate-900 tabular-nums focus:outline-none"
+                                      style={{
+                                        backgroundColor:
+                                          rowDraft?.quantity !== undefined
+                                            ? 'var(--vico-warning-soft)'
+                                            : 'var(--vico-bg-surface)',
+                                        borderColor:
+                                          rowDraft?.quantity !== undefined
+                                            ? 'var(--vico-warning)'
+                                            : 'var(--vico-border-strong)',
+                                      }}
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                                      Giờ XL
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min={0.1}
+                                      step="any"
+                                      aria-label={`Giờ XL dòng ${ent.id}`}
+                                      data-entry-id={ent.id}
+                                      data-field="rework_hours"
+                                      value={valHours}
+                                      onChange={(ev) =>
+                                        handleSheetRowFieldChange(
+                                          ent,
+                                          'rework_hours',
+                                          ev.target.value,
+                                        )
+                                      }
+                                      className="w-full min-h-[36px] px-2 text-right border rounded font-bold text-amber-800 tabular-nums focus:outline-none"
+                                      style={{
+                                        backgroundColor:
+                                          rowDraft?.rework_hours !== undefined
+                                            ? 'var(--vico-warning-soft)'
+                                            : 'var(--vico-bg-surface)',
+                                        borderColor:
+                                          rowDraft?.rework_hours !== undefined
+                                            ? 'var(--vico-warning)'
+                                            : 'var(--vico-border-strong)',
+                                      }}
+                                    />
+                                  </div>
+                                </div>
+                              </div>
+                            ) : (
+                              <>
+                                <div className="rounded-lg bg-amber-50/70 border border-amber-200/80 px-2.5 py-1.5 text-amber-900 font-medium whitespace-normal break-words leading-snug">
+                                  Nguyên nhân: {ent.cause_text}
+                                </div>
+                                <div className="flex items-center justify-between gap-2 text-[11.5px] tabular-nums pt-1">
+                                  <span>
+                                    SL: <strong className="text-slate-900">{ent.quantity} cái</strong>
+                                  </span>
+                                  <span>
+                                    Giờ XL: <strong className="text-amber-700">{ent.rework_hours}h</strong>
+                                  </span>
+                                </div>
+                              </>
+                            )}
+                            {isDraftEditable && (
+                              <div className="pt-2 border-t border-slate-100 flex items-center justify-end gap-2">
+                                <button
+                                  type="button"
+                                  disabled={
+                                    activeSheet.entries.length <= 1 ||
+                                    savingSheetMeta ||
+                                    savingSheetRows
+                                  }
+                                  onClick={() =>
+                                    handleSheetEntryMembership(
+                                      activeSheet,
+                                      activeSheet.entries
+                                        .filter((x) => x.id !== ent.id)
+                                        .map((x) => x.id),
+                                      'Đã gỡ dòng khỏi phiếu tổng hợp.',
+                                    )
+                                  }
+                                  className="min-h-[40px] px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold inline-flex items-center justify-center gap-1 disabled:opacity-40"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Gỡ</span>
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                  <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                    <table className="w-full text-xs border-collapse tabular-nums">
+                      <thead>
+                        <tr className="bg-slate-100/90 text-slate-700 border-b border-slate-200 text-left">
+                          <th className="py-2 px-1.5 text-center font-bold whitespace-nowrap">
+                            STT
+                          </th>
+                          <th className="py-2 px-1.5 font-bold whitespace-nowrap">
+                            Ngày
+                          </th>
+                          <th className="py-2 px-1.5 font-bold whitespace-nowrap">
+                            Sản phẩm
+                          </th>
+                          <th className="py-2 px-1.5 font-bold whitespace-nowrap">
+                            Khách hàng
+                          </th>
+                          <th className="py-2 px-1.5 font-bold whitespace-nowrap">
+                            Mác thép
+                          </th>
+                          <th className="py-2 px-1.5 font-bold text-center whitespace-nowrap">
+                            SL
+                          </th>
+                          <th className="py-2 px-1.5 font-bold text-right whitespace-nowrap">
+                            Giờ XL
+                          </th>
+                          <th className="py-2 px-1.5 font-bold whitespace-nowrap">
+                            Nguyên nhân
+                          </th>
+                          <th className="py-2 px-1.5 font-bold whitespace-nowrap">
+                            Nơi giao
+                          </th>
+                          <th className="py-2 px-1.5 font-bold whitespace-nowrap">
+                            KCS
+                          </th>
+                          {isDraftEditable && (
+                            <th className="py-2 px-1.5 font-bold text-right whitespace-nowrap">
+                              Thao tác
+                            </th>
+                          )}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {reworkList.map((ent, idx) => {
+                          const canEditRowTech =
+                            canEditSheetRow &&
+                            (!ent.kcs_verified || activeSheet.status === 'RETURNED');
+                          const rowDraft = dirtySheetRows[ent.id];
+                          const valQty =
+                            rowDraft?.quantity !== undefined
+                              ? rowDraft.quantity
+                              : String(ent.quantity || 1);
+                          const valHours =
+                            rowDraft?.rework_hours !== undefined
+                              ? rowDraft.rework_hours
+                              : ent.rework_hours !== null
+                                ? String(ent.rework_hours)
+                                : '';
+                          const valCause =
+                            rowDraft?.cause_text !== undefined
+                              ? rowDraft.cause_text
+                              : ent.cause_text || '';
+                          const valDest =
+                            rowDraft?.handover_destination !== undefined
+                              ? rowDraft.handover_destination
+                              : ent.handover_destination || '';
+
+                          return (
+                            <tr
+                              key={ent.id}
+                              data-entry-id={ent.id}
+                              className="hover:bg-slate-50/80 transition"
                             >
-                              {ent.cause_text}
-                            </td>
-                            <td className="py-1.5 px-2.5 text-slate-700 whitespace-nowrap">
-                              {ent.handover_destination}
-                            </td>
-                            <td className="py-1.5 px-2.5 text-emerald-700 font-semibold whitespace-nowrap">
-                              {ent.kcs_verified_by || 'Đã XN'}
-                            </td>
-                          </tr>
-                        ))}
-                    </tbody>
-                    <tfoot>
-                      <tr className="bg-slate-100/80 border-t border-slate-200 font-bold text-slate-900 whitespace-nowrap">
-                        <td colSpan={5} className="py-2 px-2.5 text-right">
-                          Tổng cộng:
-                        </td>
-                        <td className="py-2 px-2.5 text-center tabular-nums text-[#4F46E5]">
-                          {activeSheet.summary.rework_total_qty} cái
-                        </td>
-                        <td className="py-2 px-2.5 text-right tabular-nums text-[#4F46E5]">
-                          {activeSheet.summary.rework_total_hours} giờ
-                        </td>
-                        <td colSpan={3} />
-                      </tr>
-                    </tfoot>
-                  </table>
+                              <td className="py-1.5 px-1.5 text-center font-semibold text-slate-700 whitespace-nowrap tabular-nums">
+                                {idx + 1}
+                              </td>
+                              <td className="py-1.5 px-1.5 font-mono font-bold text-slate-900 whitespace-nowrap">
+                                {formatDateVn(ent.entry_date)}
+                              </td>
+                              <td className="py-1.5 px-1.5 font-bold text-slate-900 min-w-[110px] whitespace-normal break-words leading-snug">
+                                {ent.product.name}
+                              </td>
+                              <td className="py-1.5 px-1.5 text-slate-600 min-w-[90px] whitespace-normal break-words leading-snug">
+                                {ent.product.customer?.name || '—'}
+                              </td>
+                              <td className="py-1.5 px-1.5 text-slate-700 min-w-[75px] whitespace-normal break-words leading-snug">
+                                {ent.product.steel_grade}
+                              </td>
+                              <td className="py-1.5 px-1.5 text-center tabular-nums font-extrabold text-slate-900 whitespace-nowrap">
+                                {canEditRowTech ? (
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    step={1}
+                                    aria-label={`Số lượng dòng ${ent.id}`}
+                                    data-entry-id={ent.id}
+                                    data-field="quantity"
+                                    value={valQty}
+                                    onChange={(ev) =>
+                                      handleSheetRowFieldChange(
+                                        ent,
+                                        'quantity',
+                                        ev.target.value,
+                                      )
+                                    }
+                                    className="w-14 h-7 px-1 text-center border rounded text-xs font-bold tabular-nums focus:outline-none"
+                                    style={{
+                                      backgroundColor:
+                                        rowDraft?.quantity !== undefined
+                                          ? 'var(--vico-warning-soft)'
+                                          : 'var(--vico-bg-surface)',
+                                      borderColor:
+                                        rowDraft?.quantity !== undefined
+                                          ? 'var(--vico-warning)'
+                                          : 'var(--vico-border-strong)',
+                                      color: 'var(--vico-text-primary)',
+                                    }}
+                                  />
+                                ) : (
+                                  ent.quantity
+                                )}
+                              </td>
+                              <td className="py-1.5 px-1.5 text-right tabular-nums font-bold text-amber-700 whitespace-nowrap">
+                                {canEditRowTech ? (
+                                  <input
+                                    type="number"
+                                    min={0.1}
+                                    step="any"
+                                    aria-label={`Giờ XL dòng ${ent.id}`}
+                                    data-entry-id={ent.id}
+                                    data-field="rework_hours"
+                                    value={valHours}
+                                    onChange={(ev) =>
+                                      handleSheetRowFieldChange(
+                                        ent,
+                                        'rework_hours',
+                                        ev.target.value,
+                                      )
+                                    }
+                                    className="w-16 h-7 px-1 text-right border rounded text-xs font-bold tabular-nums focus:outline-none"
+                                    style={{
+                                      backgroundColor:
+                                        rowDraft?.rework_hours !== undefined
+                                          ? 'var(--vico-warning-soft)'
+                                          : 'var(--vico-bg-surface)',
+                                      borderColor:
+                                        rowDraft?.rework_hours !== undefined
+                                          ? 'var(--vico-warning)'
+                                          : 'var(--vico-border-strong)',
+                                      color: 'var(--vico-text-primary)',
+                                    }}
+                                  />
+                                ) : (
+                                  `${ent.rework_hours}h`
+                                )}
+                              </td>
+                              <td
+                                className="py-1.5 px-1.5 text-amber-900 font-medium min-w-[130px] whitespace-normal break-words leading-snug"
+                                title={valCause || ''}
+                              >
+                                {canEditRowTech ? (
+                                  <textarea
+                                    rows={2}
+                                    aria-label={`Nguyên nhân lỗi dòng ${ent.id}`}
+                                    data-entry-id={ent.id}
+                                    data-field="cause_text"
+                                    value={valCause}
+                                    onChange={(ev) =>
+                                      handleSheetRowFieldChange(
+                                        ent,
+                                        'cause_text',
+                                        ev.target.value,
+                                      )
+                                    }
+                                    className="w-full min-w-[130px] px-1.5 py-1 border rounded text-xs text-amber-900 font-medium leading-snug focus:outline-none resize-y"
+                                    style={{
+                                      backgroundColor:
+                                        rowDraft?.cause_text !== undefined
+                                          ? 'var(--vico-warning-soft)'
+                                          : 'var(--vico-bg-surface)',
+                                      borderColor:
+                                        rowDraft?.cause_text !== undefined
+                                          ? 'var(--vico-warning)'
+                                          : 'var(--vico-border-strong)',
+                                    }}
+                                  />
+                                ) : (
+                                  ent.cause_text
+                                )}
+                              </td>
+                              <td className="py-1.5 px-1.5 text-slate-700 min-w-[90px] whitespace-normal break-words leading-snug">
+                                {canEditRowTech ? (
+                                  <input
+                                    type="text"
+                                    list="sheet-rework-dest-options"
+                                    aria-label={`Nơi giao dòng ${ent.id}`}
+                                    data-entry-id={ent.id}
+                                    data-field="handover_destination"
+                                    value={valDest}
+                                    onChange={(ev) =>
+                                      handleSheetRowFieldChange(
+                                        ent,
+                                        'handover_destination',
+                                        ev.target.value,
+                                      )
+                                    }
+                                    className="w-28 h-7 px-1.5 border rounded text-xs text-slate-800 focus:outline-none"
+                                    style={{
+                                      backgroundColor:
+                                        rowDraft?.handover_destination !== undefined
+                                          ? 'var(--vico-warning-soft)'
+                                          : 'var(--vico-bg-surface)',
+                                      borderColor:
+                                        rowDraft?.handover_destination !== undefined
+                                          ? 'var(--vico-warning)'
+                                          : 'var(--vico-border-strong)',
+                                    }}
+                                  />
+                                ) : (
+                                  ent.handover_destination
+                                )}
+                              </td>
+                              <td className="py-1.5 px-1.5 whitespace-nowrap">
+                                {ent.kcs_verified ? (
+                                  <span className="text-emerald-700 font-semibold">
+                                    {ent.kcs_verified_by || 'Đã XN'}
+                                  </span>
+                                ) : (
+                                  <span className="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10.5px] font-semibold">
+                                    Chờ KCS XN lại
+                                  </span>
+                                )}
+                              </td>
+                              {isDraftEditable && (
+                                <td className="py-1.5 px-1.5 text-right whitespace-nowrap">
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      activeSheet.entries.length <= 1 ||
+                                      savingSheetMeta ||
+                                      savingSheetRows
+                                    }
+                                    title={
+                                      activeSheet.entries.length <= 1
+                                        ? 'Phiếu phải giữ ít nhất 1 dòng'
+                                        : 'Gỡ dòng khỏi phiếu (giữ trong sổ)'
+                                    }
+                                    onClick={() =>
+                                      handleSheetEntryMembership(
+                                        activeSheet,
+                                        activeSheet.entries
+                                          .filter((x) => x.id !== ent.id)
+                                          .map((x) => x.id),
+                                        'Đã gỡ dòng khỏi phiếu tổng hợp.',
+                                      )
+                                    }
+                                    className="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold disabled:opacity-40"
+                                  >
+                                    Gỡ
+                                  </button>
+                                </td>
+                              )}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                      <tfoot>
+                        <tr className="bg-slate-100/80 border-t border-slate-200 font-bold text-slate-900 whitespace-nowrap tabular-nums">
+                          <td colSpan={5} className="py-2 px-1.5 text-right">
+                            Tổng cộng:
+                          </td>
+                          <td className="py-2 px-1.5 text-center tabular-nums text-[#4F46E5]">
+                            {liveReworkTotalQty} cái
+                          </td>
+                          <td className="py-2 px-1.5 text-right tabular-nums text-[#4F46E5]">
+                            {liveReworkTotalHours} giờ
+                          </td>
+                          <td colSpan={isDraftEditable ? 4 : 3} />
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                  )}
                 </div>
+                );
+              })()}
+
+              {/* Lịch sử chỉnh sửa & phê duyệt phiếu */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setHistoryExpanded((prev) => !prev)}
+                  className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-slate-100/80 transition"
+                >
+                  <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                    <History className="w-4 h-4 text-[#4F46E5] shrink-0" />
+                    <span>
+                      Lịch sử chỉnh sửa &amp; phê duyệt ({sheetHistory.length})
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+                    <span>{historyExpanded ? 'Thu gọn' : 'Xem chi tiết'}</span>
+                    {historyExpanded ? (
+                      <ChevronUp className="w-4 h-4" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4" />
+                    )}
+                  </div>
+                </button>
+                {historyExpanded && (
+                  <div className="border-t border-slate-200 bg-white px-3.5 py-3 space-y-2.5 max-h-64 overflow-y-auto text-xs">
+                    {loadingSheetHistory ? (
+                      <div className="text-slate-500 py-2">
+                        Đang tải lịch sử chỉnh sửa...
+                      </div>
+                    ) : sheetHistory.length === 0 ? (
+                      <div className="text-slate-500 py-2">
+                        Chưa có nhật ký chỉnh sửa hoặc phê duyệt cho phiếu này.
+                      </div>
+                    ) : (
+                      sheetHistory.map((item) => {
+                        const meta = SHEET_HISTORY_ACTION_LABELS[item.action] || {
+                          label: item.action,
+                          tone: 'neutral' as const,
+                        };
+                        const badgeClass =
+                          meta.tone === 'success'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : meta.tone === 'warning'
+                              ? 'bg-amber-100 text-amber-800'
+                              : meta.tone === 'danger'
+                                ? 'bg-rose-100 text-rose-800'
+                                : meta.tone === 'primary'
+                                  ? 'bg-indigo-100 text-indigo-800'
+                                  : 'bg-slate-100 text-slate-700';
+                        const afterObj = (item.after_json || {}) as Record<
+                          string,
+                          unknown
+                        >;
+                        const beforeObj = (item.before_json || {}) as Record<
+                          string,
+                          unknown
+                        >;
+                        const explicitChanges =
+                          afterObj.changes &&
+                          typeof afterObj.changes === 'object' &&
+                          !Array.isArray(afterObj.changes)
+                            ? (afterObj.changes as Record<
+                                string,
+                                { from?: unknown; to?: unknown }
+                              >)
+                            : null;
+                        const fallbackKeys = !explicitChanges
+                          ? Object.keys(beforeObj).filter(
+                              (k) => k in SHEET_HISTORY_FIELD_LABELS,
+                            )
+                          : [];
+                        const entryLabel =
+                          typeof afterObj.piece_serial_code === 'string' &&
+                          afterObj.piece_serial_code
+                            ? `${afterObj.piece_serial_code}${afterObj.product_name ? ` (${String(afterObj.product_name)})` : ''}`
+                            : typeof afterObj.entry_id === 'number'
+                              ? `Dòng #${afterObj.entry_id}${afterObj.product_name ? ` (${String(afterObj.product_name)})` : ''}`
+                              : null;
+                        const noteText =
+                          typeof afterObj.note === 'string' && afterObj.note
+                            ? afterObj.note
+                            : typeof afterObj.approval_note === 'string' &&
+                                afterObj.approval_note
+                              ? afterObj.approval_note
+                              : typeof afterObj.kscl_note === 'string' &&
+                                  afterObj.kscl_note
+                                ? afterObj.kscl_note
+                                : null;
+
+                        return (
+                          <div
+                            key={item.id}
+                            className="rounded-lg border border-slate-200 p-2.5 space-y-1.5 bg-slate-50/50"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${badgeClass}`}
+                                >
+                                  {meta.label}
+                                </span>
+                                {entryLabel && (
+                                  <span className="font-mono font-semibold text-blue-800 text-[11px]">
+                                    {entryLabel}
+                                  </span>
+                                )}
+                                {afterObj.reset_kcs === true && (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10.5px] font-semibold">
+                                    Mở khóa KCS
+                                  </span>
+                                )}
+                              </div>
+                              <span className="text-[11px] text-slate-500 tabular-nums whitespace-nowrap">
+                                {item.actor_name ||
+                                  (typeof afterObj.actor === 'string'
+                                    ? afterObj.actor
+                                    : null) ||
+                                  item.actor_email ||
+                                  'Hệ thống'}{' '}
+                                · {formatDateTimeVn(item.created_at)}
+                              </span>
+                            </div>
+
+                            {noteText && (
+                              <div className="text-[11px] text-slate-700 whitespace-normal break-words">
+                                Ghi chú: <span className="font-medium">{noteText}</span>
+                              </div>
+                            )}
+
+                            {explicitChanges &&
+                              Object.keys(explicitChanges).length > 0 && (
+                                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                  {Object.entries(explicitChanges).map(
+                                    ([field, diff]) => (
+                                      <div
+                                        key={field}
+                                        className="px-2 py-1 rounded bg-white border border-slate-200 text-[11px] text-slate-700 whitespace-normal break-words"
+                                      >
+                                        <span className="font-semibold text-slate-900">
+                                          {SHEET_HISTORY_FIELD_LABELS[field] || field}:
+                                        </span>{' '}
+                                        <span className="text-slate-500 line-through">
+                                          {formatHistoryFieldVal(diff?.from)}
+                                        </span>{' '}
+                                        →{' '}
+                                        <span className="font-bold text-indigo-700">
+                                          {formatHistoryFieldVal(diff?.to)}
+                                        </span>
+                                      </div>
+                                    ),
+                                  )}
+                                </div>
+                              )}
+
+                            {fallbackKeys.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                {fallbackKeys.map((field) => (
+                                  <div
+                                    key={field}
+                                    className="px-2 py-1 rounded bg-white border border-slate-200 text-[11px] text-slate-700 whitespace-normal break-words"
+                                  >
+                                    <span className="font-semibold text-slate-900">
+                                      {SHEET_HISTORY_FIELD_LABELS[field] || field}:
+                                    </span>{' '}
+                                    <span className="text-slate-500 line-through">
+                                      {formatHistoryFieldVal(beforeObj[field])}
+                                    </span>{' '}
+                                    →{' '}
+                                    <span className="font-bold text-indigo-700">
+                                      {formatHistoryFieldVal(afterObj[field])}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
               </div>
-            )}
+            </div>
+
+            {/* STICKY FOOTER CỐ ĐỊNH ĐÁY MODAL */}
+            <div
+              className="shrink-0 border-t px-3.5 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-2.5"
+              style={{
+                backgroundColor: 'var(--vico-bg-elevated)',
+                borderColor: 'var(--vico-border)',
+              }}
+            >
+              {dirtySheetRowCount > 0 ? (
+                <div
+                  className="w-full flex flex-wrap items-center justify-between gap-2 pb-2 mb-1 border-b border-dashed"
+                  style={{ borderColor: 'var(--vico-warning)' }}
+                >
+                  <span
+                    className="text-xs font-semibold tabular-nums"
+                    style={{ color: 'var(--vico-warning-text)' }}
+                  >
+                    Có {dirtySheetRowCount} dòng đã sửa chưa lưu (Ctrl+S)
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={savingSheetRows}
+                      onClick={() => setDirtySheetRows({})}
+                      className="vico-btn-secondary min-h-[44px] sm:min-h-0 px-3 py-1 rounded-lg text-xs font-semibold"
+                    >
+                      Hủy thay đổi
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingSheetRows}
+                      onClick={() => void handleSaveDirtySheetRows()}
+                      className="vico-btn-tonal min-h-[44px] sm:min-h-0 px-3 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1 tabular-nums"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>
+                        {savingSheetRows
+                          ? 'Đang lưu...'
+                          : `Lưu các dòng đã sửa (${dirtySheetRowCount})`}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
+              {isKsclActionable || isDirectorActionable ? (
+                <div className="w-full flex flex-col sm:flex-row sm:items-center gap-2.5">
+                  <div className="flex-1 grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div
+                      className="min-h-[44px] sm:min-h-0 sm:h-9 px-2.5 rounded-lg border text-xs flex items-center"
+                      title="Tên ký lấy theo tài khoản đang đăng nhập, không sửa được"
+                      style={{
+                        backgroundColor: 'var(--vico-bg-muted)',
+                        borderColor: 'var(--vico-border)',
+                        color: 'var(--vico-text-primary)',
+                      }}
+                    >
+                      <span>
+                        {isKsclActionable ? 'Người thẩm tra: ' : 'Người duyệt: '}
+                        <strong>{session.user.full_name}</strong>
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      aria-label="Ghi chú nhanh hoặc lý do trả lại"
+                      value={decisionNote}
+                      onChange={(e) => setDecisionNote(e.target.value)}
+                      placeholder="Ghi chú nhanh / Lý do trả lại..."
+                      className="sm:col-span-2 min-h-[44px] sm:min-h-0 sm:h-9 px-2.5 rounded-lg border text-xs"
+                      style={{
+                        backgroundColor: 'var(--vico-bg-surface)',
+                        borderColor: 'var(--vico-border-strong)',
+                        color: 'var(--vico-text-primary)',
+                      }}
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const stage = isKsclActionable ? 'kscl' : 'director';
+                        if (decisionNote.trim()) {
+                          if (stage === 'kscl') {
+                            void runOnce(() => handleKsclSheetDecision(activeSheet, 'return'));
+                          } else {
+                            void runOnce(() => handleDirectorSheetDecision(activeSheet, 'return'));
+                          }
+                        } else {
+                          setConfirmAction({
+                            kind: 'return_sheet',
+                            sheet: activeSheet,
+                            stage,
+                          });
+                        }
+                      }}
+                      className="vico-btn-secondary min-h-[44px] sm:min-h-0 sm:h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5"
+                      style={{ color: 'var(--vico-danger-text)' }}
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Trả lại</span>
+                    </button>
+
+                    {isKsclActionable ? (
+                      <button
+                        type="button"
+                        disabled={actionBusy}
+                        onClick={() =>
+                          void runOnce(() => handleKsclSheetDecision(activeSheet, 'approve'))
+                        }
+                        className="vico-btn-primary min-h-[44px] sm:min-h-0 sm:h-9 px-4 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 tabular-nums"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>
+                          KSCL Thẩm tra Đạt → Trình GĐKT
+                          {nextQueueCount > 0 ? ` (còn ${nextQueueCount})` : ''}
+                        </span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={actionBusy}
+                        onClick={() =>
+                          void runOnce(() => handleDirectorSheetDecision(activeSheet, 'approve'))
+                        }
+                        className="vico-btn-primary min-h-[44px] sm:min-h-0 sm:h-9 px-4 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 tabular-nums"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        <span>
+                          Duyệt &amp; Mở phiếu kế tiếp
+                          {nextQueueCount > 0 ? ` (${nextQueueCount})` : ''}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : isDraftEditable ? (
+                <>
+                  <div className="text-xs" style={{ color: 'var(--vico-text-secondary)' }}>
+                    {unverifiedSheetEntries.length > 0 ? (
+                      <span style={{ color: 'var(--vico-warning-text)' }}>
+                        Còn <strong>{unverifiedSheetEntries.length} dòng</strong> đang chờ KCS xác nhận lại trước khi gửi trình duyệt.
+                      </span>
+                    ) : (
+                      <>
+                        Kiểm tra kỹ thông tin phiếu &amp; cột <strong>Đơn giá</strong> trước khi trình Phòng KSCL thẩm tra.
+                      </>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfirmAction({ kind: 'delete_sheet', sheet: activeSheet })
+                      }
+                      className="vico-btn-secondary min-h-[44px] sm:min-h-0 sm:h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5"
+                      style={{ color: 'var(--vico-danger-text)' }}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Hủy phiếu (giữ dòng sổ)</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingSheetMeta || savingDirtyPrices || actionBusy}
+                      onClick={() => void runOnce(() => handleSubmitSheetToKscl(activeSheet))}
+                      className={`vico-btn-primary min-h-[44px] sm:min-h-0 sm:h-9 px-4 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 ${
+                        unverifiedSheetEntries.length > 0 ? 'opacity-65' : ''
+                      }`}
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>
+                        {unverifiedSheetEntries.length > 0
+                          ? `Chờ KCS XN lại (${unverifiedSheetEntries.length})`
+                          : 'Gửi Phòng KSCL thẩm tra'}
+                      </span>
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="text-xs" style={{ color: 'var(--vico-text-muted)' }}>
+                    Phiếu ở trạng thái chỉ xem ({activeSheet.code}).
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSheetDetailModalOpen(false)}
+                    className="vico-btn-secondary min-h-[44px] sm:min-h-0 sm:h-9 px-4 rounded-lg text-xs font-semibold"
+                  >
+                    Đóng
+                  </button>
+                </>
+              )}
+            </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* ===================================================================== */}
       {/* MODAL 1: THÊM MỚI / KẾ THỪA TỪ BÁO CÁO CA BM.KTCN.04.03              */}
@@ -2910,8 +6557,8 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
           aria-modal="true"
         >
           <div className="bg-white rounded-2xl border border-[#EAECF0] shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-[#EAECF0] pb-3">
-              <div>
+            <div className="flex items-start justify-between gap-3 border-b border-[#EAECF0] pb-3">
+              <div className="min-w-0 flex-1">
                 <h3 className="text-base font-bold text-[#101828]">
                   {activeSuggestion
                     ? 'Kê khai công phát sinh từ Báo cáo Ca (BM.KTCN.04.03)'
@@ -2926,7 +6573,9 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
               <button
                 type="button"
                 onClick={() => setEntryModalOpen(false)}
-                className="p-1.5 rounded-lg hover:bg-slate-100 text-[#667085]"
+                title="Đóng"
+                aria-label="Đóng hộp thoại kê khai"
+                className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:h-8 sm:w-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-500 hover:text-slate-700 inline-flex items-center justify-center shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -3093,27 +6742,27 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                           },
                         ])
                       }
-                      className="text-xs font-semibold text-[#4F46E5] hover:underline inline-flex items-center gap-1"
+                      className="shrink-0 whitespace-nowrap text-xs font-semibold text-[#4F46E5] hover:underline inline-flex items-center gap-1"
                     >
                       <Plus className="w-3.5 h-3.5" /> Thêm 1 phôi
                     </button>
                   </div>
 
-                  <div className="border border-[#EAECF0] rounded-xl overflow-x-auto">
-                    <table className="w-full text-xs border-collapse">
-                      <thead>
+                  <div className="border border-[#EAECF0] rounded-xl md:overflow-x-auto">
+                    <table className="block md:table w-full text-xs border-collapse">
+                      <thead className="hidden md:table-header-group">
                         <tr className="bg-[#F9FAFB] border-b border-[#EAECF0] text-[#475467]">
-                          <th className="py-2 px-2.5 text-center">#</th>
-                          <th className="py-2 px-2.5">Mã số phôi (VF...) *</th>
-                          <th className="py-2 px-2.5">Khối lượng (kg) *</th>
-                          <th className="py-2 px-2.5">% Công đoạn *</th>
-                          <th className="py-2 px-2.5">Nơi bàn giao *</th>
-                          <th className="py-2 px-2.5">Đơn giá (đ/kg)</th>
-                          <th className="py-2 px-2.5 text-right">Thành tiền</th>
-                          <th className="py-2 px-2 w-8" />
+                          <th className="py-2 px-2 text-center">#</th>
+                          <th className="py-2 px-2">Mã số phôi (VF...) *</th>
+                          <th className="py-2 px-2">Khối lượng (kg) *</th>
+                          <th className="py-2 px-2">% Công đoạn *</th>
+                          <th className="py-2 px-2">Nơi bàn giao *</th>
+                          <th className="py-2 px-2">Đơn giá (đ/kg)</th>
+                          <th className="py-2 px-2 text-right whitespace-nowrap min-w-[95px]">Thành tiền</th>
+                          <th className="py-2 px-1.5 w-8" />
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#F2F4F7]">
+                      <tbody className="block md:table-row-group divide-y divide-[#F2F4F7]">
                         {formScrapRows.map((row, idx) => {
                           const previewAmt = calcHalfUpAmount(
                             row.weight_kg ? Number(row.weight_kg) : null,
@@ -3123,11 +6772,15 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                             row.unit_price_vnd ? Number(row.unit_price_vnd) : null,
                           );
                           return (
-                            <tr key={idx}>
-                              <td className="py-2 px-2.5 text-center font-semibold">
+                            <tr key={idx} className="grid grid-cols-2 gap-x-2.5 gap-y-3 p-3 md:table-row md:p-0">
+                              <td className="order-1 self-center md:py-2 md:px-2.5 text-left md:text-center font-semibold">
+                                <span className="md:hidden">Phôi #</span>
                                 {idx + 1}
                               </td>
-                              <td className="py-2 px-2.5">
+                              <td className="col-span-2 order-3 min-w-0 md:py-2 md:px-2.5">
+                                <span className="md:hidden block font-semibold text-[#344054] mb-1">
+                                  Mã số phôi (VF...) *
+                                </span>
                                 <input
                                   type="text"
                                   required
@@ -3143,10 +6796,14 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                                       ),
                                     );
                                   }}
-                                  className="w-32 h-8 border border-[#D0D5DD] rounded px-2 font-mono"
+                                  aria-label="Mã số phôi (VF...)"
+                                  className="w-full md:w-32 h-8 border border-[#D0D5DD] rounded px-2 font-mono"
                                 />
                               </td>
-                              <td className="py-2 px-2.5">
+                              <td className="order-3 min-w-0 md:py-2 md:px-2.5">
+                                <span className="md:hidden block font-semibold text-[#344054] mb-1">
+                                  Khối lượng (kg) *
+                                </span>
                                 <input
                                   type="number"
                                   required
@@ -3161,10 +6818,14 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                                       ),
                                     );
                                   }}
-                                  className="w-24 h-8 border border-[#D0D5DD] rounded px-2 text-right tabular-nums"
+                                  aria-label="Khối lượng (kg)"
+                                  className="w-full md:w-24 h-8 border border-[#D0D5DD] rounded px-2 text-right tabular-nums"
                                 />
                               </td>
-                              <td className="py-2 px-2.5">
+                              <td className="order-3 min-w-0 md:py-2 md:px-2.5">
+                                <span className="md:hidden block font-semibold text-[#344054] mb-1">
+                                  % Công đoạn *
+                                </span>
                                 <div className="flex items-center gap-1">
                                   <input
                                     type="number"
@@ -3183,7 +6844,8 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                                         ),
                                       );
                                     }}
-                                    className="w-16 h-8 border border-[#D0D5DD] rounded px-2 text-center tabular-nums"
+                                    aria-label="% Công đoạn"
+                                  className="w-full md:w-16 h-8 border border-[#D0D5DD] rounded px-2 text-center tabular-nums"
                                   />
                                   <div className="hidden xl:flex gap-0.5">
                                     {STAGE_PCT_PRESETS.slice(1, 4).map((p) => (
@@ -3211,7 +6873,10 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                                   </div>
                                 </div>
                               </td>
-                              <td className="py-2 px-2.5">
+                              <td className="order-3 min-w-0 md:py-2 md:px-2.5">
+                                <span className="md:hidden block font-semibold text-[#344054] mb-1">
+                                  Nơi bàn giao *
+                                </span>
                                 <input
                                   type="text"
                                   required
@@ -3227,10 +6892,14 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                                       ),
                                     );
                                   }}
-                                  className="w-28 h-8 border border-[#D0D5DD] rounded px-2"
+                                  aria-label="Nơi bàn giao"
+                                  className="w-full md:w-28 h-8 border border-[#D0D5DD] rounded px-2"
                                 />
                               </td>
-                              <td className="py-2 px-2.5">
+                              <td className="order-3 min-w-0 md:py-2 md:px-2.5">
+                                <span className="md:hidden block font-semibold text-[#344054] mb-1">
+                                  Đơn giá (đ/kg)
+                                </span>
                                 <input
                                   type="number"
                                   min={0}
@@ -3247,13 +6916,15 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                                       ),
                                     );
                                   }}
-                                  className="w-24 h-8 border border-[#D0D5DD] rounded px-2 text-right tabular-nums"
+                                  aria-label="Đơn giá (đ/kg)"
+                                  className="w-full md:w-24 h-8 border border-[#D0D5DD] rounded px-2 text-right tabular-nums"
                                 />
                               </td>
-                              <td className="py-2 px-2.5 text-right font-bold tabular-nums text-[#4F46E5]">
+                              <td className="col-span-2 order-4 flex items-center justify-between md:table-cell md:py-2 md:px-2.5 text-right font-bold tabular-nums text-[#4F46E5]">
+                                <span className="md:hidden font-semibold text-[#344054]">Thành tiền</span>
                                 {formatVnd(previewAmt)}
                               </td>
-                              <td className="py-2 px-2 text-center">
+                              <td className="order-2 md:py-2 md:px-2 text-right md:text-center">
                                 {formScrapRows.length > 1 && (
                                   <button
                                     type="button"
@@ -3262,7 +6933,8 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                                         prev.filter((_, i) => i !== idx),
                                       )
                                     }
-                                    className="p-1 text-rose-600 hover:bg-rose-50 rounded"
+                                    aria-label={`Xóa phôi ${idx + 1}`}
+                                    className="min-w-[44px] md:min-w-0 inline-flex items-center justify-center p-1 text-rose-600 hover:bg-rose-50 rounded"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
                                   </button>
@@ -3368,34 +7040,54 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
       {/* ===================================================================== */}
       {/* MODAL 2: SỬA NHANH 1 DÒNG ĐÃ TẠO                                      */}
       {/* ===================================================================== */}
-      {editingEntry && (
+      {editingEntry && (() => {
+        const isReturnedSheetEntry = editingEntry.claim_sheet_status === 'RETURNED';
+        const canEditTechInModal = !editingEntry.kcs_verified || isReturnedSheetEntry;
+        return (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4"
+          className="fixed inset-0 z-[60] bg-slate-950/60 flex items-center justify-center p-4"
           role="dialog"
           aria-modal="true"
         >
           <div className="bg-white rounded-2xl border border-[#EAECF0] shadow-2xl w-full max-w-lg p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-[#EAECF0] pb-2.5">
-              <h3 className="text-sm font-bold text-[#101828]">
+            <div className="flex items-start justify-between gap-3 border-b border-[#EAECF0] pb-2.5">
+              <h3 className="text-sm font-bold text-[#101828] min-w-0 flex-1 whitespace-normal break-words leading-snug">
                 Cập nhật dòng: {editingEntry.product.name}
               </h3>
               <button
                 type="button"
                 onClick={() => setEditingEntry(null)}
-                className="p-1 text-[#667085]"
+                title="Đóng"
+                aria-label="Đóng cập nhật dòng"
+                className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:h-8 sm:w-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-500 hover:text-slate-700 inline-flex items-center justify-center shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             {editingEntry.kcs_verified && (
-              <div className="p-2.5 rounded-lg bg-[#FFFAEB] border border-[#FDE68A] text-[11.5px] text-[#92400E]">
-                Dòng này đã được KCS xác nhận hiện trường — chỉ cập nhật được Đơn giá &amp; Ghi chú.
+              <div
+                className="p-2.5 rounded-lg border text-[11.5px] font-medium whitespace-normal break-words leading-snug"
+                style={{
+                  backgroundColor: isReturnedSheetEntry
+                    ? 'var(--vico-primary-soft)'
+                    : 'var(--vico-warning-soft)',
+                  borderColor: isReturnedSheetEntry
+                    ? 'var(--vico-primary)'
+                    : 'var(--vico-warning)',
+                  color: isReturnedSheetEntry
+                    ? 'var(--vico-primary-text)'
+                    : 'var(--vico-warning-text)',
+                }}
+              >
+                {isReturnedSheetEntry
+                  ? 'Phiếu đang ở trạng thái Trả lại chỉnh sửa — bạn có thể sửa cả Đơn giá và thông số kỹ thuật. Nếu thay đổi thông số kỹ thuật (KL, % CĐ, Mã phôi, SL, Giờ...), dòng sẽ cần KCS xác nhận lại trước khi trình duyệt.'
+                  : 'Dòng này đã được KCS xác nhận hiện trường — chỉ cập nhật được Đơn giá & Ghi chú.'}
               </div>
             )}
 
             <form onSubmit={handleSaveEditEntry} className="space-y-3 text-xs">
-              {!editingEntry.kcs_verified && (
+              {canEditTechInModal && (
                 <>
                   <div>
                     <label className="block font-semibold mb-1">
@@ -3426,7 +7118,7 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
 
               {editingEntry.item_type === 'SCRAP' ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {!editingEntry.kcs_verified && (
+                  {canEditTechInModal && (
                     <>
                       <div>
                         <label className="block font-semibold mb-1">
@@ -3446,6 +7138,7 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                         </label>
                         <input
                           type="number"
+                          min={0.01}
                           step="any"
                           required
                           value={editWeight}
@@ -3459,6 +7152,8 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                         </label>
                         <input
                           type="number"
+                          min={1}
+                          max={100}
                           step="any"
                           required
                           value={editPct}
@@ -3483,7 +7178,7 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                   </div>
                 </div>
               ) : (
-                !editingEntry.kcs_verified && (
+                canEditTechInModal && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block font-semibold mb-1">
@@ -3544,7 +7239,8 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
             </form>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* ===================================================================== */}
       {/* MODAL 3: LẬP PHIẾU TỔNG HỢP TRÌNH DUYỆT                               */}
@@ -3556,20 +7252,28 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
           aria-modal="true"
         >
           <div className="bg-white rounded-2xl border border-[#EAECF0] shadow-2xl w-full max-w-lg p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-[#EAECF0] pb-2.5">
-              <h3 className="text-sm font-bold text-[#101828]">
+            <div className="flex items-start justify-between gap-3 border-b border-[#EAECF0] pb-2.5">
+              <h3 className="text-sm font-bold text-[#101828] min-w-0 flex-1">
                 Lập Phiếu Tổng hợp Bổ sung Lương khoán
               </h3>
               <button
                 type="button"
                 onClick={() => setCreateSheetModalOpen(false)}
-                className="p-1 text-[#667085]"
+                title="Đóng"
+                aria-label="Đóng hộp thoại lập phiếu tổng hợp"
+                className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:h-8 sm:w-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-500 hover:text-slate-700 inline-flex items-center justify-center shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleCreateClaimSheet} className="space-y-3 text-xs">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void runOnce(() => handleCreateClaimSheet(e));
+              }}
+              className="space-y-3 text-xs"
+            >
               <div>
                 <label className="block font-semibold mb-1">Tiêu đề phiếu</label>
                 <input
@@ -3619,7 +7323,8 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="h-9 px-4 rounded-lg bg-[#4F46E5] text-white font-semibold"
+                  disabled={actionBusy}
+                  className="h-9 px-4 rounded-lg bg-[#4F46E5] text-white font-semibold disabled:opacity-60"
                 >
                   Tạo Phiếu Tổng hợp
                 </button>
@@ -3638,14 +7343,14 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
           role="dialog"
           aria-modal="true"
         >
-          <div className="vico-keep-surface bg-white w-full max-w-5xl rounded-xl shadow-2xl p-4 sm:p-8 space-y-6 sm:space-y-8 text-black print:shadow-none print:rounded-none print:p-2">
+          <div className="vico-print-paper vico-keep-surface bg-white w-full max-w-5xl rounded-xl shadow-2xl p-4 sm:p-8 space-y-6 sm:space-y-8 text-black print:shadow-none print:rounded-none print:p-2">
             {/* Thanh điều khiển ẩn khi in */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3 print:hidden">
-              <div className="text-xs text-[#475467]">
-                Bản in chuẩn A4 — Mang theo khi bàn giao phôi thực tế để{' '}
-                <strong>Nơi bàn giao (PX Liệu)</strong> ký nhận trực tiếp.
-              </div>
-              <div className="flex items-center gap-2">
+            <div className="vico-no-print flex items-start justify-between gap-3 border-b pb-3 print:hidden">
+              <div className="min-w-0 flex-1 flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs text-[#475467]">
+                  Bản in chuẩn A4 — Mang theo khi bàn giao phôi thực tế để{' '}
+                  <strong>Nơi bàn giao (PX Liệu)</strong> ký nhận trực tiếp.
+                </div>
                 <button
                   type="button"
                   onClick={() => window.print()}
@@ -3654,14 +7359,16 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                   <Printer className="w-3.5 h-3.5" />
                   <span>In ngay (A4)</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setPrintPreviewOpen(false)}
-                  className="h-9 px-3 rounded-lg border border-[#D0D5DD] text-xs font-semibold"
-                >
-                  Đóng
-                </button>
               </div>
+              <button
+                type="button"
+                onClick={() => setPrintPreviewOpen(false)}
+                title="Đóng"
+                aria-label="Đóng bản in"
+                className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:h-8 sm:w-8 rounded-lg border border-[#D0D5DD] bg-white hover:bg-slate-100 text-slate-500 hover:text-slate-700 inline-flex items-center justify-center shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
             {/* PHẦN 1: MẪU HÌNH 1 — BẢNG KÊ HÀNG HỦY */}
@@ -3882,10 +7589,10 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                           <td className="border border-black py-1.5 px-2 text-center">
                             {ent.product.steel_grade}
                           </td>
-                          <td className="border border-black py-1.5 px-2 text-center font-semibold">
+                          <td className="border border-black py-1.5 px-2 text-center font-semibold tabular-nums">
                             {ent.quantity}
                           </td>
-                          <td className="border border-black py-1.5 px-2 text-right font-semibold">
+                          <td className="border border-black py-1.5 px-2 text-right font-semibold tabular-nums">
                             {ent.rework_hours}h
                           </td>
                           <td className="border border-black py-1.5 px-2">
@@ -3912,10 +7619,10 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
                       >
                         Tổng cộng:
                       </td>
-                      <td className="border border-black py-1.5 px-2 text-center">
+                      <td className="border border-black py-1.5 px-2 text-center tabular-nums">
                         {activeSheet.summary.rework_total_qty}
                       </td>
-                      <td className="border border-black py-1.5 px-2 text-right">
+                      <td className="border border-black py-1.5 px-2 text-right tabular-nums">
                         {activeSheet.summary.rework_total_hours} giờ
                       </td>
                       <td colSpan={5} className="border border-black py-1.5 px-2" />
@@ -3949,6 +7656,59 @@ export const PieceworkClaimsPage: React.FC<PieceworkClaimsPageProps> = ({
           </div>
         </div>
       )}
+
+      <ConfirmReasonModal
+        open={confirmAction !== null}
+        title={
+          confirmAction?.kind === 'delete_entry'
+            ? 'Xác nhận xóa dòng kê khai'
+            : confirmAction?.kind === 'unlock_kcs'
+              ? 'Mở khóa xác nhận KCS?'
+              : confirmAction?.kind === 'delete_sheet'
+                ? `Hủy phiếu ${confirmAction.sheet.code}?`
+                : confirmAction?.kind === 'return_sheet'
+                  ? `Trả lại phiếu ${confirmAction.sheet.code}`
+                  : confirmAction?.kind === 'batch_return'
+                    ? `Trả lại ${confirmAction.sheetIds.length} phiếu đã chọn`
+                    : ''
+        }
+        description={
+          confirmAction?.kind === 'delete_entry'
+            ? `Xóa dòng kê khai "${confirmAction.label}" khỏi sổ?`
+            : confirmAction?.kind === 'unlock_kcs'
+              ? `Mở khóa xác nhận KCS cho "${confirmAction.label}" để phân xưởng điều chỉnh và KCS xác nhận lại.`
+              : confirmAction?.kind === 'delete_sheet'
+                ? 'Các dòng kê khai bên trong sẽ quay về Sổ hằng ngày, không bị mất dữ liệu.'
+                : confirmAction?.kind === 'return_sheet'
+                  ? 'Vui lòng nhập lý do trả lại để phân xưởng / KSCL rà soát.'
+                  : confirmAction?.kind === 'batch_return'
+                    ? `Vui lòng nhập lý do trả lại cho ${confirmAction.sheetIds.length} phiếu đã chọn.`
+                    : undefined
+        }
+        confirmLabel={
+          confirmAction?.kind === 'delete_entry'
+            ? 'Xóa dòng'
+            : confirmAction?.kind === 'unlock_kcs'
+              ? 'Mở khóa KCS'
+              : confirmAction?.kind === 'delete_sheet'
+                ? 'Hủy phiếu nháp'
+                : 'Xác nhận trả lại'
+        }
+        variant={
+          confirmAction?.kind === 'unlock_kcs' ? 'warning' : 'destructive'
+        }
+        reasonRequired={
+          confirmAction?.kind === 'return_sheet' ||
+          confirmAction?.kind === 'batch_return'
+        }
+        minReasonLength={5}
+        reasonPlaceholder="Nhập lý do chi tiết (tối thiểu 5 ký tự)..."
+        loading={confirmLoading}
+        onConfirm={handleConfirmModalSubmit}
+        onCancel={() => {
+          if (!confirmLoading) setConfirmAction(null);
+        }}
+      />
     </div>
   );
 };

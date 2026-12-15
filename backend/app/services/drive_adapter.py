@@ -3,12 +3,15 @@ from __future__ import annotations
 import difflib
 import io
 import re
+import unicodedata
 import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from typing import Any
+
+from googleapiclient.errors import HttpError as GoogleHttpError
 
 from app.config import settings
 from app.services.code_generator import strip_vietnamese_accents
@@ -54,6 +57,22 @@ RAG_FORBIDDEN_FILE_KEYWORDS: tuple[str, ...] = (
     "contract",
     "quotation",
 )
+# Tên tệp / thư mục mang các từ này là giấy tờ thương mại (Quy luật an toàn số 6)
+_CONFIDENTIAL_ACCENTED = ("hợp đồng", "báo giá", "đơn hàng", "đh,hđ")
+_CONFIDENTIAL_PLAIN = re.compile(
+    r"(?<![a-z])(?:hop[ _\-]*dong|bao[ _\-]*gia|don[ _\-]*hang|dh[ _,\-]*hd|contracts?|quotations?)(?![a-z])"
+)
+
+
+def is_confidential_name(name: str) -> bool:
+    raw = unicodedata.normalize("NFC", name or "").lower()
+    if any(word in raw for word in _CONFIDENTIAL_ACCENTED):
+        return True
+    # "Đảm bảo gia công" không phải "báo giá"
+    plain = strip_vietnamese_accents(raw.replace("bảo gia", ""))
+    return bool(_CONFIDENTIAL_PLAIN.search(plain.lower()))
+
+
 IMAGE_FILE_EXTENSIONS: tuple[str, ...] = (
     ".jpg",
     ".jpeg",
@@ -68,6 +87,17 @@ def is_safe_rag_document_filename(filename: str) -> bool:
     """Chỉ cho phép tệp tài liệu kỹ thuật và chặn tuyệt đối tệp Hợp đồng / Báo giá / Ảnh."""
     raw_lower = (filename or "").strip().lower()
     if not raw_lower or not raw_lower.endswith(RAG_DIRECT_DOC_EXTENSIONS):
+        return False
+    plain_lower = strip_vietnamese_accents(raw_lower)
+    return not any(
+        kw in raw_lower or kw in plain_lower for kw in RAG_FORBIDDEN_FILE_KEYWORDS
+    )
+
+
+def is_safe_image_filename(filename: str) -> bool:
+    """Chỉ cho phép tệp ảnh và chặn tệp mang từ khóa Hợp đồng / Báo giá."""
+    raw_lower = (filename or "").strip().lower()
+    if not raw_lower or not raw_lower.endswith(IMAGE_FILE_EXTENSIONS):
         return False
     plain_lower = strip_vietnamese_accents(raw_lower)
     return not any(
@@ -293,6 +323,36 @@ def extract_google_drive_folder_id(raw_input: str) -> str:
     )
 
 
+def extract_google_drive_id(ref: str | None) -> str | None:
+    """Trích xuất ID Google Drive từ URL hoặc ID thuần; trả None nếu là đường dẫn sandbox nội bộ."""
+    raw = (ref or "").strip()
+    if not raw:
+        return None
+    m_folder = re.search(r"/folders/([A-Za-z0-9_-]{10,})", raw)
+    if m_folder:
+        return m_folder.group(1)
+    m_file = re.search(r"/d/([A-Za-z0-9_-]{10,})", raw)
+    if m_file:
+        return m_file.group(1)
+    if "/" not in raw and not any(ch.isspace() for ch in raw) and re.fullmatch(r"[A-Za-z0-9_-]{10,}", raw):
+        return raw
+    return None
+
+
+def drive_access_denied_reason(exc: GoogleHttpError) -> str | None:
+    """Lý do bỏ qua khi thư mục/tệp không truy cập được (404/403); None nếu là lỗi chung phải báo."""
+    status_code = getattr(exc.resp, "status", None)
+    if status_code == 404:
+        return "Không tìm thấy hoặc chưa được chia sẻ (HTTP 404)"
+    if status_code == 403:
+        # 403 cũng là mã Google dùng khi vượt hạn mức gọi API / API chưa bật -> không phải lỗi riêng thư mục
+        detail = f"{exc} {exc.error_details}".lower()
+        if any(k in detail for k in ("ratelimit", "rate limit", "quota", "accessnotconfigured")):
+            return None
+        return "Không có quyền truy cập (HTTP 403)"
+    return None
+
+
 class DriveAdapter(ABC):
     backend_name: str
 
@@ -416,11 +476,25 @@ class LocalSandboxDriveAdapter(DriveAdapter):
         raw = (raw_input or "").strip()
         if not raw:
             raise ValueError("Vui lòng nhập đường dẫn thư mục Sản phẩm.")
+
+        if re.match(r"^https?://", raw, flags=re.IGNORECASE):
+            if is_confidential_name(raw):
+                raise ValueError("Không được phép gắn đường dẫn Hợp đồng / Báo giá bảo mật.")
+            folder_id = extract_google_drive_folder_id(raw)
+            rel_ref = f"linked_urls/{sanitize_folder_segment(folder_id)}"
+            target = (self.root_dir / rel_ref).resolve()
+            target.mkdir(parents=True, exist_ok=True)
+            return {
+                "folder_ref": rel_ref,
+                "display_path": f"Google Drive Link ({folder_id})",
+                "web_link": raw,
+            }
+
         target = self._resolve_safe_ref(raw)
         rel_parts = target.relative_to(self.root_dir).parts
         if not rel_parts:
             raise ValueError("Vui lòng trỏ tới thư mục con của sản phẩm, không trỏ vào thư mục gốc.")
-        if any(part in RAG_FORBIDDEN_SUBFOLDERS for part in rel_parts):
+        if any(part in RAG_FORBIDDEN_SUBFOLDERS or is_confidential_name(part) for part in rel_parts):
             raise ValueError("Không được phép gắn thư mục Hợp đồng / ĐH,HĐ bảo mật.")
         if target.exists() and not target.is_dir():
             raise ValueError("Đường dẫn vừa nhập là tệp tin, không phải thư mục.")
@@ -491,12 +565,22 @@ class LocalSandboxDriveAdapter(DriveAdapter):
         missing_required = [
             req for req in PRODUCT_REQUIRED_SUBFOLDERS if not (product_dir / req).is_dir()
         ]
+        rel_ref = self._to_rel_ref(product_dir)
+        linked_web_link: str | None = None
+        if rel_ref.startswith("linked_urls/"):
+            linked_id = rel_ref.split("/", 1)[1].strip()
+            if linked_id:
+                linked_web_link = f"https://drive.google.com/drive/folders/{linked_id}"
         return {
             "exists": True,
             "backend": self.backend_name,
-            "folder_ref": self._to_rel_ref(product_dir),
-            "display_path": f"Hồ sơ kỹ thuật VICO/{self._to_rel_ref(product_dir)}",
-            "web_link": None,
+            "folder_ref": rel_ref,
+            "display_path": (
+                f"Google Drive Link ({rel_ref.split('/', 1)[1]})"
+                if linked_web_link
+                else f"Hồ sơ kỹ thuật VICO/{rel_ref}"
+            ),
+            "web_link": linked_web_link,
             "subfolders": subfolders_info,
             "missing_required_subfolders": missing_required,
         }
@@ -541,7 +625,7 @@ class LocalSandboxDriveAdapter(DriveAdapter):
                 if not file_path.is_file():
                     continue
                 rel_parts = file_path.relative_to(product_dir).parts
-                if any(part in RAG_FORBIDDEN_SUBFOLDERS for part in rel_parts):
+                if any(part in RAG_FORBIDDEN_SUBFOLDERS or is_confidential_name(part) for part in rel_parts):
                     continue
                 if not is_safe_rag_document_filename(file_path.name):
                     continue
@@ -557,39 +641,64 @@ class LocalSandboxDriveAdapter(DriveAdapter):
 
     def list_defect_photos_in_drive(self, folder_ref: str) -> list[dict[str, Any]]:
         """
-        Quét toàn bộ ảnh trong thư mục con 'Ảnh lỗi' của Sản phẩm trên Drive
-        (bao gồm cả ảnh thả trực tiếp trên Google Drive lẫn ảnh đẩy từ báo cáo ngày),
-        TUYỆT ĐỐI không quét sang thư mục 'Hợp đồng'.
+        Quét toàn bộ ảnh trong thư mục con 'Ảnh lỗi' VÀ các ảnh đặt trực tiếp
+        ở gốc folder Sản phẩm trên Drive, TUYỆT ĐỐI không quét sang thư mục 'Hợp đồng'.
         """
         product_dir = self._resolve_safe_ref(folder_ref)
-        anh_loi_dir = product_dir / "Ảnh lỗi"
-        if not anh_loi_dir.is_dir():
+        if not product_dir.exists():
             return []
 
         photos: list[dict[str, Any]] = []
-        for file_path in sorted(
-            anh_loi_dir.rglob("*"),
+        seen_refs: set[str] = set()
+
+        anh_loi_dir = product_dir / "Ảnh lỗi"
+        if anh_loi_dir.is_dir():
+            for file_path in sorted(
+                anh_loi_dir.rglob("*"),
+                key=lambda p: p.stat().st_mtime if p.exists() else 0,
+                reverse=True,
+            ):
+                if not file_path.is_file():
+                    continue
+                if any(part in RAG_FORBIDDEN_SUBFOLDERS for part in file_path.parts):
+                    continue
+                if not is_safe_image_filename(file_path.name):
+                    continue
+                rel_inside = file_path.relative_to(anh_loi_dir)
+                batch_folder = (
+                    rel_inside.parent.as_posix()
+                    if str(rel_inside.parent) not in (".", "")
+                    else "Ảnh lỗi (Gốc Drive)"
+                )
+                rel_ref = self._to_rel_ref(file_path)
+                seen_refs.add(rel_ref)
+                photos.append(
+                    {
+                        "name": file_path.name,
+                        "batch_folder": batch_folder,
+                        "file_ref": rel_ref,
+                        "size_bytes": file_path.stat().st_size,
+                        "web_link": None,
+                    }
+                )
+
+        # Quét thêm ảnh đặt trực tiếp ở gốc thư mục Sản phẩm (như thư mục Drive thực tế)
+        for direct_file in sorted(
+            (p for p in product_dir.iterdir() if p.is_file()),
             key=lambda p: p.stat().st_mtime if p.exists() else 0,
             reverse=True,
         ):
-            if not file_path.is_file():
+            if not is_safe_image_filename(direct_file.name):
                 continue
-            if any(part in RAG_FORBIDDEN_SUBFOLDERS for part in file_path.parts):
+            rel_ref = self._to_rel_ref(direct_file)
+            if rel_ref in seen_refs:
                 continue
-            if not file_path.name.lower().endswith(IMAGE_FILE_EXTENSIONS):
-                continue
-            rel_inside = file_path.relative_to(anh_loi_dir)
-            batch_folder = (
-                rel_inside.parent.as_posix()
-                if str(rel_inside.parent) not in (".", "")
-                else "Ảnh lỗi (Gốc Drive)"
-            )
             photos.append(
                 {
-                    "name": file_path.name,
-                    "batch_folder": batch_folder,
-                    "file_ref": self._to_rel_ref(file_path),
-                    "size_bytes": file_path.stat().st_size,
+                    "name": direct_file.name,
+                    "batch_folder": "Thư mục gốc SP",
+                    "file_ref": rel_ref,
+                    "size_bytes": direct_file.stat().st_size,
                     "web_link": None,
                 }
             )
@@ -745,7 +854,7 @@ class LocalSandboxDriveAdapter(DriveAdapter):
             if not file_path.is_file():
                 continue
             rel_parts = file_path.relative_to(proj_dir).parts
-            if any(part in RAG_FORBIDDEN_SUBFOLDERS for part in rel_parts):
+            if any(part in RAG_FORBIDDEN_SUBFOLDERS or is_confidential_name(part) for part in rel_parts):
                 continue
             if not is_safe_project_report_filename(file_path.name):
                 continue
@@ -904,8 +1013,9 @@ class GoogleDriveApiAdapter(DriveAdapter):
         product_folder_name: str,
         existing_folder_ref: str | None = None,
     ) -> ProductDriveTree:
-        if existing_folder_ref:
-            product_folder_id = existing_folder_ref
+        extracted_id = extract_google_drive_id(existing_folder_ref)
+        if extracted_id:
+            product_folder_id = extracted_id
             display = f"GoogleDrive://{product_folder_id}"
         else:
             cust_id = self._find_or_create_child_folder(
@@ -952,7 +1062,7 @@ class GoogleDriveApiAdapter(DriveAdapter):
         if meta.get("mimeType") != self.FOLDER_MIME:
             raise ValueError("Đường dẫn vừa dán là tệp tin, không phải thư mục Google Drive.")
         folder_name = (meta.get("name") or "").strip()
-        if folder_name in RAG_FORBIDDEN_SUBFOLDERS:
+        if folder_name in RAG_FORBIDDEN_SUBFOLDERS or is_confidential_name(folder_name):
             raise ValueError("Không được phép gắn thư mục Hợp đồng / ĐH,HĐ bảo mật.")
 
         real_id = meta["id"]
@@ -963,24 +1073,37 @@ class GoogleDriveApiAdapter(DriveAdapter):
         }
 
     def inspect_product_folder(self, folder_ref: str) -> dict[str, Any]:
-        svc = self._get_service()
-        try:
-            meta = (
-                svc.files()
-                .get(
-                    fileId=folder_ref,
-                    fields="id, name, mimeType, webViewLink, trashed",
-                    supportsAllDrives=True,
-                )
-                .execute()
-            )
-        except Exception:
+        clean_id = extract_google_drive_id(folder_ref)
+        if not clean_id:
             return {
                 "exists": False,
                 "backend": self.backend_name,
                 "folder_ref": folder_ref,
                 "web_link": None,
                 "subfolders": [],
+            }
+        svc = self._get_service()
+        try:
+            meta = (
+                svc.files()
+                .get(
+                    fileId=clean_id,
+                    fields="id, name, mimeType, webViewLink, trashed",
+                    supportsAllDrives=True,
+                )
+                .execute()
+            )
+        except GoogleHttpError as exc:
+            reason = drive_access_denied_reason(exc)
+            if reason is None:
+                raise
+            return {
+                "exists": False,
+                "backend": self.backend_name,
+                "folder_ref": folder_ref,
+                "web_link": None,
+                "subfolders": [],
+                "access_error": reason,
             }
 
         if meta.get("trashed") or meta.get("mimeType") != self.FOLDER_MIME:
@@ -992,7 +1115,7 @@ class GoogleDriveApiAdapter(DriveAdapter):
                 "subfolders": [],
             }
 
-        query = f"'{folder_ref}' in parents and mimeType = '{self.FOLDER_MIME}' and trashed = false"
+        query = f"'{clean_id}' in parents and mimeType = '{self.FOLDER_MIME}' and trashed = false"
         resp = (
             svc.files()
             .list(
@@ -1035,6 +1158,9 @@ class GoogleDriveApiAdapter(DriveAdapter):
         }
 
     def list_rag_allowed_files(self, folder_ref: str) -> list[DriveFileItem]:
+        clean_id = extract_google_drive_id(folder_ref)
+        if not clean_id:
+            return []
         svc = self._get_service()
         items: list[DriveFileItem] = []
 
@@ -1042,7 +1168,7 @@ class GoogleDriveApiAdapter(DriveAdapter):
         direct_resp = (
             svc.files()
             .list(
-                q=f"'{folder_ref}' in parents and mimeType != '{self.FOLDER_MIME}' and trashed = false",
+                q=f"'{clean_id}' in parents and mimeType != '{self.FOLDER_MIME}' and trashed = false",
                 fields="files(id, name, size, mimeType)",
                 pageSize=200,
                 supportsAllDrives=True,
@@ -1066,7 +1192,7 @@ class GoogleDriveApiAdapter(DriveAdapter):
             )
 
         # 2. Quét đúng 2 thư mục con được phép ('HDCN', 'Báo cáo chất lượng'), bỏ qua Hợp đồng & Ảnh lỗi
-        query = f"'{folder_ref}' in parents and mimeType = '{self.FOLDER_MIME}' and trashed = false"
+        query = f"'{clean_id}' in parents and mimeType = '{self.FOLDER_MIME}' and trashed = false"
         resp = (
             svc.files()
             .list(
@@ -1109,12 +1235,45 @@ class GoogleDriveApiAdapter(DriveAdapter):
         return items
 
     def list_defect_photos_in_drive(self, folder_ref: str) -> list[dict[str, Any]]:
+        clean_id = extract_google_drive_id(folder_ref)
+        if not clean_id:
+            return []
         svc = self._get_service()
+        photos: list[dict[str, Any]] = []
+
+        # 1. Ảnh đặt trực tiếp tại gốc folder Sản phẩm (bỏ qua tên tệp nhạy cảm)
+        root_imgs_resp = (
+            svc.files()
+            .list(
+                q=f"'{clean_id}' in parents and mimeType contains 'image/' and trashed = false",
+                fields="files(id, name, size, webViewLink)",
+                pageSize=200,
+                supportsAllDrives=True,
+                includeItemsFromAllDrives=True,
+            )
+            .execute()
+        )
+        for img in root_imgs_resp.get("files", []):
+            name_lower = (img.get("name") or "").strip().lower()
+            plain_lower = strip_vietnamese_accents(name_lower)
+            if any(kw in name_lower or kw in plain_lower for kw in RAG_FORBIDDEN_FILE_KEYWORDS):
+                continue
+            photos.append(
+                {
+                    "name": img["name"],
+                    "batch_folder": "Thư mục gốc SP",
+                    "file_ref": img["id"],
+                    "size_bytes": int(img.get("size") or 0),
+                    "web_link": img.get("webViewLink"),
+                }
+            )
+
+        # 2. Ảnh trong thư mục con 'Ảnh lỗi' và các thư mục ngày bên trong
         sub_resp = (
             svc.files()
             .list(
                 q=(
-                    f"'{folder_ref}' in parents and mimeType = '{self.FOLDER_MIME}' "
+                    f"'{clean_id}' in parents and mimeType = '{self.FOLDER_MIME}' "
                     "and name = 'Ảnh lỗi' and trashed = false"
                 ),
                 fields="files(id, name)",
@@ -1125,10 +1284,9 @@ class GoogleDriveApiAdapter(DriveAdapter):
         )
         anh_loi_folders = sub_resp.get("files", [])
         if not anh_loi_folders:
-            return []
+            return photos
         anh_loi_id = anh_loi_folders[0]["id"]
 
-        photos: list[dict[str, Any]] = []
         direct_resp = (
             svc.files()
             .list(
@@ -1263,8 +1421,11 @@ class GoogleDriveApiAdapter(DriveAdapter):
     ) -> StoredPhotoInfo:
         from googleapiclient.http import MediaIoBaseUpload
 
+        clean_id = extract_google_drive_id(product_folder_ref)
+        if not clean_id:
+            raise ValueError("Chưa có ID thư mục sản phẩm hợp lệ trên Google Drive.")
         svc = self._get_service()
-        anh_loi_id = self._find_or_create_child_folder(product_folder_ref, "Ảnh lỗi")
+        anh_loi_id = self._find_or_create_child_folder(clean_id, "Ảnh lỗi")
         batch_id = self._find_or_create_child_folder(
             anh_loi_id, sanitize_folder_segment(batch_folder_name)
         )
@@ -1311,9 +1472,12 @@ class GoogleDriveApiAdapter(DriveAdapter):
     ) -> StoredPhotoInfo:
         from googleapiclient.http import MediaIoBaseUpload
 
+        clean_id = extract_google_drive_id(product_folder_ref)
+        if not clean_id:
+            raise ValueError("Chưa có ID thư mục sản phẩm hợp lệ trên Google Drive.")
         svc = self._get_service()
         bccl_id = self._find_or_create_child_folder(
-            product_folder_ref, "Báo cáo chất lượng"
+            clean_id, "Báo cáo chất lượng"
         )
         safe_name = sanitize_folder_segment(filename)
         if not safe_name.lower().endswith(".pdf"):
@@ -1479,3 +1643,14 @@ def get_drive_adapter() -> DriveAdapter:
             oauth_token_file=settings.google_oauth_token_file,
         )
     return LocalSandboxDriveAdapter(settings.resolved_sandbox_root)
+
+
+def get_local_sandbox_adapter() -> LocalSandboxDriveAdapter:
+    return LocalSandboxDriveAdapter(settings.resolved_sandbox_root)
+
+
+def adapter_for_stored_file(stored_backend: str | None, current: DriveAdapter) -> DriveAdapter:
+    """Chọn nơi đọc/xóa tệp theo kho đã lưu: ảnh cũ trên máy chủ vẫn dùng được khi đã chuyển sang Drive."""
+    if stored_backend == "local_sandbox" and current.backend_name != "local_sandbox":
+        return get_local_sandbox_adapter()
+    return current

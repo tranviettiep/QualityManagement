@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   CheckCircle2,
@@ -19,6 +19,7 @@ import {
   WorkshopUnitItem,
 } from '../types';
 import { BM0402CastingWorkspace } from './BM0402CastingWorkspace';
+import { useToast } from './ui/ToastProvider';
 import { BM0403ReportWorkspace } from './BM0403ReportWorkspace';
 
 export interface EditingReportTarget {
@@ -60,8 +61,13 @@ export const WorkshopPortalPage: React.FC<Props> = ({
       initialContext?.workshopCode ||
       'PX_HOAN_THIEN',
   );
+  const { toast } = useToast();
   const [reporterName, setReporterName] = useState<string>('');
   const [shiftInfo, setShiftInfo] = useState<ResolvedShift | null>(null);
+  const [shiftResolving, setShiftResolving] = useState(false);
+  const shiftResolveSeqRef = useRef(0);
+  // Người dùng tự đổi ngày/ca lúc đang sửa phiếu chỉ định -> không nạp đè lại ca mặc định
+  const skipDefaultShiftRef = useRef(false);
   const [allShifts, setAllShifts] = useState<ShiftItem[]>([]);
   const [activeProducts, setActiveProducts] = useState<ProductItem[]>([]);
 
@@ -74,6 +80,32 @@ export const WorkshopPortalPage: React.FC<Props> = ({
   // Cổng gắn trực tiếp badge biểu mẫu & cụm nút Lưu / Xuất Zalo lên tiêu đề trên cùng duy nhất
   const [headerBadgeEl, setHeaderBadgeEl] = useState<HTMLDivElement | null>(null);
   const [headerActionsEl, setHeaderActionsEl] = useState<HTMLDivElement | null>(null);
+
+  // Chỉ nhận kết quả của lần chọn ngày/ca mới nhất; trong lúc chờ thì khóa lưu phiếu
+  const resolveShift = (qs: URLSearchParams, onResolved?: () => void) => {
+    const seq = ++shiftResolveSeqRef.current;
+    setShiftResolving(true);
+    apiFetch<ResolvedShift>(`/api/catalog/shifts/resolve?${qs.toString()}`)
+      .then((res) => {
+        if (seq !== shiftResolveSeqRef.current) return;
+        setShiftInfo(res);
+        onResolved?.();
+      })
+      .catch((err) => {
+        if (seq !== shiftResolveSeqRef.current) return;
+        toast.error(`Không đổi được ngày/ca: ${(err as Error).message}`);
+      })
+      .finally(() => {
+        if (seq === shiftResolveSeqRef.current) setShiftResolving(false);
+      });
+  };
+
+  // Hiện tên người lập của phiếu đang mở (null = tên đã ghi nhớ trên máy), không ghi đè tên đã nhớ
+  const showReporterName = (name: string | null) => {
+    setReporterName(
+      name ?? localStorage.getItem(`${REPORTER_STORAGE_PREFIX}${selectedWorkshopCode}`) ?? '',
+    );
+  };
 
   const loadWorkshopsAndProducts = async () => {
     const [wsList, prodList] = await Promise.all([
@@ -110,9 +142,11 @@ export const WorkshopPortalPage: React.FC<Props> = ({
 
   useEffect(() => {
     if (!selectedWorkshopCode || editingTarget) return;
-    setReporterName(
-      localStorage.getItem(`${REPORTER_STORAGE_PREFIX}${selectedWorkshopCode}`) || '',
-    );
+    showReporterName(null);
+    if (skipDefaultShiftRef.current) {
+      skipDefaultShiftRef.current = false;
+      return;
+    }
     const qs = new URLSearchParams({ workshop_code: selectedWorkshopCode });
     const useInitialCtx =
       Boolean(initialContext?.reportDate && initialContext?.shiftCode) &&
@@ -122,14 +156,11 @@ export const WorkshopPortalPage: React.FC<Props> = ({
       qs.set('report_date', initialContext.reportDate);
       qs.set('shift_code', initialContext.shiftCode);
     }
-    apiFetch<ResolvedShift>(`/api/catalog/shifts/resolve?${qs.toString()}`)
-      .then((res) => {
-        setShiftInfo(res);
-        if (useInitialCtx) {
-          onClearInitialContext?.();
-        }
-      })
-      .catch(console.error);
+    resolveShift(qs, () => {
+      if (useInitialCtx) {
+        onClearInitialContext?.();
+      }
+    });
   }, [selectedWorkshopCode, Boolean(editingTarget)]);
 
   useEffect(() => {
@@ -144,9 +175,16 @@ export const WorkshopPortalPage: React.FC<Props> = ({
       report_date: reportDate,
       shift_code: shiftCode,
     });
-    apiFetch<ResolvedShift>(`/api/catalog/shifts/resolve?${qs.toString()}`)
-      .then(setShiftInfo)
-      .catch(console.error);
+    resolveShift(qs);
+  };
+
+  const handleUserShiftChange = (reportDate: string, shiftCode: string) => {
+    if (!reportDate || !shiftCode) return;
+    if (editingTarget && onClearEditingTarget) {
+      skipDefaultShiftRef.current = true;
+      onClearEditingTarget();
+    }
+    changeShiftContext(reportDate, shiftCode);
   };
 
   const handleReporterChange = (val: string) => {
@@ -218,7 +256,7 @@ export const WorkshopPortalPage: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={onOpenReportBook}
-                className="h-8 px-3 rounded-lg bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] font-medium text-[#344054] flex items-center gap-1.5 transition"
+                className="min-h-[44px] sm:min-h-0 sm:h-8 px-3 rounded-lg bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] font-medium text-[#344054] flex items-center gap-1.5 transition"
               >
                 <BookOpen className="w-3.5 h-3.5 text-[#667085]" />
                 Quay lại Sổ báo cáo
@@ -228,7 +266,7 @@ export const WorkshopPortalPage: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={onClearEditingTarget}
-                className="h-8 px-3 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold transition"
+                className="min-h-[44px] sm:min-h-0 sm:h-8 px-3 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold transition"
               >
                 + Soạn theo Ca hiện tại
               </button>
@@ -239,12 +277,12 @@ export const WorkshopPortalPage: React.FC<Props> = ({
 
       {/* HÀNG 1: TIÊU ĐỀ TRANG & CỤM NÚT THAO TÁC CHUẨN XBUDDY */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <h1 className="text-[22px] leading-7 font-bold tracking-[-0.015em] text-[#101828]">
+        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+          <h1 className="text-[20px] sm:text-[22px] leading-7 font-bold tracking-[-0.015em] text-[#101828] whitespace-normal break-words">
             Báo cáo Ca sản xuất
           </h1>
           {isFixedWorkshopAccount && session.user.workshop_unit?.name && (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-[#F2F4F7] text-[#344054] border border-[#EAECF0]">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-[#F2F4F7] text-[#344054] border border-[#EAECF0] whitespace-normal break-words">
               <Factory className="w-3.5 h-3.5 text-[#667085] shrink-0" />
               {session.user.workshop_unit.name}
             </span>
@@ -252,12 +290,12 @@ export const WorkshopPortalPage: React.FC<Props> = ({
           <div ref={setHeaderBadgeEl} className="flex flex-wrap items-center gap-2" />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="w-full sm:w-auto flex flex-wrap items-center gap-2">
           {onOpenReportBook && (
             <button
               type="button"
               onClick={onOpenReportBook}
-              className="h-9 flex items-center gap-1.5 bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-[#344054] px-3 rounded-lg text-[13px] font-medium transition"
+              className="min-h-[44px] sm:min-h-0 sm:h-9 flex items-center gap-1.5 bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-[#344054] px-3 rounded-lg text-[13px] font-medium transition"
             >
               <BookOpen className="w-3.5 h-3.5 text-[#667085]" />
               <span>Sổ báo cáo</span>
@@ -284,7 +322,7 @@ export const WorkshopPortalPage: React.FC<Props> = ({
                   onClearEditingTarget?.();
                   setSelectedWorkshopCode(e.target.value);
                 }}
-                className="h-9 w-full bg-white border border-[#D0D5DD] rounded-lg px-3 text-[13px] font-medium text-[#101828] focus:outline-none focus:border-[#4F46E5] disabled:bg-[#F9FAFB] disabled:text-[#475467] disabled:cursor-default"
+                className="min-h-[44px] sm:min-h-0 sm:h-9 w-full bg-white border border-[#D0D5DD] rounded-lg px-3 text-[13px] font-medium text-[#101828] focus:outline-none focus:border-[#4F46E5] disabled:bg-[#F9FAFB] disabled:text-[#475467] disabled:cursor-default"
               >
                 {workshops.map((ws) => (
                   <option key={ws.id} value={ws.code}>
@@ -307,10 +345,9 @@ export const WorkshopPortalPage: React.FC<Props> = ({
                   disabled={isViewOnly}
                   value={shiftInfo.report_date}
                   onChange={(e) => {
-                    onClearEditingTarget?.();
-                    changeShiftContext(e.target.value, shiftInfo.shift_code);
+                    handleUserShiftChange(e.target.value, shiftInfo.shift_code);
                   }}
-                  className="h-9 w-full min-[420px]:w-[148px] sm:w-[150px] shrink-0 bg-white border border-[#D0D5DD] rounded-lg px-2.5 text-[13px] text-[#101828] focus:outline-none focus:border-[#4F46E5] disabled:bg-[#F9FAFB] disabled:text-[#475467] disabled:cursor-default"
+                  className="min-h-[44px] sm:min-h-0 sm:h-9 w-full min-[420px]:w-[148px] sm:w-[150px] shrink-0 bg-white border border-[#D0D5DD] rounded-lg px-2.5 text-[13px] text-[#101828] focus:outline-none focus:border-[#4F46E5] disabled:bg-[#F9FAFB] disabled:text-[#475467] disabled:cursor-default"
                 />
                 <select
                   aria-label="Chọn ca sản xuất"
@@ -318,10 +355,9 @@ export const WorkshopPortalPage: React.FC<Props> = ({
                   disabled={isViewOnly}
                   value={shiftInfo.shift_code}
                   onChange={(e) => {
-                    onClearEditingTarget?.();
-                    changeShiftContext(shiftInfo.report_date, e.target.value);
+                    handleUserShiftChange(shiftInfo.report_date, e.target.value);
                   }}
-                  className="h-9 min-w-0 flex-1 bg-white border border-[#D0D5DD] rounded-lg px-2.5 text-[13px] text-[#101828] focus:outline-none focus:border-[#4F46E5] disabled:bg-[#F9FAFB] disabled:text-[#475467] disabled:cursor-default"
+                  className="min-h-[44px] sm:min-h-0 sm:h-9 w-full min-[420px]:w-auto min-[420px]:flex-1 min-w-0 bg-white border border-[#D0D5DD] rounded-lg px-2.5 text-[13px] text-[#101828] focus:outline-none focus:border-[#4F46E5] disabled:bg-[#F9FAFB] disabled:text-[#475467] disabled:cursor-default"
                 >
                   {!shiftOptions.some((s) => s.code === shiftInfo.shift_code) && (
                     <option value={shiftInfo.shift_code}>{shiftInfo.shift_name}</option>
@@ -334,9 +370,9 @@ export const WorkshopPortalPage: React.FC<Props> = ({
                 </select>
               </div>
             ) : (
-              <div className="h-9 px-3 rounded-lg border border-[#EAECF0] bg-[#F9FAFB] flex items-center gap-2 text-[13px] text-[#344054]">
+              <div className="min-h-[44px] sm:min-h-0 sm:h-9 px-3 py-2 sm:py-0 rounded-lg border border-[#EAECF0] bg-[#F9FAFB] flex items-center gap-2 text-[13px] text-[#344054]">
                 <Clock className="w-3.5 h-3.5 text-[#667085] shrink-0" />
-                <span className="truncate">Đang xác định ca trực...</span>
+                <span className="whitespace-normal break-words leading-snug">Đang xác định ca trực...</span>
               </div>
             )}
           </div>
@@ -353,7 +389,7 @@ export const WorkshopPortalPage: React.FC<Props> = ({
                 placeholder="Nhập họ tên người lập..."
                 value={reporterName}
                 onChange={(e) => handleReporterChange(e.target.value)}
-                className="h-9 w-full bg-white border border-[#D0D5DD] rounded-lg pl-8 pr-3 text-[13px] text-[#101828] focus:outline-none focus:border-[#4F46E5] disabled:bg-[#F9FAFB] disabled:text-[#475467] disabled:cursor-default"
+                className="min-h-[44px] sm:min-h-0 sm:h-9 w-full bg-white border border-[#D0D5DD] rounded-lg pl-8 pr-3 text-[13px] text-[#101828] focus:outline-none focus:border-[#4F46E5] disabled:bg-[#F9FAFB] disabled:text-[#475467] disabled:cursor-default"
               />
             </div>
           </div>
@@ -369,7 +405,7 @@ export const WorkshopPortalPage: React.FC<Props> = ({
           <button
             type="button"
             onClick={() => setProposeSuccess(null)}
-            className="underline font-semibold"
+            className="vico-hit underline font-semibold"
           >
             Đóng
           </button>
@@ -390,7 +426,7 @@ export const WorkshopPortalPage: React.FC<Props> = ({
               value={propName}
               onChange={(e) => setPropName(e.target.value)}
               placeholder="VD: Ishizue 500-1200"
-              className="h-9 w-full bg-white border border-[#D0D5DD] rounded-lg px-3 text-[13px] text-[#101828] focus:outline-none focus:border-[#4F46E5]"
+              className="min-h-[44px] sm:min-h-0 sm:h-9 w-full bg-white border border-[#D0D5DD] rounded-lg px-3 text-[13px] text-[#101828] focus:outline-none focus:border-[#4F46E5]"
             />
           </div>
           <div className="md:col-span-3">
@@ -401,7 +437,7 @@ export const WorkshopPortalPage: React.FC<Props> = ({
               value={propSteel}
               onChange={(e) => setPropSteel(e.target.value)}
               placeholder="VD: SCW480"
-              className="h-9 w-full bg-white border border-[#D0D5DD] rounded-lg px-3 text-[13px] text-[#101828] focus:outline-none focus:border-[#4F46E5]"
+              className="min-h-[44px] sm:min-h-0 sm:h-9 w-full bg-white border border-[#D0D5DD] rounded-lg px-3 text-[13px] text-[#101828] focus:outline-none focus:border-[#4F46E5]"
             />
           </div>
           <div className="md:col-span-3">
@@ -412,13 +448,13 @@ export const WorkshopPortalPage: React.FC<Props> = ({
               value={propNote}
               onChange={(e) => setPropNote(e.target.value)}
               placeholder="Khách hàng / số lượng lô đầu..."
-              className="h-9 w-full bg-white border border-[#D0D5DD] rounded-lg px-3 text-[13px] text-[#101828] focus:outline-none focus:border-[#4F46E5]"
+              className="min-h-[44px] sm:min-h-0 sm:h-9 w-full bg-white border border-[#D0D5DD] rounded-lg px-3 text-[13px] text-[#101828] focus:outline-none focus:border-[#4F46E5]"
             />
           </div>
           <div className="md:col-span-2 flex items-center gap-2">
             <button
               type="submit"
-              className="h-9 flex-1 bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold px-3.5 rounded-lg flex items-center justify-center gap-1.5 shadow-2xs transition"
+              className="min-h-[44px] sm:min-h-0 sm:h-9 flex-1 bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold px-3.5 rounded-lg flex items-center justify-center gap-1.5 shadow-2xs transition"
             >
               <Send className="w-3.5 h-3.5" />
               Gửi đề xuất
@@ -426,7 +462,7 @@ export const WorkshopPortalPage: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => setShowProposeForm(false)}
-              className="h-9 w-9 inline-flex items-center justify-center text-[#667085] hover:text-[#101828] bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] rounded-lg"
+              className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:h-9 sm:w-9 inline-flex items-center justify-center text-[#667085] hover:text-[#101828] bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] rounded-lg"
               title="Đóng"
             >
               <X className="w-4 h-4" />
@@ -444,7 +480,8 @@ export const WorkshopPortalPage: React.FC<Props> = ({
           shiftOptions={shiftOptions}
           onShiftContextChange={changeShiftContext}
           reporterName={reporterName}
-          onReporterNameChange={handleReporterChange}
+          onReporterNameChange={showReporterName}
+          shiftResolving={shiftResolving}
           activeProducts={activeProducts}
           targetReportId={
             editingTarget?.formCode === 'BM.KTCN.04.02' ? editingTarget.reportId : null
@@ -466,7 +503,8 @@ export const WorkshopPortalPage: React.FC<Props> = ({
           shiftOptions={shiftOptions}
           onShiftContextChange={changeShiftContext}
           reporterName={reporterName}
-          onReporterNameChange={handleReporterChange}
+          onReporterNameChange={showReporterName}
+          shiftResolving={shiftResolving}
           activeProducts={activeProducts}
           targetReportId={
             editingTarget?.formCode === 'BM.KTCN.04.03' ? editingTarget.reportId : null

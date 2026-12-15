@@ -9,6 +9,7 @@ from typing import Any
 
 import docx
 import openpyxl
+from googleapiclient.errors import HttpError as GoogleHttpError
 from pptx import Presentation
 from pypdf import PdfReader
 from sqlalchemy import select
@@ -30,10 +31,13 @@ from app.services.ai_gateway_service import (
     resolve_active_embedding_model_tag,
 )
 from app.services.code_generator import strip_vietnamese_accents
-from app.services.drive_adapter import DriveAdapter, RAG_FORBIDDEN_SUBFOLDERS
+from app.services.drive_adapter import (
+    is_confidential_name,
+    RAG_FORBIDDEN_SUBFOLDERS,
+    DriveAdapter,
+    drive_access_denied_reason,
+)
 from app.services.embedding_service import compute_text_embedding_with_model
-
-FORBIDDEN_FILENAME_KEYWORDS = ("hợp đồng", "hop dong", "hop_dong", "báo giá", "bao_gia")
 
 # Thứ tự ưu tiên nguồn khi mâu thuẫn (Mục 5 — CHIEN_LUOC_KHO_TRI_THUC_KNOWLEDGE_BASE_VICO_QMS.md)
 SOURCE_AUTHORITY_MAP: dict[str, tuple[int, float, str]] = {
@@ -63,9 +67,7 @@ def resolve_authority_info(
 
 
 def _assert_not_confidential_contract(filename: str) -> None:
-    lower_plain = strip_vietnamese_accents((filename or "").lower())
-    lower_raw = (filename or "").lower()
-    if any(k in lower_raw or k in lower_plain for k in FORBIDDEN_FILENAME_KEYWORDS):
+    if is_confidential_name(filename):
         raise ValueError(
             "Từ chối nạp tài liệu: Quy luật an toàn số 6 cấm tuyệt đối đưa Hợp đồng / Báo giá thương mại vào Kho Tri Thức."
         )
@@ -424,6 +426,9 @@ def sync_drive_hdcn_to_kb(
     """
     Quét thư mục con được phép ('HDCN' & 'Báo cáo chất lượng') trên Drive,
     TUYỆT ĐỐI BỎ QUA 'Hợp đồng' & 'Ảnh lỗi' (Quy luật 6).
+
+    Thư mục/tệp không truy cập được (404/403) chỉ bị bỏ qua và liệt kê trong kết quả,
+    không làm dừng việc đồng bộ các sản phẩm còn lại.
     """
     stmt = select(Product)
     if product_id is not None:
@@ -433,11 +438,27 @@ def sync_drive_hdcn_to_kb(
     synced_files = 0
     needs_review_count = 0
     skipped_confidential_checks = 0
+    skipped_folders: list[dict[str, Any]] = []
+    skipped_files: list[dict[str, Any]] = []
 
     for prod in products:
         if not prod.drive_folder_ref:
             continue
-        allowed_files = drive_adapter.list_rag_allowed_files(prod.drive_folder_ref)
+        try:
+            allowed_files = drive_adapter.list_rag_allowed_files(prod.drive_folder_ref)
+        except GoogleHttpError as exc:
+            reason = drive_access_denied_reason(exc)
+            if reason is None:
+                raise
+            skipped_folders.append(
+                {
+                    "product_id": prod.id,
+                    "product_code": prod.code,
+                    "product_name": prod.name,
+                    "reason": reason,
+                }
+            )
+            continue
         for f_item in allowed_files:
             if (
                 f_item.subfolder in RAG_FORBIDDEN_SUBFOLDERS
@@ -446,7 +467,20 @@ def sync_drive_hdcn_to_kb(
                 skipped_confidential_checks += 1
                 continue
 
-            raw_bytes = drive_adapter.read_photo_bytes(f_item.file_ref)
+            try:
+                raw_bytes = drive_adapter.read_photo_bytes(f_item.file_ref)
+            except GoogleHttpError as exc:
+                reason = drive_access_denied_reason(exc)
+                if reason is None:
+                    raise
+                skipped_files.append(
+                    {
+                        "product_code": prod.code,
+                        "filename": f_item.name,
+                        "reason": reason,
+                    }
+                )
+                continue
             extracted_txt, sync_st = extract_text_universal(
                 db,
                 filename=f_item.name,
@@ -512,6 +546,10 @@ def sync_drive_hdcn_to_kb(
         "synced_files": synced_files,
         "needs_review_count": needs_review_count,
         "hop_dong_blocked": True,
+        "skipped_folders_count": len(skipped_folders),
+        "skipped_folders": skipped_folders,
+        "skipped_files_count": len(skipped_files),
+        "skipped_files": skipped_files,
     }
 
 

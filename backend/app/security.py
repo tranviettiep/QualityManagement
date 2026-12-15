@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 import hashlib
 import hmac
 import secrets
-from typing import Annotated
+from typing import Annotated, Any
 
 import jwt
 from fastapi import Depends, HTTPException, status
@@ -156,7 +156,7 @@ PERMISSION_DEFINITIONS: list[dict[str, object]] = [
     {
         "key": "piecework.approve_tech_director",
         "module": "Lương phát sinh (Lỗi/Hủy)",
-        "label": "Giám đốc Kỹ thuật phê duyệt cuối phiếu bổ sung lương khoán",
+        "label": "GĐKT (hoặc BGĐ duyệt thay) phê duyệt cuối phiếu bổ sung lương khoán",
         "defaults": {
             "PHAN_XUONG": False,
             "PHONG_KSCL": False,
@@ -164,7 +164,7 @@ PERMISSION_DEFINITIONS: list[dict[str, object]] = [
             "KY_SU_NCCN": False,
             "GIAM_DOC_KY_THUAT": True,
             "BAN_GIAM_DOC": True,
-            "ADMIN": True,
+            "ADMIN": False,
         },
     },
     {
@@ -243,6 +243,20 @@ PERMISSION_DEFINITIONS: list[dict[str, object]] = [
         "label": "Xem Bảng tổng hợp lỗi, Chương trình họp & Hồ sơ KPH",
         "defaults": {
             "PHAN_XUONG": True,
+            "PHONG_KSCL": True,
+            "QT_DU_LIEU_NCCN": True,
+            "KY_SU_NCCN": True,
+            "GIAM_DOC_KY_THUAT": True,
+            "BAN_GIAM_DOC": True,
+            "ADMIN": True,
+        },
+    },
+    {
+        "key": "tech_meeting.view_complaints",
+        "module": "Họp Công nghệ",
+        "label": "Xem Khiếu nại khách hàng, tên khách hàng trên Hồ sơ KPH & bản tóm tắt KPH cho AI",
+        "defaults": {
+            "PHAN_XUONG": False,
             "PHONG_KSCL": True,
             "QT_DU_LIEU_NCCN": True,
             "KY_SU_NCCN": True,
@@ -336,9 +350,23 @@ PERMISSION_DEFINITIONS: list[dict[str, object]] = [
         },
     },
     {
+        "key": "product_dossier.edit",
+        "module": "Hồ sơ Kỹ thuật SP",
+        "label": "Tải ảnh hiện trường & đồng bộ Drive trong Hồ sơ Kỹ thuật SP",
+        "defaults": {
+            "PHAN_XUONG": False,
+            "PHONG_KSCL": False,
+            "QT_DU_LIEU_NCCN": True,
+            "KY_SU_NCCN": True,
+            "GIAM_DOC_KY_THUAT": True,
+            "BAN_GIAM_DOC": False,
+            "ADMIN": True,
+        },
+    },
+    {
         "key": "dashboard.view_all_workshops",
         "module": "Dashboard Chủ tịch",
-        "label": "Xem Dashboard % Hỏng & % Xử lý toàn công ty (Tắt = chỉ xem xưởng mình)",
+        "label": "Xem Dashboard % Hỏng & % Xử lý toàn công ty (Tắt = không vào được Dashboard)",
         "defaults": {
             "PHAN_XUONG": False,
             "PHONG_KSCL": True,
@@ -396,12 +424,31 @@ PERMISSION_DEFINITIONS: list[dict[str, object]] = [
 ALL_ROLE_CODES = {r["code"] for r in ROLE_DEFINITIONS}
 ALL_PERMISSION_KEYS = {str(p["key"]) for p in PERMISSION_DEFINITIONS}
 
+# Quyền thao tác chỉ có hiệu lực khi còn ít nhất một quyền xem tương ứng: tắt quyền xem là chặn luôn cả ghi.
+PERMISSION_PREREQUISITES: dict[str, tuple[str, ...]] = {
+    "reports.create_edit_own_24h": ("reports.view_own", "reports.view_all"),
+    "reports.unlock_override_24h": ("reports.view_own", "reports.view_all"),
+    "piecework.create_edit_own": ("piecework.view",),
+    "piecework.verify_kscl": ("piecework.view",),
+    "piecework.approve_tech_director": ("piecework.view",),
+    "catalog.manage": ("catalog.view",),
+    "kb.curate": ("catalog.view",),
+    "tech_meeting.view_complaints": ("tech_meeting.view",),
+    "tech_meeting.manage": ("tech_meeting.view",),
+    "tech_meeting.approve_lesson": ("tech_meeting.view",),
+    "kaizen.manage": ("kaizen.view",),
+    "kaizen.approve": ("kaizen.view",),
+    "product_dossier.edit": ("ai_chat.access",),
+    "lfc_ops.operate": ("lfc_ops.view",),
+}
+
 bearer_scheme = HTTPBearer(auto_error=False)
 
 PASSWORD_HASH_SCHEME = "pbkdf2_sha256"
 PASSWORD_HASH_ITERATIONS = 600_000
 MIN_PASSWORD_LENGTH = 6
 MAX_PASSWORD_LENGTH = 128
+MAX_SESSION_DAYS = 30
 
 
 def validate_password_strength(raw_password: str) -> str:
@@ -455,19 +502,32 @@ def verify_password(password: str, stored_hash: str | None) -> bool:
     return hmac.compare_digest(candidate_dk, expected_dk)
 
 
-def create_access_token(user: User, expires_hours: int = 24 * 7) -> str:
+def _password_version(user: User) -> int:
+    """Đổi theo mỗi lần đổi/đặt lại mật khẩu, nên token cấp trước đó hết hiệu lực ngay."""
+    if user.password_updated_at is None:
+        return 0
+    return int(user.password_updated_at.timestamp() * 1_000_000)
+
+
+def create_access_token(
+    user: User, expires_hours: int = 24 * 7, signed_in_at: int | None = None
+) -> str:
+    """signed_in_at: thời điểm đăng nhập gốc, giữ nguyên khi gia hạn để phiên không kéo dài vô hạn."""
     now = datetime.now(UTC)
     payload = {
         "sub": str(user.id),
         "email": user.email,
         "role": user.role_code,
+        "pv": _password_version(user),
+        "signed_in_at": signed_in_at or int(now.timestamp()),
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(hours=expires_hours)).timestamp()),
     }
     return jwt.encode(payload, settings.app_secret_key, algorithm="HS256")
 
 
-def get_permissions_for_role(db: Session, role_code: str) -> dict[str, bool]:
+def get_role_matrix(db: Session, role_code: str) -> dict[str, bool]:
+    """Đúng các ô đã bật/tắt trong ma trận (dùng cho màn hình Phân quyền)."""
     rows = db.scalars(
         select(RolePermission).where(RolePermission.role_code == role_code)
     ).all()
@@ -479,19 +539,32 @@ def get_permissions_for_role(db: Session, role_code: str) -> dict[str, bool]:
     return perm_map
 
 
-def get_current_user(
+def _is_effective(matrix: dict[str, bool], permission_key: str) -> bool:
+    if not matrix.get(permission_key):
+        return False
+    needed = PERMISSION_PREREQUISITES.get(permission_key)
+    return needed is None or any(matrix.get(k) for k in needed)
+
+
+def get_permissions_for_role(db: Session, role_code: str) -> dict[str, bool]:
+    """Quyền thực tế sau khi áp quyền xem bắt buộc đi kèm."""
+    matrix = get_role_matrix(db, role_code)
+    return {key: _is_effective(matrix, key) for key in matrix}
+
+
+def get_session_user(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
     db: Annotated[Session, Depends(get_db)],
 ) -> User:
+    """Người đang đăng nhập, kể cả khi còn nợ việc đổi mật khẩu bắt buộc."""
     if credentials is None or not credentials.credentials:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Chưa đăng nhập hoặc thiếu Bearer token.",
         )
 
-    token = credentials.credentials
     try:
-        payload = jwt.decode(token, settings.app_secret_key, algorithms=["HS256"])
+        payload = decode_access_token(credentials.credentials)
         user_id = int(payload["sub"])
     except Exception as exc:
         raise HTTPException(
@@ -509,19 +582,55 @@ def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Tài khoản không tồn tại hoặc đã bị khóa.",
         )
+    if payload.get("pv") != _password_version(user):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Mật khẩu đã thay đổi hoặc phiên đã cũ. Vui lòng đăng nhập lại.",
+        )
     return user
+
+
+def decode_access_token(token: str) -> dict[str, Any]:
+    payload = jwt.decode(token, settings.app_secret_key, algorithms=["HS256"])
+    signed_in_at = int(payload.get("signed_in_at") or 0)
+    if datetime.now(UTC).timestamp() - signed_in_at > MAX_SESSION_DAYS * 86400:
+        raise ValueError("Phiên đã vượt thời hạn tối đa.")
+    return payload
+
+
+def get_current_user(user: Annotated[User, Depends(get_session_user)]) -> User:
+    if user.must_change_password:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Bạn cần đổi mật khẩu trước khi tiếp tục sử dụng hệ thống.",
+        )
+    return user
+
+
+def get_optional_user(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
+    db: Annotated[Session, Depends(get_db)],
+) -> User | None:
+    """Dùng cho trang công khai: có phiên hợp lệ thì trả người dùng, không thì coi như khách."""
+    try:
+        return get_current_user(get_session_user(credentials, db))
+    except HTTPException:
+        return None
 
 
 def has_permission(db: Session, user: User, permission_key: str) -> bool:
     if user.role_code == "ADMIN" and permission_key == "system_settings.manage_rbac":
         return True
-    row = db.scalar(
-        select(RolePermission).where(
-            RolePermission.role_code == user.role_code,
-            RolePermission.permission_key == permission_key,
-        )
+    keys = (permission_key, *PERMISSION_PREREQUISITES.get(permission_key, ()))
+    matrix = dict(
+        db.execute(
+            select(RolePermission.permission_key, RolePermission.is_allowed).where(
+                RolePermission.role_code == user.role_code,
+                RolePermission.permission_key.in_(keys),
+            )
+        ).all()
     )
-    return bool(row and row.is_allowed)
+    return _is_effective(matrix, permission_key)
 
 
 def require_permission(permission_key: str):

@@ -8,11 +8,13 @@ from googleapiclient.errors import HttpError as GoogleHttpError
 
 from app.config import settings
 from app.database import SessionLocal
+from app.errors import DRIVE_TOKEN_EXPIRED, GuidedHTTPException
 from app.routers import (
     ai_chat,
     auth,
     catalog,
     drive,
+    guide,
     kb_and_kaizen,
     lfc_ops,
     materials,
@@ -37,7 +39,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="VICO QMS API",
-    version="2.0.0",
+    version="2.2.0",
     description="Hệ thống Quản lý Chất lượng & Công nghệ Đúc — Công ty TNHH Thắng Lợi (VICO)",
     lifespan=lifespan,
 )
@@ -64,6 +66,16 @@ app.include_router(piecework.router)
 app.include_router(tech_meeting.router)
 app.include_router(kb_and_kaizen.router)
 app.include_router(ai_chat.router)
+app.include_router(guide.router)
+
+
+@app.exception_handler(GuidedHTTPException)
+async def handle_guided_error(
+    _request: Request, exc: GuidedHTTPException
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=exc.status_code, content={"detail": exc.detail, "code": exc.code}
+    )
 
 
 @app.exception_handler(GoogleAuthError)
@@ -76,7 +88,8 @@ async def handle_google_auth_error(
             "detail": (
                 "Token Google Drive đã hết hạn hoặc bị thu hồi (invalid_grant). "
                 "Vui lòng cấp lại tệp drive_sandbox/google_oauth_token.json rồi thử lại."
-            )
+            ),
+            "code": DRIVE_TOKEN_EXPIRED,
         },
     )
 

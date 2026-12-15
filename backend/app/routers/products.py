@@ -37,6 +37,7 @@ from app.schemas import (
     ProductUpdate,
 )
 from app.security import get_current_user, require_permission
+from app.services.drive_adapter import is_confidential_name
 from app.services.audit import record_audit_log
 from app.services.code_generator import (
     generate_accompanying_doc_codes,
@@ -300,6 +301,8 @@ def create_product(
             detail=f"Mã sản phẩm '{p_code}' đã tồn tại trong danh mục chuẩn.",
         )
 
+    if is_confidential_name(payload.existing_drive_folder_ref or ""):
+        raise HTTPException(status_code=400, detail="Không được phép gắn thư mục Hợp đồng / Báo giá bảo mật.")
     folder_ref = payload.existing_drive_folder_ref
     subfolders_json = None
     manual_raw = (payload.manual_drive_folder_url or "").strip()
@@ -716,6 +719,8 @@ def approve_proposed_product(
         raise HTTPException(status_code=404, detail="Không tìm thấy đề xuất sản phẩm.")
     if prod.approval_status != "PENDING_APPROVAL":
         raise HTTPException(status_code=400, detail="Sản phẩm này không ở trạng thái chờ duyệt.")
+    if not payload.steel_grade.strip():
+        raise HTTPException(status_code=400, detail="Vui lòng nhập Mác thép trước khi duyệt sản phẩm.")
 
     grp = db.get(ProductGroup, payload.product_group_id)
     cust = db.get(Customer, payload.customer_id)

@@ -37,7 +37,12 @@ from app.schemas import (
 from app.security import get_current_user, has_permission, require_permission
 from app.services.audit import record_audit_log
 from app.services.bm0403_service import calc_pct, compute_report_summary_stats
-from app.services.drive_adapter import DriveAdapter, get_drive_adapter
+from app.services.db_locks import (
+    LOCK_CUSTOMER_COMPLAINT_CODE,
+    LOCK_DEFECT_TICKET_CODE,
+    lock_code_sequence,
+)
+from app.services.drive_adapter import DriveAdapter, extract_google_drive_id, get_drive_adapter
 from app.services.embedding_service import compute_text_embedding_with_model
 from app.services.kb_service import create_lesson_card_entry
 from app.services.pdf_exporter import render_closed_ticket_summary_pdf
@@ -69,10 +74,51 @@ def _load_ticket(db: Session, ticket_id: int) -> DefectTicket:
     return t
 
 
+def _can_view_customer_data(db: Session, viewer: User) -> bool:
+    return has_permission(db, viewer, "tech_meeting.view_complaints")
+
+
+def _tickets_for_viewer(
+    db: Session, viewer: User, tickets: list[DefectTicket]
+) -> list[DefectTicketOut]:
+    """Hồ sơ KPH xem chung toàn nhà máy; ẩn thông tin khách hàng với người không có quyền."""
+    show_customer = _can_view_customer_data(db, viewer)
+    result: list[DefectTicketOut] = []
+    for ticket in tickets:
+        out = DefectTicketOut.model_validate(ticket)
+        if not show_customer:
+            out.product.customer = None
+            # Đường dẫn PDF tổng kết nằm trong thư mục mang tên khách hàng
+            out.closed_report_drive_ref = None
+            out.product.customer_id = None
+            out.product.drive_folder_ref = None
+            out.product.drive_subfolders_json = None
+            if out.source_type == "CUSTOMER_COMPLAINT":
+                # Ghi chú nguồn của hồ sơ này là nguyên văn phản ánh của khách
+                out.source_note = None
+                out.batch_or_po_ref = None
+        result.append(out)
+    return result
+
+
+_CLOSING_STATUSES = ("PENDING_LESSON_APPROVAL", "CLOSED_EFFECTIVE", "CLOSED")
+
+
+def _ensure_ticket_not_locked(db: Session, actor: User, ticket: DefectTicket) -> None:
+    """Hồ sơ lãnh đạo đã duyệt đóng thì chỉ người có quyền duyệt mới sửa, xóa được."""
+    if ticket.status in ("CLOSED_EFFECTIVE", "CLOSED") and not has_permission(
+        db, actor, "tech_meeting.approve_lesson"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Hồ sơ {ticket.code} đã được duyệt đóng. Chỉ người có quyền duyệt bài học mới sửa hoặc xóa được.",
+        )
+
+
 # --- 1. Bảng Tổng Hợp Lỗi (Gom theo Sản phẩm + Loại lỗi, hỗ trợ bộ lọc) ---
 @router.get("/aggregation")
 def get_defect_aggregation_table(
-    _: Annotated[User, Depends(require_permission("tech_meeting.view"))],
+    viewer: Annotated[User, Depends(require_permission("tech_meeting.view"))],
     db: Annotated[Session, Depends(get_db)],
     days: int = Query(default=30, ge=1, le=3650),
     all_time: bool = Query(default=False),
@@ -82,6 +128,7 @@ def get_defect_aggregation_table(
     defect_type_id: int | None = None,
     workshop_unit_id: int | None = None,
 ) -> list[dict[str, Any]]:
+    show_customer = _can_view_customer_data(db, viewer)
     stmt = (
         select(ReportDefectRow)
         .join(ReportLine, ReportDefectRow.report_line_id == ReportLine.id)
@@ -162,7 +209,7 @@ def get_defect_aggregation_table(
                     "product_id": prod.id,
                     "product_code": prod.code,
                     "product_name": prod.name,
-                    "customer_name": prod.customer.name if prod.customer else "",
+                    "customer_name": prod.customer.name if (show_customer and prod.customer) else "",
                     "steel_grade": prod.steel_grade,
                     "defect_type_id": dt.id,
                     "defect_code": dt.code,
@@ -250,7 +297,7 @@ def get_defect_aggregation_table(
 # --- 2. Màn hình Chương trình Họp Công nghệ (Chiều hôm qua + Ca đêm Đúc 1 sáng nay) ---
 @router.get("/agenda")
 def get_afternoon_meeting_agenda(
-    _: Annotated[User, Depends(require_permission("tech_meeting.view"))],
+    viewer: Annotated[User, Depends(require_permission("tech_meeting.view"))],
     db: Annotated[Session, Depends(get_db)],
     meeting_date: date | None = None,
 ) -> dict[str, Any]:
@@ -262,6 +309,7 @@ def get_afternoon_meeting_agenda(
     """
     m_date = meeting_date or date.today()
     prev_date = m_date - timedelta(days=1)
+    can_view_all_reports = has_permission(db, viewer, "reports.view_all")
 
     eval_reports = list(
         db.scalars(
@@ -315,7 +363,12 @@ def get_afternoon_meeting_agenda(
                         "report_id": rep.id,
                         "report_date": rep.report_date.isoformat(),
                         "workshop_name": rep.workshop_unit.name if rep.workshop_unit else "",
-                        "album_share_token": rep.album_share_token,
+                        "album_share_token": (
+                            rep.album_share_token
+                            if can_view_all_reports
+                            or rep.workshop_unit_id == viewer.workshop_unit_id
+                            else None
+                        ),
                         "product_id": line.product_id,
                         "product_code": line.product.code if line.product else "",
                         "product_name": line.product.name if line.product else "",
@@ -389,7 +442,7 @@ def get_afternoon_meeting_agenda(
         "yesterday_date": prev_date.isoformat(),
         "yesterday_eval_defects": eval_items,
         "morning_duc1_anomalies": duc1_highlights,
-        "open_tickets": [DefectTicketOut.model_validate(t) for t in open_tickets],
+        "open_tickets": _tickets_for_viewer(db, viewer, open_tickets),
         "pending_hdcn_reissues": pending_hdcn,
     }
 
@@ -397,10 +450,10 @@ def get_afternoon_meeting_agenda(
 # --- 3. Vấn đề Công nghệ 3 Lớp & Phương án Phiên bản v1, v2... ---
 @router.get("/tickets", response_model=list[DefectTicketOut])
 def list_defect_tickets(
-    _: Annotated[User, Depends(require_permission("tech_meeting.view"))],
+    viewer: Annotated[User, Depends(require_permission("tech_meeting.view"))],
     db: Annotated[Session, Depends(get_db)],
     status_filter: str | None = None,
-) -> list[DefectTicket]:
+) -> list[DefectTicketOut]:
     stmt = (
         select(DefectTicket)
         .options(*_ticket_query_options())
@@ -408,16 +461,16 @@ def list_defect_tickets(
     )
     if status_filter:
         stmt = stmt.where(DefectTicket.status == status_filter)
-    return list(db.scalars(stmt).all())
+    return _tickets_for_viewer(db, viewer, list(db.scalars(stmt).all()))
 
 
 @router.get("/tickets/{ticket_id}", response_model=DefectTicketOut)
 def get_defect_ticket(
     ticket_id: int,
-    _: Annotated[User, Depends(require_permission("tech_meeting.view"))],
+    viewer: Annotated[User, Depends(require_permission("tech_meeting.view"))],
     db: Annotated[Session, Depends(get_db)],
-) -> DefectTicket:
-    return _load_ticket(db, ticket_id)
+) -> DefectTicketOut:
+    return _tickets_for_viewer(db, viewer, [_load_ticket(db, ticket_id)])[0]
 
 
 @router.post(
@@ -428,9 +481,12 @@ def open_or_get_defect_ticket(
     actor: Annotated[User, Depends(require_permission("tech_meeting.manage"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> DefectTicket:
+    # Khóa trước khi kiểm tra hồ sơ đã có & sinh mã: 2 người bấm cùng lúc không bị trùng mã KPH
+    lock_code_sequence(db, LOCK_DEFECT_TICKET_CODE)
+
     complaint: CustomerComplaint | None = None
     if payload.complaint_id is not None:
-        complaint = db.get(CustomerComplaint, payload.complaint_id)
+        complaint = db.get(CustomerComplaint, payload.complaint_id, populate_existing=True)
         if complaint is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy phiếu Khiếu nại khách hàng.")
         if complaint.ticket_id is not None and not payload.force_new:
@@ -590,6 +646,7 @@ def delete_defect_ticket(
     db: Annotated[Session, Depends(get_db)],
 ) -> dict[str, Any]:
     ticket = _load_ticket(db, ticket_id)
+    _ensure_ticket_not_locked(db, actor, ticket)
     code = ticket.code
 
     for mr in list(
@@ -671,7 +728,7 @@ def _load_complaint(db: Session, complaint_id: int) -> CustomerComplaint:
 
 @router.get("/complaints", response_model=list[CustomerComplaintOut])
 def list_customer_complaints(
-    _: Annotated[User, Depends(require_permission("tech_meeting.view"))],
+    _: Annotated[User, Depends(require_permission("tech_meeting.view_complaints"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> list[CustomerComplaintOut]:
     items = list(
@@ -684,6 +741,23 @@ def list_customer_complaints(
     return [_serialize_complaint(c) for c in items]
 
 
+def _clean_feedback_content(raw: str) -> str:
+    content = raw.strip()
+    if not content:
+        raise HTTPException(
+            status_code=400, detail="Vui lòng nhập Nội dung phản ánh của khách hàng."
+        )
+    return content
+
+
+def _ensure_complaints_view_access(db: Session, actor: User) -> None:
+    if not has_permission(db, actor, "tech_meeting.view_complaints"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Tài khoản không có quyền xem hoặc thao tác Khiếu nại khách hàng.",
+        )
+
+
 @router.post(
     "/complaints",
     response_model=CustomerComplaintOut,
@@ -694,11 +768,14 @@ def create_customer_complaint(
     actor: Annotated[User, Depends(require_permission("tech_meeting.manage"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> CustomerComplaintOut:
+    _ensure_complaints_view_access(db, actor)
     prod = db.get(Product, payload.product_id)
     dt = db.get(DefectType, payload.defect_type_id)
     if prod is None or dt is None:
         raise HTTPException(status_code=404, detail="Sản phẩm hoặc Loại lỗi không tồn tại.")
+    feedback_content = _clean_feedback_content(payload.feedback_content)
 
+    lock_code_sequence(db, LOCK_CUSTOMER_COMPLAINT_CODE)
     seq = (
         db.scalar(select(CustomerComplaint.id).order_by(CustomerComplaint.id.desc()).limit(1))
         or 0
@@ -715,7 +792,7 @@ def create_customer_complaint(
         product_id=prod.id,
         defect_type_id=dt.id,
         complaint_qty=payload.complaint_qty,
-        feedback_content=payload.feedback_content.strip(),
+        feedback_content=feedback_content,
         created_by=actor.email,
     )
     db.add(comp)
@@ -740,6 +817,7 @@ def update_customer_complaint(
     actor: Annotated[User, Depends(require_permission("tech_meeting.manage"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> CustomerComplaintOut:
+    _ensure_complaints_view_access(db, actor)
     comp = _load_complaint(db, complaint_id)
     if payload.received_date is not None:
         comp.received_date = payload.received_date
@@ -754,7 +832,7 @@ def update_customer_complaint(
     if "complaint_qty" in payload.model_fields_set:
         comp.complaint_qty = payload.complaint_qty
     if payload.feedback_content is not None:
-        comp.feedback_content = payload.feedback_content.strip()
+        comp.feedback_content = _clean_feedback_content(payload.feedback_content)
 
     record_audit_log(
         db,
@@ -774,6 +852,7 @@ def delete_customer_complaint(
     actor: Annotated[User, Depends(require_permission("tech_meeting.manage"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> dict[str, Any]:
+    _ensure_complaints_view_access(db, actor)
     comp = _load_complaint(db, complaint_id)
     code = comp.code
     record_audit_log(
@@ -795,6 +874,7 @@ def open_ticket_from_complaint(
     actor: Annotated[User, Depends(require_permission("tech_meeting.manage"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> DefectTicket:
+    _ensure_complaints_view_access(db, actor)
     comp = _load_complaint(db, complaint_id)
     if comp.ticket_id is not None:
         return _load_ticket(db, comp.ticket_id)
@@ -818,6 +898,12 @@ def update_defect_ticket_layers(
     db: Annotated[Session, Depends(get_db)],
 ) -> DefectTicket:
     ticket = _load_ticket(db, ticket_id)
+    _ensure_ticket_not_locked(db, actor, ticket)
+    if payload.status in _CLOSING_STATUSES and payload.status != ticket.status:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Không thể đóng Hồ sơ KPH bằng cách sửa trạng thái. Hãy lập Báo cáo tổng kết (Bước 5) rồi trình lãnh đạo duyệt bài học (Bước 6).",
+        )
     if payload.source_type is not None:
         ticket.source_type = payload.source_type
     if "workshop_unit_id" in payload.model_fields_set:
@@ -860,7 +946,7 @@ def update_defect_ticket_layers(
 @router.get("/tickets/{ticket_id}/ai-brief")
 def get_defect_ticket_ai_brief(
     ticket_id: int,
-    _: Annotated[User, Depends(require_permission("tech_meeting.view"))],
+    _: Annotated[User, Depends(require_permission("tech_meeting.view_complaints"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> dict[str, Any]:
     """
@@ -1025,6 +1111,7 @@ def save_defect_ticket_draft(
     (sau khi tham vấn AI trên máy local) để chuẩn bị đưa ra cuộc họp chốt.
     """
     ticket = _load_ticket(db, ticket_id)
+    _ensure_ticket_not_locked(db, actor, ticket)
     if payload.draft_defect_class is not None:
         ticket.draft_defect_class = payload.draft_defect_class.strip() or None
     if payload.draft_root_cause is not None:
@@ -1061,7 +1148,7 @@ def save_defect_ticket_draft(
 @router.get("/tickets/{ticket_id}/pdf")
 def export_defect_ticket_iso_pdf(
     ticket_id: int,
-    _: Annotated[User, Depends(require_permission("tech_meeting.view"))],
+    viewer: Annotated[User, Depends(require_permission("tech_meeting.view"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> Response:
     ticket = _load_ticket(db, ticket_id)
@@ -1080,6 +1167,7 @@ def export_defect_ticket_iso_pdf(
     )
     pdf_bytes = render_closed_ticket_summary_pdf(
         ticket,
+        show_customer=_can_view_customer_data(db, viewer),
         successful_fix_summary=ticket.successful_fix_summary or effective_rec,
         failed_fixes_summary=ticket.failed_fixes_summary
         or ("; ".join(failed_list) if failed_list else None),
@@ -1105,6 +1193,7 @@ def create_recommendation_version(
     khởi tạo Phiên bản HĐKP v1, v2... bất biến và chuyển sang theo dõi thực hiện.
     """
     ticket = _load_ticket(db, ticket_id)
+    _ensure_ticket_not_locked(db, actor, ticket)
     if payload.metallurgical_defect_class is not None and payload.metallurgical_defect_class.strip():
         ticket.metallurgical_defect_class = payload.metallurgical_defect_class.strip()
     elif not ticket.metallurgical_defect_class and ticket.draft_defect_class:
@@ -1214,6 +1303,7 @@ def update_recommendation_result(
     rec = db.get(RecommendationVersion, rec_id)
     if rec is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy phiên bản phương án.")
+    _ensure_ticket_not_locked(db, actor, _load_ticket(db, rec.ticket_id))
     rec.effectiveness_status = payload.effectiveness_status
     if payload.mark_hdcn_reissued:
         rec.hdcn_reissued_at = datetime.now(UTC)
@@ -1252,7 +1342,11 @@ def update_recommendation_result(
 
 
 def _ensure_product_drive_folder(prod: Product, drive_adapter: DriveAdapter, db: Session) -> str:
-    if not prod.drive_folder_ref:
+    needs_tree = not prod.drive_folder_ref or (
+        drive_adapter.backend_name == "google_drive"
+        and not extract_google_drive_id(prod.drive_folder_ref)
+    )
+    if needs_tree:
         cust_folder = (
             prod.customer.drive_folder_name
             if prod.customer and prod.customer.drive_folder_name
@@ -1283,6 +1377,16 @@ def close_defect_ticket_and_publish_kb_pdf(
     Thẻ bài học chỉ được đưa chính thức vào tìm kiếm Kho Tri Thức sau Bước 4b (Phê duyệt).
     """
     ticket = _load_ticket(db, ticket_id)
+    if ticket.status in ("PENDING_LESSON_APPROVAL", "CLOSED_EFFECTIVE", "CLOSED"):
+        raise HTTPException(
+            status_code=400,
+            detail="Hồ sơ KPH đã trình duyệt bài học hoặc đã đóng, không thể đóng lặp lại.",
+        )
+    if not ticket.recommendations:
+        raise HTTPException(
+            status_code=400,
+            detail="Hồ sơ KPH phải có ít nhất 1 Phương án xử lý (Recommendation) trước khi lập báo cáo tổng kết và đóng hồ sơ.",
+        )
     ticket.verified_root_cause = payload.verified_root_cause.strip()
     ticket.successful_fix_summary = payload.successful_fix_summary.strip()
 
@@ -1504,9 +1608,7 @@ def get_chairman_dashboard(
     Câu 36 & Câu 49:
     - Tách riêng từng phân xưởng (Nhiệt luyện 1, GCCK, Hoàn thiện) — KHÔNG cộng gộp lỗi giữa các xưởng.
     - Hiển thị độc lập 2 chỉ số: '% Hỏng (phế phẩm hủy bỏ)' và '% Xử lý (sửa lại)' trên tổng SL đánh giá của xưởng đó.
-    - Nếu tài khoản không có quyền 'dashboard.view_all_workshops' (VD Phân xưởng), chỉ trả về xưởng của chính họ.
     """
-    can_view_all = has_permission(db, viewer, "dashboard.view_all_workshops")
     cutoff = date.today() - timedelta(days=days)
 
     ws_stmt = (
@@ -1514,8 +1616,6 @@ def get_chairman_dashboard(
         .where(WorkshopUnit.has_daily_report.is_(True))
         .order_by(WorkshopUnit.sequence_order.asc())
     )
-    if not can_view_all and viewer.workshop_unit_id is not None:
-        ws_stmt = ws_stmt.where(WorkshopUnit.id == viewer.workshop_unit_id)
     workshops = list(db.scalars(ws_stmt).all())
 
     eval_workshop_cards: list[dict[str, Any]] = []
@@ -1583,16 +1683,16 @@ def get_chairman_dashboard(
                 "report_count": len(reps),
                 "total_evaluated_qty": ws_eval,
                 "total_scrap_qty": ws_scrap,
-                "scrap_rate_pct": float(calc_pct(ws_scrap, ws_eval)),
+                "scrap_rate_pct": round((ws_scrap / ws_eval) * 100.0, 2) if ws_eval > 0 else 0.0,
                 "total_rework_qty": ws_rework,
-                "rework_rate_pct": float(calc_pct(ws_rework, ws_eval)),
+                "rework_rate_pct": round((ws_rework / ws_eval) * 100.0, 2) if ws_eval > 0 else 0.0,
                 "daily_trend": daily_trend,
             }
         )
 
     return {
         "days": days,
-        "scope": "ALL_WORKSHOPS" if can_view_all else "OWN_WORKSHOP_ONLY",
+        "scope": "ALL_WORKSHOPS",
         "evaluation_workshops": eval_workshop_cards,
         "casting_duc1_summary": duc1_card,
     }

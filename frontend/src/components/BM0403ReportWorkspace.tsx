@@ -4,6 +4,7 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ClipboardCopy,
@@ -14,6 +15,7 @@ import {
   Lock,
   Maximize2,
   Minimize2,
+  MoreHorizontal,
   Pencil,
   Plus,
   PlusCircle,
@@ -24,8 +26,11 @@ import {
   X,
   ZoomIn,
 } from 'lucide-react';
+import { ErrorHelpLink } from './guide/ErrorHelpLink';
 import { API_BASE, apiFetch, apiFetchBlob, apiUploadFiles } from '../api';
+import { useTableKeyboardNav } from '../hooks/useTableKeyboardNav';
 import {
+  AlbumLink,
   AttachmentItem,
   AuthSession,
   BM0403ReportItem,
@@ -35,7 +40,13 @@ import {
   ShiftItem,
   WorkshopUnitItem,
 } from '../types';
+import { formatDateVn } from '../utils/formatters';
+import { copyTextToClipboard } from '../utils/clipboard';
 import { ShiftMoveControl } from './ShiftMoveControl';
+import { ReportContextNotice } from './ReportContextNotice';
+import { reportContextKey, useReportContextGuard } from '../hooks/useReportContextGuard';
+import { ConfirmReasonModal } from './ui/ConfirmReasonModal';
+import { useToast } from './ui/ToastProvider';
 
 interface Props {
   session: AuthSession;
@@ -44,7 +55,9 @@ interface Props {
   shiftOptions: ShiftItem[];
   onShiftContextChange: (reportDate: string, shiftCode: string) => void;
   reporterName: string;
-  onReporterNameChange: (val: string) => void;
+  /** Hiện tên người lập của phiếu đang mở; null = tên đã ghi nhớ trên máy */
+  onReporterNameChange: (name: string | null) => void;
+  shiftResolving?: boolean;
   activeProducts: ProductItem[];
   targetReportId?: number | null;
   onClearTargetReport?: () => void;
@@ -106,6 +119,13 @@ interface PhotoLightboxState {
   title: string;
 }
 
+type ConfirmActionState =
+  | { kind: 'unlock' }
+  | { kind: 'delete_photo'; lineUid: string; rowUid: string; attachmentId: number; filename: string }
+  | { kind: 'delete_defect_row'; lineUid: string; rowUid: string }
+  | { kind: 'delete_line'; lineUid: string; lineNo: number }
+  | null;
+
 const TRAY_DRAG_MIME = 'application/x-vico-tray-uids';
 
 let uidCounter = 1;
@@ -143,6 +163,23 @@ function createEmptyLine(defaultProductId: number): DraftLine {
     note: '',
     defect_rows: [createEmptyDefectRow()],
   };
+}
+
+function hasDefectRowData(row: DraftDefectRow): boolean {
+  return Boolean(
+    (Number(row.qty) || 0) > 0 ||
+      row.defect_type_id !== null ||
+      row.note.trim() ||
+      row.attachments.length > 0 ||
+      row.pendingPhotos.length > 0,
+  );
+}
+
+function hasProductLineData(line: DraftLine): boolean {
+  return Boolean(
+    line.note.trim() ||
+      line.defect_rows.some((r) => hasDefectRowData(r)),
+  );
 }
 
 function mapReportToDraftLines(report: BM0403ReportItem): DraftLine[] {
@@ -228,6 +265,7 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
   onShiftContextChange,
   reporterName,
   onReporterNameChange,
+  shiftResolving = false,
   activeProducts,
   targetReportId,
   readOnlyView = false,
@@ -238,6 +276,15 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
   showProposeForm = false,
   onToggleProposeForm,
 }) => {
+  const { toast } = useToast();
+  const contextKey = reportContextKey(
+    targetReportId,
+    selectedWorkshop?.id,
+    shiftInfo?.report_date,
+    shiftInfo?.shift_code,
+  );
+  const contextGuard = useReportContextGuard(contextKey, shiftResolving);
+
   const [defectTypes, setDefectTypes] = useState<DefectTypeItem[]>([]);
 
   const [currentReport, setCurrentReport] = useState<BM0403ReportItem | null>(null);
@@ -256,13 +303,25 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null,
   );
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [openLineMenuUid, setOpenLineMenuUid] = useState<string | null>(null);
+  const [confirmState, setConfirmState] = useState<ConfirmActionState>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const gridContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Modal Xuất ảnh báo cáo 14 cột + Link Album Zalo
   const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [confirmRevokeAlbum, setConfirmRevokeAlbum] = useState(false);
   const [exportPngBlob, setExportPngBlob] = useState<Blob | null>(null);
   const [exportPngUrl, setExportPngUrl] = useState<string | null>(null);
   const [exportLoading, setExportLoading] = useState(false);
-  const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
+  const [copyFeedback, setCopyFeedback] = useState<{
+    type: 'ok' | 'warn';
+    text: string;
+  } | null>(null);
+  const zaloMsgTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Lightbox xem ảnh lỗi kích thước thật & điều hướng toàn bộ ảnh của dòng lỗi
   const [lightbox, setLightbox] = useState<PhotoLightboxState | null>(null);
@@ -270,6 +329,30 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
   const [lightboxNaturalDim, setLightboxNaturalDim] = useState<{ w: number; h: number } | null>(
     null,
   );
+
+  useEffect(() => {
+    const onDocMouseDown = (ev: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(ev.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+      const target = ev.target as HTMLElement | null;
+      if (target && !target.closest('[data-bm0403-line-menu]')) {
+        setOpenLineMenuUid(null);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        setMoreMenuOpen(false);
+        setOpenLineMenuUid(null);
+      }
+    };
+    document.addEventListener('mousedown', onDocMouseDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocMouseDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
 
   useEffect(() => {
     if (!lightbox) return;
@@ -336,6 +419,7 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
       return prev;
     });
     setCurrentReport(rep);
+    onReporterNameChange(rep.reporter_name || null);
     const mapped = mapReportToDraftLines(rep);
     setLines(mapped);
     setReportNotes(rep.notes || '');
@@ -349,6 +433,7 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
       return prev;
     });
     setCurrentReport(null);
+    onReporterNameChange(null);
     const defaultProdId = activeProducts[0]?.id || 0;
     const initialLine = createEmptyLine(defaultProdId);
     setLines(defaultProdId ? [initialLine] : []);
@@ -358,25 +443,41 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
 
   // Nạp báo cáo chỉ định từ Sổ báo cáo chất lượng (nếu bấm Sửa), hoặc nạp theo Ca hiện tại
   useEffect(() => {
+    let cancelled = false;
+    const cancel = () => {
+      cancelled = true;
+    };
+    if (!contextGuard.isLoadedForKey) {
+      // Đổi sang phiếu khác: bỏ ngay nội dung phiếu cũ để không thể lưu nhầm
+      setCurrentReport(null);
+      setLines((prev) => {
+        revokeLinesPendingUrls(prev);
+        return [];
+      });
+      setReportNotes('');
+    }
+    contextGuard.markLoading();
+
     if (targetReportId) {
       apiFetch<BM0403ReportItem>(`/api/reports/bm0403/${targetReportId}`)
         .then((rep) => {
+          if (cancelled) return;
           applyLoadedReport(rep);
+          contextGuard.markLoaded();
           onShiftContextChange(rep.report_date, rep.shift_code);
-          if (rep.reporter_name) {
-            onReporterNameChange(rep.reporter_name);
-          }
         })
         .catch((err) => {
-          setStatusMsg({ type: 'err', text: (err as Error).message });
+          if (cancelled) return;
+          contextGuard.markFailed((err as Error).message);
         });
-      return;
+      return cancel;
     }
 
     if (!selectedWorkshop || !shiftInfo) return;
     if (selectedWorkshop.default_form_code !== 'BM.KTCN.04.03') {
       setCurrentReport(null);
       setLines([]);
+      contextGuard.markLoaded();
       return;
     }
 
@@ -387,35 +488,47 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
     });
     apiFetch<BM0403ReportItem | null>(`/api/reports/bm0403/by-context?${qs.toString()}`)
       .then((found) => {
+        if (cancelled) return;
         if (found) {
           applyLoadedReport(found);
         } else {
           resetToNewDraftForCurrentShift();
         }
+        contextGuard.markLoaded();
       })
-      .catch(console.error);
-  }, [
-    targetReportId,
-    selectedWorkshop?.id,
-    shiftInfo?.report_date,
-    shiftInfo?.shift_code,
-    activeProducts.length,
-  ]);
+      .catch((err) => {
+        if (cancelled) return;
+        contextGuard.markFailed((err as Error).message);
+      });
+    return cancel;
+  }, [contextKey, activeProducts.length, contextGuard.reloadTick]);
 
-  // Kiểm tra quyền chỉnh sửa trên UI
+  // Kiểm tra quyền chỉnh sửa trên UI (RBAC: bắt buộc reports.create_edit_own_24h + đúng xưởng)
   const canCreateNewForSelectedWs = Boolean(
     selectedWorkshop &&
       selectedWorkshop.default_form_code === 'BM.KTCN.04.03' &&
-      (session.permissions['reports.unlock_override_24h'] ||
-        (session.permissions['reports.create_edit_own_24h'] &&
-          (!session.user.workshop_unit_id ||
-            session.user.workshop_unit_id === selectedWorkshop.id))),
+      session.permissions['reports.create_edit_own_24h'] &&
+      (!session.user.workshop_unit_id ||
+        session.user.workshop_unit_id === selectedWorkshop.id),
   );
 
   const canEditReport = currentReport
-    ? currentReport.is_editable_now
+    ? Boolean(
+        currentReport.is_editable_now &&
+          session.permissions['reports.create_edit_own_24h'] &&
+          (!session.user.workshop_unit_id ||
+            session.user.workshop_unit_id === currentReport.workshop_unit_id),
+      )
     : canCreateNewForSelectedWs;
-  const isEditable = !readOnlyView && canEditReport;
+  const canUnlock = Boolean(session.permissions['reports.unlock_override_24h']);
+  const canRevokeAlbumLink =
+    canUnlock ||
+    Boolean(
+      currentReport &&
+        session.permissions['reports.create_edit_own_24h'] &&
+        session.user.workshop_unit_id === currentReport.workshop_unit_id,
+    );
+  const isEditable = !readOnlyView && canEditReport && contextGuard.ready;
 
   // Tra cứu sản phẩm đầy đủ (kể cả SP lịch sử nếu báo cáo cũ đã ngừng SX)
   const findProductInfo = (productId: number): ProductItem | undefined => {
@@ -438,7 +551,7 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
       for (const att of row.attachments) {
         photos.push({
           key: `att_${att.id}`,
-          url: `${API_BASE}/api/reports/public-album/${currentReport.album_share_token}/photos/${att.id}`,
+          url: `${API_BASE}/api/reports/public-album/${currentReport.album_share_token}/photos/${att.id}?k=${currentReport.album_photo_key}`,
           name: att.original_filename,
         });
       }
@@ -485,20 +598,19 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
 
   // Lưu báo cáo (Create hoặc Update trong 24h) + tự động tải lên các ảnh chờ gắn trên từng dòng lỗi
   const saveReportInternal = async (): Promise<BM0403ReportItem | null> => {
-    const effectiveReporter = (
-      reporterName.trim() ||
-      currentReport?.reporter_name ||
-      session.user.full_name
-    ).trim();
+    if (!isEditable) return null;
+    const savingKey = contextGuard.currentKey();
+    const effectiveReporter = reporterName.trim();
     if (!effectiveReporter) {
-      setStatusMsg({ type: 'err', text: 'Vui lòng nhập tên Người lập báo cáo.' });
+      const msg = 'Vui lòng nhập tên Người lập báo cáo.';
+      setStatusMsg({ type: 'err', text: msg });
+      toast.warning(msg);
       return null;
     }
     if (lines.length === 0) {
-      setStatusMsg({
-        type: 'err',
-        text: 'Báo cáo phải có ít nhất 1 dòng Sản phẩm.',
-      });
+      const msg = 'Báo cáo phải có ít nhất 1 dòng Sản phẩm.';
+      setStatusMsg({ type: 'err', text: msg });
+      toast.warning(msg);
       return null;
     }
 
@@ -511,17 +623,15 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
         const qty = Number(r.qty) || 0;
         const hasPhotos = r.attachments.length > 0 || r.pendingPhotos.length > 0;
         if ((hasPhotos || r.defect_type_id !== null) && qty <= 0) {
-          setStatusMsg({
-            type: 'err',
-            text: `Sản phẩm #${lIdx + 1} (dòng lỗi #${rIdx + 1}): Vui lòng nhập Số lượng lỗi (> 0).`,
-          });
+          const msg = `Sản phẩm #${lIdx + 1} (dòng lỗi #${rIdx + 1}): Vui lòng nhập Số lượng lỗi (> 0).`;
+          setStatusMsg({ type: 'err', text: msg });
+          toast.warning(msg);
           return null;
         }
         if (qty > 0 && !r.defect_type_id) {
-          setStatusMsg({
-            type: 'err',
-            text: `Sản phẩm #${lIdx + 1} (dòng lỗi #${rIdx + 1}): Vui lòng chọn Tình trạng lỗi.`,
-          });
+          const msg = `Sản phẩm #${lIdx + 1} (dòng lỗi #${rIdx + 1}): Vui lòng chọn Tình trạng lỗi.`;
+          setStatusMsg({ type: 'err', text: msg });
+          toast.warning(msg);
           return null;
         }
       }
@@ -614,10 +724,14 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
         });
       }
 
+      // Người dùng đã chuyển sang ngày/ca khác trong lúc lưu -> không nạp phiếu cũ đè lên màn hình
+      const stillCurrent = () => contextGuard.isStillCurrent(savingKey);
+
       if (pendingUploads.length > 0) {
         // Đồng bộ ngay phiếu đã lưu & db_id mới trước khi tải ảnh để bảo toàn pendingPhotos nếu upload lỗi
-        setCurrentReport(saved);
+        if (stillCurrent()) setCurrentReport(saved);
         setLines((prev) =>
+          !stillCurrent() ? prev :
           prev.map((l, lIdx) => {
             if (l.is_100_pass) return l;
             let effIdx = 0;
@@ -664,10 +778,9 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
           if (!reporterName.trim()) {
             onReporterNameChange(effectiveReporter);
           }
-          setStatusMsg({
-            type: 'err',
-            text: `Đã lưu nội dung báo cáo (#${saved.id}), nhưng chưa tải được ảnh lên Google Drive: ${(uploadErr as Error).message}`,
-          });
+          const msg = `Đã lưu nội dung báo cáo (#${saved.id}), nhưng chưa tải được ảnh lên Google Drive: ${(uploadErr as Error).message}`;
+          setStatusMsg({ type: 'err', text: msg });
+          toast.error(msg);
           return null;
         }
       }
@@ -675,43 +788,26 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
       if (!reporterName.trim()) {
         onReporterNameChange(effectiveReporter);
       }
-      applyLoadedReport(saved);
-      setStatusMsg({
-        type: 'ok',
-        text: `Đã lưu báo cáo BM.KTCN.04.03 (#${saved.id}) thành công!`,
-      });
+      if (stillCurrent()) applyLoadedReport(saved);
+      const okMsg = `Đã lưu báo cáo BM.KTCN.04.03 (#${saved.id}) thành công!`;
+      setStatusMsg({ type: 'ok', text: okMsg });
+      toast.success(okMsg);
       return saved;
     } catch (err) {
-      setStatusMsg({ type: 'err', text: (err as Error).message });
+      const msg = (err as Error).message;
+      setStatusMsg({ type: 'err', text: msg });
+      toast.error(msg);
       return null;
     } finally {
       setSaving(false);
     }
   };
 
-  // Mở khóa 24h (Chỉ dành cho NCCN / Admin)
-  const handleUnlockReport = async () => {
-    if (!currentReport) return;
-    try {
-      const unlocked = await apiFetch<BM0403ReportItem>(
-        `/api/reports/bm0403/${currentReport.id}/unlock`,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            hours: 24,
-            reason: 'Mở khóa ngoại lệ cho phân xưởng bổ sung số liệu/ảnh',
-          }),
-        },
-      );
-      applyLoadedReport(unlocked);
-      setStatusMsg({
-        type: 'ok',
-        text: 'Đã mở khóa 24 giờ cho phân xưởng chỉnh sửa báo cáo này (đã ghi Audit Log).',
-      });
-    } catch (err) {
-      setStatusMsg({ type: 'err', text: (err as Error).message });
-    }
-  };
+  const { handleTableKeyDown } = useTableKeyboardNav({
+    containerRef: gridContainerRef,
+    onSave: isEditable ? () => void saveReportInternal() : undefined,
+    enabled: isEditable,
+  });
 
   // --- KHAY ẢNH TẠM PHÍA TRÊN & LUỒNG CHUYỂN ẢNH VÀO BÁO CÁO ---
   const isFileAlreadyInReport = (file: File): boolean => {
@@ -733,7 +829,12 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
   };
 
   const addFilesToTray = (fileList: FileList | File[]) => {
-    const imgs = Array.from(fileList).filter((f) => f.type.startsWith('image/'));
+    const rawFiles = Array.from(fileList);
+    const emptyFiles = rawFiles.filter((f) => f.size <= 0);
+    if (emptyFiles.length > 0) {
+      toast.error('Không thể tải tệp ảnh rỗng (0 byte) — vui lòng chọn ảnh hợp lệ.');
+    }
+    const imgs = rawFiles.filter((f) => f.type.startsWith('image/') && f.size > 0);
     if (imgs.length === 0) return;
     setTrayItems((prev) => {
       const uniqueNew = imgs.filter(
@@ -773,8 +874,13 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
     incomingPhotos: { file: File; previewUrl?: string; trayUid?: string }[],
   ) => {
     if (!isEditable || incomingPhotos.length === 0) return;
+    const validPhotos = incomingPhotos.filter((p) => p.file.size > 0);
+    if (validPhotos.length < incomingPhotos.length) {
+      toast.error('Không thể tải tệp ảnh rỗng (0 byte) — vui lòng chọn ảnh hợp lệ.');
+    }
+    if (validPhotos.length === 0) return;
+    incomingPhotos = validPhotos;
 
-    // 1. Xóa ngay khỏi Khay ảnh tạm: cả ảnh lấy theo trayUid lẫn ảnh trùng file trong khay
     const trayUidSet = new Set(
       incomingPhotos.map((p) => p.trayUid).filter((x): x is string => Boolean(x)),
     );
@@ -786,7 +892,6 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
         const matchedByFile =
           !matchedByUid && incomingFiles.some((f) => isSameLocalFile(f, item.file));
         if (matchedByUid) {
-          // previewUrl sẽ được chuyển sang dòng báo cáo (hoặc giải phóng sau khi upload)
           continue;
         }
         if (matchedByFile) {
@@ -837,23 +942,25 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
               }
             : prev,
         );
-        setStatusMsg({
-          type: 'ok',
-          text: `Đã đưa ${uploaded.length} ảnh vào dòng báo cáo và tải lên thành công!`,
-        });
+        if (uploaded.length === 0) {
+          const warnMsg = 'Không có ảnh hợp lệ nào được tải lên (vui lòng kiểm tra dung lượng tệp).';
+          setStatusMsg({ type: 'err', text: warnMsg });
+          toast.error(warnMsg);
+          return;
+        }
+        const msg = `Đã đưa ${uploaded.length} ảnh vào dòng báo cáo và tải lên thành công!`;
+        setStatusMsg({ type: 'ok', text: msg });
+        toast.success(msg);
         return;
       } catch (err) {
-        // Nếu tải trực tiếp chưa thành công, giữ ảnh ngay trong dòng báo cáo chờ Lưu và báo rõ nguyên nhân
-        setStatusMsg({
-          type: 'err',
-          text: `Chưa tải được ảnh lên Google Drive (ảnh đang giữ tạm trên dòng để thử lại khi Lưu): ${(err as Error).message}`,
-        });
+        const msg = `Chưa tải được ảnh lên Google Drive (ảnh đang giữ tạm trên dòng để thử lại khi Lưu): ${(err as Error).message}`;
+        setStatusMsg({ type: 'err', text: msg });
+        toast.warning(msg);
       } finally {
         setUploadingPhotos(false);
       }
     }
 
-    // Gắn trực tiếp vào dòng nháp trong báo cáo (tự tắt cờ Đạt 100% nếu đang bật)
     const staged: PendingRowPhoto[] = incomingPhotos.map((p) => ({
       uid: makeUid('pending_photo'),
       file: p.file,
@@ -915,10 +1022,9 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
     if (selected.length === 0) return;
     const target = resolveTargetLineAndRow();
     if (!target) {
-      setStatusMsg({
-        type: 'err',
-        text: 'Vui lòng thêm ít nhất 1 dòng Sản phẩm trước khi gắn ảnh.',
-      });
+      const msg = 'Vui lòng thêm ít nhất 1 dòng Sản phẩm trước khi gắn ảnh.';
+      setStatusMsg({ type: 'err', text: msg });
+      toast.warning(msg);
       return;
     }
     await handleAssignTrayUidsToRow(
@@ -968,8 +1074,109 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
             }
           : prev,
       );
+      toast.success('Đã xóa ảnh đính kèm.');
     } catch (err) {
-      setStatusMsg({ type: 'err', text: (err as Error).message });
+      const msg = (err as Error).message;
+      setStatusMsg({ type: 'err', text: msg });
+      toast.error(msg);
+    }
+  };
+
+  const handleConfirmAction = async (reason: string) => {
+    if (!confirmState) return;
+    if (confirmState.kind === 'unlock') {
+      if (!currentReport) return;
+      setConfirmBusy(true);
+      try {
+        const unlocked = await apiFetch<BM0403ReportItem>(
+          `/api/reports/bm0403/${currentReport.id}/unlock`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ hours: 24, reason }),
+          },
+        );
+        applyLoadedReport(unlocked);
+        const msg =
+          'Đã mở khóa 24 giờ cho phân xưởng chỉnh sửa báo cáo này (đã ghi Audit Log).';
+        setStatusMsg({ type: 'ok', text: msg });
+        toast.success(msg);
+        setConfirmState(null);
+      } catch (err) {
+        const msg = (err as Error).message;
+        setStatusMsg({ type: 'err', text: msg });
+        toast.error(msg);
+      } finally {
+        setConfirmBusy(false);
+      }
+      return;
+    }
+
+    if (confirmState.kind === 'delete_photo') {
+      setConfirmBusy(true);
+      try {
+        await handleDeleteUploadedPhoto(
+          confirmState.lineUid,
+          confirmState.rowUid,
+          confirmState.attachmentId,
+        );
+        setConfirmState(null);
+      } finally {
+        setConfirmBusy(false);
+      }
+      return;
+    }
+
+    if (confirmState.kind === 'delete_defect_row') {
+      setLines((prev) =>
+        prev.map((l) => {
+          if (l.uid !== confirmState.lineUid) return l;
+          const target = l.defect_rows.find((x) => x.uid === confirmState.rowUid);
+          if (target) {
+            for (const p of target.pendingPhotos) {
+              URL.revokeObjectURL(p.previewUrl);
+            }
+          }
+          return {
+            ...l,
+            defect_rows: l.defect_rows.filter((x) => x.uid !== confirmState.rowUid),
+          };
+        }),
+      );
+      setConfirmState(null);
+      return;
+    }
+
+    if (confirmState.kind === 'delete_line') {
+      const target = lines.find((l) => l.uid === confirmState.lineUid);
+      if (target) revokeLinesPendingUrls([target]);
+      setLines((prev) => prev.filter((l) => l.uid !== confirmState.lineUid));
+      setOpenLineMenuUid(null);
+      setConfirmState(null);
+    }
+  };
+
+  const requestDeleteDefectRow = (lineUid: string, row: DraftDefectRow) => {
+    if (hasDefectRowData(row)) {
+      setConfirmState({ kind: 'delete_defect_row', lineUid, rowUid: row.uid });
+    } else {
+      setLines((prev) =>
+        prev.map((l) =>
+          l.uid === lineUid
+            ? { ...l, defect_rows: l.defect_rows.filter((x) => x.uid !== row.uid) }
+            : l,
+        ),
+      );
+    }
+  };
+
+  const requestDeleteLine = (line: DraftLine, lineNo: number) => {
+    if (lines.length <= 1) return;
+    if (hasProductLineData(line)) {
+      setConfirmState({ kind: 'delete_line', lineUid: line.uid, lineNo });
+    } else {
+      revokeLinesPendingUrls([line]);
+      setLines((prev) => prev.filter((l) => l.uid !== line.uid));
+      setOpenLineMenuUid(null);
     }
   };
 
@@ -978,12 +1185,46 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
     l.defect_rows.some((r) => r.pendingPhotos.length > 0),
   );
 
+  const updateAlbumLink = async (reportId: number, action: 'renew' | 'revoke') => {
+    try {
+      const link = await apiFetch<AlbumLink>(
+        `/api/reports/daily/${reportId}/album-link/${action}`,
+        { method: 'POST' },
+      );
+      setCurrentReport((prev) => (prev && prev.id === reportId ? { ...prev, ...link } : prev));
+      return true;
+    } catch (err) {
+      toast.error((err as Error).message);
+      return false;
+    }
+  };
+
+  const handleRevokeAlbumLink = async () => {
+    if (!currentReport) return;
+    if (!confirmRevokeAlbum) {
+      setConfirmRevokeAlbum(true);
+      return;
+    }
+    setConfirmRevokeAlbum(false);
+    if (await updateAlbumLink(currentReport.id, 'revoke')) {
+      setExportModalOpen(false);
+      toast.success('Đã thu hồi link album. Link đã gửi trên Zalo không còn mở được.');
+    }
+  };
+
   const openExportModal = async () => {
     let rep = currentReport;
     if (!rep || (isEditable && hasAnyPendingPhotos)) {
       rep = await saveReportInternal();
       if (!rep) return;
     }
+    // Link gửi Zalo có hạn 30 ngày: sắp hết hạn thì gia hạn trước khi người dùng copy
+    const expiringSoon =
+      new Date(rep.album_expires_at).getTime() - Date.now() < 7 * 24 * 60 * 60 * 1000;
+    if (expiringSoon && rep.summary_stats.total_photos > 0) {
+      await updateAlbumLink(rep.id, 'renew');
+    }
+    setConfirmRevokeAlbum(false);
     setExportModalOpen(true);
     setExportLoading(true);
     setCopyFeedback(null);
@@ -993,39 +1234,75 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
       setExportPngBlob(blob);
       setExportPngUrl(URL.createObjectURL(blob));
     } catch (err) {
-      setStatusMsg({ type: 'err', text: (err as Error).message });
+      const msg = (err as Error).message;
+      setStatusMsg({ type: 'err', text: msg });
+      toast.error(msg);
       setExportModalOpen(false);
     } finally {
       setExportLoading(false);
     }
   };
 
+  const canCopyImageToClipboard =
+    typeof window !== 'undefined' &&
+    window.isSecureContext &&
+    Boolean(navigator.clipboard?.write) &&
+    typeof ClipboardItem !== 'undefined';
+
+  const buildZaloAlbumMessage = (rep: BM0403ReportItem): string => {
+    const albumUrl = `${window.location.origin}/?album=${rep.album_share_token}`;
+    return [
+      `📊 [BÁO CÁO NGÀY ${rep.form_code}] ${rep.workshop_unit.name}`,
+      `• Ngày: ${formatDateVn(rep.report_date)} (${rep.shift_label}) — Người lập: ${rep.reporter_name}`,
+      `• Tổng đánh giá: ${rep.summary_stats.total_evaluated_qty} SP | Xử lý: ${rep.summary_stats.total_rework_qty} (${rep.summary_stats.rework_rate_pct}%) | Hủy: ${rep.summary_stats.total_scrap_qty} (${rep.summary_stats.scrap_rate_pct}%)`,
+      `📸 Xem Album ${rep.summary_stats.total_photos} ảnh lỗi thực tế theo từng mã hàng:`,
+      albumUrl,
+    ].join('\n');
+  };
+
   const handleCopyImageToClipboard = async () => {
     if (!exportPngBlob) return;
     try {
+      if (!canCopyImageToClipboard) {
+        setCopyFeedback({
+          type: 'warn',
+          text: 'Trình duyệt chặn copy ảnh trực tiếp trên HTTP — hãy bấm "Tải file PNG" bên dưới.',
+        });
+        return;
+      }
       await navigator.clipboard.write([
         new ClipboardItem({ 'image/png': exportPngBlob }),
       ]);
-      setCopyFeedback('✓ Đã copy Ảnh bảng báo cáo vào Clipboard! Mở Zalo bấm Ctrl+V gửi ngay.');
+      const msg = '✓ Đã copy Ảnh bảng báo cáo vào Clipboard! Mở Zalo bấm Ctrl+V gửi ngay.';
+      setCopyFeedback({ type: 'ok', text: msg });
+      toast.success('Đã copy ảnh bảng báo cáo vào Clipboard.');
     } catch {
-      setCopyFeedback(
-        'Trình duyệt chặn copy ảnh trực tiếp — hãy bấm "Tải file PNG" bên cạnh.',
-      );
+      setCopyFeedback({
+        type: 'warn',
+        text: 'Trình duyệt chặn copy ảnh trực tiếp — hãy bấm "Tải file PNG" bên dưới.',
+      });
     }
   };
 
   const handleCopyZaloAlbumMessage = async () => {
     if (!currentReport) return;
-    const albumUrl = `${window.location.origin}/?album=${currentReport.album_share_token}`;
-    const msg = [
-      `📊 [BÁO CÁO NGÀY ${currentReport.form_code}] ${currentReport.workshop_unit.name}`,
-      `• Ngày: ${currentReport.report_date} (${currentReport.shift_label}) — Người lập: ${currentReport.reporter_name}`,
-      `• Tổng đánh giá: ${currentReport.summary_stats.total_evaluated_qty} SP | Xử lý: ${currentReport.summary_stats.total_rework_qty} (${currentReport.summary_stats.rework_rate_pct}%) | Hủy: ${currentReport.summary_stats.total_scrap_qty} (${currentReport.summary_stats.scrap_rate_pct}%)`,
-      `📸 Xem Album ${currentReport.summary_stats.total_photos} ảnh lỗi thực tế theo từng mã hàng:`,
-      albumUrl,
-    ].join('\n');
-    await navigator.clipboard.writeText(msg);
-    setCopyFeedback('✓ Đã copy Tin nhắn tóm tắt + Link Album Ảnh Zalo vào Clipboard!');
+    const msg = buildZaloAlbumMessage(currentReport);
+    const copied = await copyTextToClipboard(msg, zaloMsgTextareaRef.current);
+    if (copied) {
+      setCopyFeedback({
+        type: 'ok',
+        text: '✓ Đã copy Tin nhắn tóm tắt + Link Album Ảnh Zalo vào Clipboard! Mở Zalo bấm Ctrl+V để gửi.',
+      });
+      toast.success('Đã copy tin nhắn + link Album Zalo.');
+    } else {
+      zaloMsgTextareaRef.current?.focus({ preventScroll: true });
+      zaloMsgTextareaRef.current?.select();
+      setCopyFeedback({
+        type: 'warn',
+        text: 'Trình duyệt không cho copy tự động — nội dung bên trên đã được bôi đen, hãy bấm Ctrl+C.',
+      });
+      toast.warning('Hãy bấm Ctrl+C để copy tin nhắn + link Album vừa chọn.');
+    }
   };
 
   // Thống kê nháp trực tiếp trên màn hình (không cộng trùng % Xử lý các dòng con cùng 1 SP)
@@ -1061,26 +1338,54 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
   );
   const selectedTrayCount = trayItems.filter((t) => t.selected).length;
   const isNotesVisible = showReportNotes || reportNotes.length > 0;
+  const hasMoreHeaderItems = Boolean(
+    (currentReport && isEditable) ||
+      (currentReport && !currentReport.is_editable_now && canUnlock) ||
+      (canProposeProduct && onToggleProposeForm),
+  );
+
+  // Tính row index tuần tự cho useTableKeyboardNav (Product header row + Defect sub-rows)
+  let navRowSeq = 0;
 
   return (
-    <div className="space-y-4">
-      {/* Thanh thông báo kết quả thao tác chuẩn XBuddy */}
+    <div className="w-full space-y-3.5">
+      <ReportContextNotice
+        ready={contextGuard.ready}
+        loadError={contextGuard.loadError}
+        onRetry={contextGuard.reload}
+      />
       {statusMsg && (
         <div
-          className={`p-3 rounded-xl border text-xs font-medium flex items-center justify-between gap-3 ${
+          role={statusMsg.type === 'err' ? 'alert' : 'status'}
+          className="px-3 py-2.5 rounded-xl border text-xs font-medium flex items-center justify-between gap-3"
+          style={
             statusMsg.type === 'ok'
-              ? 'bg-[#ECFDF3] border-[#ABEFC6] text-[#027A48]'
-              : 'bg-[#FEF3F2] border-[#FECDCA] text-[#B42318]'
-          }`}
+              ? {
+                  backgroundColor: 'var(--vico-success-soft)',
+                  borderColor: 'var(--vico-success)',
+                  color: 'var(--vico-success-text)',
+                }
+              : {
+                  backgroundColor: 'var(--vico-danger-soft)',
+                  borderColor: 'var(--vico-danger)',
+                  color: 'var(--vico-danger-text)',
+                }
+          }
         >
-          <span className="flex items-center gap-2">
-            {statusMsg.type === 'ok' && <CheckCircle2 className="w-4 h-4 shrink-0" />}
-            {statusMsg.text}
+          <span className="flex items-center gap-2 min-w-0">
+            {statusMsg.type === 'ok' && (
+              <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+            )}
+            <span className="break-words">
+              {statusMsg.text}
+              {statusMsg.type === 'err' && <ErrorHelpLink message={statusMsg.text} />}
+            </span>
           </span>
           <button
             type="button"
+            tabIndex={-1}
             onClick={() => setStatusMsg(null)}
-            className="underline font-semibold shrink-0"
+            className="vico-hit underline font-semibold shrink-0"
           >
             Đóng
           </button>
@@ -1090,12 +1395,22 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
       {!currentReport &&
       selectedWorkshop &&
       selectedWorkshop.default_form_code !== 'BM.KTCN.04.03' ? (
-        <div className="bg-white border border-[#EAECF0] rounded-xl p-4 text-sm text-[#475467]">
+        <div
+          className="border rounded-xl p-4 text-sm"
+          style={{
+            backgroundColor: 'var(--vico-bg-surface)',
+            borderColor: 'var(--vico-border)',
+            color: 'var(--vico-text-secondary)',
+          }}
+        >
           Phân xưởng <strong>{selectedWorkshop.name}</strong> sử dụng biểu mẫu{' '}
-          <code className="font-semibold text-[#4F46E5]">{selectedWorkshop.default_form_code}</code>.
+          <code className="font-semibold" style={{ color: 'var(--vico-primary-text)' }}>
+            {selectedWorkshop.default_form_code}
+          </code>
+          .
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-3.5">
           <input
             ref={trayInputRef}
             type="file"
@@ -1138,11 +1453,23 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                 }
               }}
               tabIndex={0}
-              className="bg-white rounded-xl border px-4 py-3 space-y-2.5 sticky top-2 z-20 shadow-md border-[#C7D2FE] focus:outline-none focus:border-[#4F46E5]"
+              className="max-w-full overflow-hidden rounded-xl border px-3 sm:px-3.5 py-2.5 space-y-2 sticky top-2 z-20"
+              style={{
+                backgroundColor: 'var(--vico-bg-surface)',
+                borderColor: 'var(--vico-primary)',
+                boxShadow: 'var(--vico-shadow-md)',
+              }}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-bold text-[13px] text-[#101828] inline-flex items-center gap-1.5">
-                  <Upload className="w-4 h-4 text-[#4F46E5] shrink-0" />
+                <span
+                  className="font-bold text-[13px] inline-flex items-center gap-1.5"
+                  style={{ color: 'var(--vico-text-primary)' }}
+                >
+                  <Upload
+                    className="w-4 h-4 shrink-0"
+                    style={{ color: 'var(--vico-primary-text)' }}
+                    aria-hidden="true"
+                  />
                   Khay ảnh tạm ({trayItems.length})
                 </span>
 
@@ -1151,9 +1478,13 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                     type="button"
                     disabled={!isEditable}
                     onClick={() => trayInputRef.current?.click()}
-                    className="h-8 px-3 rounded-lg border border-[#D0D5DD] bg-white hover:bg-[#F9FAFB] disabled:opacity-50 font-medium text-[#344054] inline-flex items-center gap-1.5 transition"
+                    className="vico-btn-secondary min-h-[40px] lg:min-h-0 lg:h-8 px-2.5 rounded-lg font-medium inline-flex items-center gap-1.5"
                   >
-                    <ImagePlus className="w-3.5 h-3.5 text-[#4F46E5]" />
+                    <ImagePlus
+                      className="w-3.5 h-3.5"
+                      style={{ color: 'var(--vico-primary-text)' }}
+                      aria-hidden="true"
+                    />
                     <span>+ Thêm ảnh</span>
                   </button>
 
@@ -1162,7 +1493,7 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                     onClick={() =>
                       setTrayItems((prev) => prev.map((t) => ({ ...t, selected: true })))
                     }
-                    className="h-8 px-2.5 rounded-lg bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] font-medium text-[#344054] transition"
+                    className="vico-btn-secondary min-h-[40px] lg:min-h-0 lg:h-8 px-2.5 rounded-lg font-medium"
                   >
                     Chọn hết
                   </button>
@@ -1173,7 +1504,7 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                         prev.map((t) => ({ ...t, selected: false })),
                       )
                     }
-                    className="h-8 px-2.5 rounded-lg bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] font-medium text-[#344054] transition"
+                    className="vico-btn-secondary min-h-[40px] lg:min-h-0 lg:h-8 px-2.5 rounded-lg font-medium"
                   >
                     Bỏ chọn
                   </button>
@@ -1182,7 +1513,7 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                     onClick={() =>
                       removeTrayItemsByUid(new Set(trayItems.map((t) => t.uid)))
                     }
-                    className="h-8 px-2.5 rounded-lg bg-white border border-[#D0D5DD] hover:bg-[#FEF3F2] hover:border-[#FECDCA] hover:text-[#B42318] font-medium text-[#475467] transition"
+                    className="vico-btn-secondary min-h-[40px] lg:min-h-0 lg:h-8 px-2.5 rounded-lg font-medium"
                   >
                     Dọn khay
                   </button>
@@ -1191,9 +1522,9 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                     type="button"
                     disabled={!isEditable || selectedTrayCount === 0 || uploadingPhotos}
                     onClick={handleAssignSelectedTrayPhotos}
-                    className="h-8 px-3 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] disabled:opacity-45 text-white font-semibold inline-flex items-center gap-1.5 shadow-2xs transition"
+                    className="vico-btn-primary min-h-[40px] lg:min-h-0 lg:h-8 px-3 rounded-lg font-semibold inline-flex items-center gap-1.5"
                   >
-                    <ImagePlus className="w-3.5 h-3.5" />
+                    <ImagePlus className="w-3.5 h-3.5" aria-hidden="true" />
                     {uploadingPhotos
                       ? 'Đang gắn ảnh...'
                       : `Gắn ${selectedTrayCount} ảnh vào dòng đang chọn`}
@@ -1225,11 +1556,14 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                       )
                     }
                     title={`${item.file.name} — Bấm để chọn hoặc kéo thả xuống dòng lỗi`}
-                    className={`relative shrink-0 w-16 h-16 rounded-lg overflow-hidden border cursor-pointer select-none bg-white transition ${
-                      item.selected
-                        ? 'border-2 border-[#4F46E5] ring-2 ring-[#EEF2FF]'
-                        : 'border-[#EAECF0] opacity-85 hover:opacity-100 hover:border-[#98A2B3]'
-                    }`}
+                    className="relative shrink-0 w-16 h-16 lg:w-14 lg:h-14 rounded-lg overflow-hidden cursor-pointer select-none transition"
+                    style={{
+                      backgroundColor: 'var(--vico-bg-surface)',
+                      border: item.selected
+                        ? '2px solid var(--vico-primary)'
+                        : '1px solid var(--vico-border)',
+                      opacity: item.selected ? 1 : 0.88,
+                    }}
                   >
                     <img
                       src={item.previewUrl}
@@ -1237,8 +1571,11 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                       className="w-full h-full object-cover pointer-events-none"
                     />
                     {item.selected && (
-                      <span className="absolute top-1 right-1 bg-[#4F46E5] text-white rounded-full p-0.5 shadow-2xs">
-                        <Check className="w-3 h-3" />
+                      <span
+                        className="absolute top-1 right-1 text-white rounded-full p-0.5"
+                        style={{ backgroundColor: 'var(--vico-primary)' }}
+                      >
+                        <Check className="w-2.5 h-2.5" aria-hidden="true" />
                       </span>
                     )}
                   </div>
@@ -1247,30 +1584,62 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
             </div>
           )}
 
-          {/* 2. BẢNG BÁO CÁO NGÀY BM.KTCN.04.03 ĐỒNG BỘ STYLE XBUDDY */}
+          {/* Portals Header Badge & Actions */}
           {headerBadgeEl &&
             createPortal(
               <>
                 {currentReport ? (
                   !currentReport.is_editable_now ? (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11.5px] font-medium bg-[#F2F4F7] text-[#475467]">
-                      <Lock className="w-3 h-3" />
+                    <span
+                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11.5px] font-medium"
+                      style={{
+                        backgroundColor: 'var(--vico-bg-muted)',
+                        color: 'var(--vico-text-muted)',
+                      }}
+                    >
+                      <Lock className="w-3 h-3" aria-hidden="true" />
                       Đã khóa sửa
                     </span>
-                  ) : readOnlyView ? (
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11.5px] font-medium bg-[#EFF4FF] text-[#1D4ED8]">
-                      <Eye className="w-3 h-3" />
+                  ) : readOnlyView || !canEditReport ? (
+                    <span
+                      className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11.5px] font-medium"
+                      style={{
+                        backgroundColor: 'var(--vico-info-soft)',
+                        color: 'var(--vico-info-text)',
+                      }}
+                    >
+                      <Eye className="w-3 h-3" aria-hidden="true" />
                       Chỉ đọc
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11.5px] font-medium bg-[#ECFDF3] text-[#027A48]">
-                      <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[#12B76A]" />
+                    <span
+                      className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11.5px] font-medium"
+                      style={{
+                        backgroundColor: 'var(--vico-success-soft)',
+                        color: 'var(--vico-success-text)',
+                      }}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="w-1.5 h-1.5 rounded-full"
+                        style={{ backgroundColor: 'var(--vico-success)' }}
+                      />
                       Đang mở sửa (&lt;24h)
                     </span>
                   )
                 ) : (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11.5px] font-medium bg-[#FFFAEB] text-[#B54708]">
-                    <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[#F79009]" />
+                  <span
+                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11.5px] font-medium"
+                    style={{
+                      backgroundColor: 'var(--vico-warning-soft)',
+                      color: 'var(--vico-warning-text)',
+                    }}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="w-1.5 h-1.5 rounded-full"
+                      style={{ backgroundColor: 'var(--vico-warning)' }}
+                    />
                     Bản nháp mới
                   </span>
                 )}
@@ -1281,59 +1650,117 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
           {headerActionsEl &&
             createPortal(
               <>
-                {currentReport && isEditable && (
-                  <ShiftMoveControl
-                    reportId={currentReport.id}
-                    reportDate={currentReport.report_date}
-                    shiftCode={currentReport.shift_code}
-                    shiftOptions={shiftOptions}
-                    onMoved={(res) => {
-                      setCurrentReport({
-                        ...currentReport,
-                        report_date: res.report_date,
-                        shift_code: res.shift_code,
-                        shift_label: res.shift_label,
-                      });
-                      onShiftContextChange(res.report_date, res.shift_code);
-                      setStatusMsg({ type: 'ok', text: `Đã chuyển phiếu sang ${res.shift_label}.` });
-                    }}
-                  />
-                )}
-
-                {currentReport &&
-                  !currentReport.is_editable_now &&
-                  session.permissions['reports.unlock_override_24h'] && (
+                {hasMoreHeaderItems && (
+                  <div className="relative" ref={moreMenuRef}>
                     <button
                       type="button"
-                      onClick={handleUnlockReport}
-                      className="h-9 bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-[#344054] text-[13px] font-medium px-3.5 rounded-lg flex items-center gap-1.5 transition"
+                      onClick={() => setMoreMenuOpen((v) => !v)}
+                      aria-expanded={moreMenuOpen}
+                      className="vico-btn-secondary min-h-[44px] lg:min-h-0 lg:h-9 px-3 rounded-lg text-[13px] font-medium inline-flex items-center gap-1"
                     >
-                      <Unlock className="w-3.5 h-3.5 text-[#667085]" />
-                      <span>Mở khóa 24h</span>
+                      <span>Thao tác khác</span>
+                      <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
-                  )}
+
+                    {moreMenuOpen && (
+                      <div
+                        role="menu"
+                        className="absolute right-0 mt-1.5 w-60 max-w-[calc(100vw-2rem)] rounded-xl border p-2 z-40 space-y-1.5"
+                        style={{
+                          backgroundColor: 'var(--vico-bg-surface)',
+                          borderColor: 'var(--vico-border)',
+                          boxShadow: 'var(--vico-shadow-md)',
+                        }}
+                      >
+                        {currentReport && isEditable && (
+                          <div>
+                            <ShiftMoveControl
+                              compact
+                              reportId={currentReport.id}
+                              reportDate={currentReport.report_date}
+                              shiftCode={currentReport.shift_code}
+                              shiftOptions={shiftOptions}
+                              onMoved={(res) => {
+                                setCurrentReport({
+                                  ...currentReport,
+                                  report_date: res.report_date,
+                                  shift_code: res.shift_code,
+                                  shift_label: res.shift_label,
+                                });
+                                onShiftContextChange(res.report_date, res.shift_code);
+                                const msg = `Đã chuyển phiếu sang ${res.shift_label}.`;
+                                setStatusMsg({ type: 'ok', text: msg });
+                                toast.success(msg);
+                                setMoreMenuOpen(false);
+                              }}
+                            />
+                          </div>
+                        )}
+
+                        {currentReport &&
+                          !currentReport.is_editable_now &&
+                          canUnlock && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMoreMenuOpen(false);
+                                setConfirmState({ kind: 'unlock' });
+                              }}
+                              className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2 text-left transition hover:opacity-85"
+                              style={{
+                                backgroundColor: 'var(--vico-warning-soft)',
+                                color: 'var(--vico-warning-text)',
+                              }}
+                            >
+                              <Unlock className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Mở khóa 24h</span>
+                            </button>
+                          )}
+
+                        {canProposeProduct && onToggleProposeForm && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onToggleProposeForm();
+                              setMoreMenuOpen(false);
+                            }}
+                            className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2 text-left transition hover:opacity-85"
+                            style={{
+                              backgroundColor: showProposeForm
+                                ? 'var(--vico-primary-soft)'
+                                : 'var(--vico-bg-elevated)',
+                              color: showProposeForm
+                                ? 'var(--vico-primary-text)'
+                                : 'var(--vico-text-primary)',
+                            }}
+                          >
+                            <PlusCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>+ Đề xuất SP mới</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {currentReport && (
                   <button
                     type="button"
                     onClick={openExportModal}
-                    className="h-9 bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-[#344054] text-[13px] font-medium px-3.5 rounded-lg flex items-center gap-1.5 transition"
+                    className="vico-btn-secondary min-h-[44px] lg:min-h-0 lg:h-9 text-[13px] font-medium px-3.5 rounded-lg flex items-center gap-1.5"
                   >
-                    <Camera className="w-4 h-4 text-[#667085]" />
+                    <Camera className="w-4 h-4" aria-hidden="true" />
                     <span>Xuất ảnh gửi Zalo</span>
                   </button>
                 )}
 
-                {readOnlyView &&
-                currentReport &&
-                currentReport.is_editable_now &&
-                onEnterEditMode ? (
+                {readOnlyView && currentReport && canEditReport && onEnterEditMode ? (
                   <button
                     type="button"
                     onClick={onEnterEditMode}
-                    className="h-9 bg-[#4F46E5] hover:bg-[#4338CA] text-white text-[13px] font-semibold px-4 rounded-lg flex items-center gap-1.5 shadow-2xs transition"
+                    className="vico-btn-primary min-h-[44px] lg:min-h-0 lg:h-9 text-[13px] font-semibold px-4 rounded-lg flex items-center gap-1.5"
                   >
-                    <Pencil className="w-3.5 h-3.5" />
+                    <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Sửa nội dung</span>
                   </button>
                 ) : (
@@ -1342,9 +1769,9 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                       type="button"
                       disabled={saving}
                       onClick={saveReportInternal}
-                      className="h-9 bg-[#4F46E5] hover:bg-[#4338CA] disabled:opacity-50 text-white text-[13px] font-semibold px-4 rounded-lg flex items-center gap-1.5 shadow-2xs transition"
+                      className="vico-btn-primary min-h-[44px] lg:min-h-0 lg:h-9 text-[13px] font-semibold px-4 rounded-lg flex items-center gap-1.5"
                     >
-                      <Save className="w-3.5 h-3.5" />
+                      <Save className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>
                         {saving
                           ? 'Đang lưu...'
@@ -1359,41 +1786,84 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
               headerActionsEl,
             )}
 
-          <div className="bg-white rounded-xl border border-[#EAECF0] shadow-[0_1px_2px_rgba(16,24,40,0.03)] overflow-hidden">
-            {/* Header Khung Báo cáo & Thanh tóm tắt số liệu chuẩn Bảng XBuddy */}
-            <div className="bg-[#F9FAFB] border-b border-[#EAECF0] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-              <div className="flex flex-wrap items-center gap-y-1 divide-x divide-[#E4E7EC] text-[#475467]">
-                <span className="pr-3 font-bold text-[13px] text-[#101828]">
+          {currentReport && !currentReport.is_editable_now && canUnlock && (
+            <div
+              className="rounded-xl p-2.5 border flex flex-wrap items-center justify-between gap-2 text-xs"
+              style={{
+                backgroundColor: 'var(--vico-warning-soft)',
+                borderColor: 'var(--vico-warning)',
+                color: 'var(--vico-warning-text)',
+              }}
+            >
+              <span className="flex items-center gap-1.5 font-medium">
+                <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                Phiếu ngày {formatDateVn(currentReport.report_date)} đã quá hạn sửa 24h.
+              </span>
+              <button
+                type="button"
+                onClick={() => setConfirmState({ kind: 'unlock' })}
+                className="vico-btn-secondary h-7 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1"
+              >
+                <Unlock className="w-3.5 h-3.5" aria-hidden="true" />
+                Mở khóa 24h
+              </button>
+            </div>
+          )}
+
+          {/* 2. KHUNG BÁO CÁO NGÀY BM.KTCN.04.03 CHUẨN VÒNG 2 (1040px, 0px CUỘN NGANG) */}
+          <div
+            ref={gridContainerRef}
+            onKeyDown={handleTableKeyDown}
+            className="rounded-xl border overflow-hidden"
+            style={{
+              backgroundColor: 'var(--vico-bg-surface)',
+              borderColor: 'var(--vico-border)',
+              boxShadow: 'var(--vico-shadow-sm)',
+            }}
+          >
+            {/* Header Tóm tắt số liệu & Album Zalo */}
+            <div
+              className="border-b px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+              style={{
+                backgroundColor: 'var(--vico-bg-elevated)',
+                borderColor: 'var(--vico-border)',
+              }}
+            >
+              <div
+                className="flex flex-wrap items-center gap-y-1 gap-x-3"
+                style={{ color: 'var(--vico-text-secondary)' }}
+              >
+                <span className="font-bold text-[13px]" style={{ color: 'var(--vico-text-primary)' }}>
                   Chi tiết sản phẩm ({lines.length})
                 </span>
-                <span className="px-3">
+                <span>
                   Đánh giá:{' '}
-                  <strong className="text-[#101828] font-semibold tabular-nums">
+                  <strong className="font-semibold tabular-nums" style={{ color: 'var(--vico-text-primary)' }}>
                     {liveTotals.evaluated}
                   </strong>
                 </span>
-                <span className="px-3">
+                <span>
                   Đạt:{' '}
-                  <strong className="text-[#027A48] font-semibold tabular-nums">
+                  <strong className="font-semibold tabular-nums" style={{ color: 'var(--vico-success-text)' }}>
                     {livePass} ({formatPct(livePass, liveTotals.evaluated)})
                   </strong>
                 </span>
-                <span className="px-3">
+                <span>
                   Xử lý:{' '}
-                  <strong className="text-[#B54708] font-semibold tabular-nums">
+                  <strong className="font-semibold tabular-nums" style={{ color: 'var(--vico-warning-text)' }}>
                     {liveTotals.rework} ({formatPct(liveTotals.rework, liveTotals.evaluated)})
                   </strong>
                 </span>
-                <span className={liveTotals.photos > 0 ? 'px-3' : 'pl-3'}>
+                <span>
                   Hủy:{' '}
-                  <strong className="text-[#B42318] font-semibold tabular-nums">
+                  <strong className="font-semibold tabular-nums" style={{ color: 'var(--vico-danger-text)' }}>
                     {liveTotals.scrap} ({formatPct(liveTotals.scrap, liveTotals.evaluated)})
                   </strong>
                 </span>
                 {liveTotals.photos > 0 && (
-                  <span className="pl-3">
+                  <span>
                     Ảnh:{' '}
-                    <strong className="text-[#101828] font-semibold tabular-nums">
+                    <strong className="font-semibold tabular-nums" style={{ color: 'var(--vico-text-primary)' }}>
                       {liveTotals.photos}
                     </strong>
                   </span>
@@ -1406,43 +1876,33 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                     href={`/?album=${currentReport.album_share_token}`}
                     target="_blank"
                     rel="noreferrer"
-                    className="text-[#4F46E5] hover:underline font-semibold inline-flex items-center gap-1 mr-1"
+                    className="min-h-[44px] sm:min-h-0 hover:underline font-semibold inline-flex items-center gap-1 px-1"
+                    style={{ color: 'var(--vico-primary-text)' }}
                   >
-                    <ExternalLink className="w-3.5 h-3.5" />
+                    <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
                     Mở Album Zalo ({currentReport.summary_stats.total_photos} ảnh)
                   </a>
                 )}
 
-                {isEditable && (
+                {isEditable && trayItems.length === 0 && (
                   <button
                     type="button"
                     onClick={() => trayInputRef.current?.click()}
-                    className="h-8 px-2.5 rounded-lg bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-[#344054] font-medium inline-flex items-center gap-1.5 transition"
+                    className="vico-btn-secondary min-h-[44px] lg:min-h-0 lg:h-8 px-2.5 rounded-lg font-medium inline-flex items-center gap-1.5"
                   >
-                    <ImagePlus className="w-3.5 h-3.5 text-[#4F46E5]" />
+                    <ImagePlus
+                      className="w-3.5 h-3.5"
+                      style={{ color: 'var(--vico-primary-text)' }}
+                      aria-hidden="true"
+                    />
                     <span>+ Tải nhiều ảnh</span>
-                  </button>
-                )}
-
-                {canProposeProduct && onToggleProposeForm && (
-                  <button
-                    type="button"
-                    onClick={onToggleProposeForm}
-                    className={`h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 transition ${
-                      showProposeForm
-                        ? 'bg-[#EEF2FF] border-[#C7D2FE] text-[#4338CA]'
-                        : 'bg-white border-[#D0D5DD] hover:bg-[#F9FAFB] text-[#475467]'
-                    }`}
-                  >
-                    <PlusCircle className="w-3.5 h-3.5 text-[#4F46E5]" />
-                    <span>+ Đề xuất SP mới</span>
                   </button>
                 )}
               </div>
             </div>
 
-            {/* Danh sách từng Sản phẩm (Mỗi SP 2 dòng chuẩn Card/Table XBuddy) */}
-            <div className="p-4 space-y-3">
+            {/* Danh sách từng Sản phẩm (Product Header Row 36px + Defect Sub-rows 36px) */}
+            <div className="p-3 space-y-2.5">
               {lines.map((line, lineIdx) => {
                 const prod = findProductInfo(line.product_id);
                 const evQty = Number(line.evaluated_qty) || 0;
@@ -1464,53 +1924,82 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                   ? evQty
                   : Math.max(0, evQty - totalScrapOfLine - maxReworkOfLine);
 
+                const headerNavRow = navRowSeq++;
+
                 return (
                   <div
                     key={line.uid}
-                    className="border border-[#EAECF0] rounded-xl overflow-hidden bg-white"
+                    className="border rounded-xl overflow-visible"
+                    style={{
+                      backgroundColor: 'var(--vico-bg-surface)',
+                      borderColor: 'var(--vico-border)',
+                    }}
                   >
-                    {/* DÒNG 1: Header Sản phẩm nền #F9FAFB chuẩn Table Header của các biểu mẫu khác */}
-                    <div className="bg-[#F9FAFB] px-3.5 py-2.5 border-b border-[#EAECF0] flex flex-wrap lg:flex-nowrap items-center gap-2.5 text-xs">
-                      <span className="shrink-0 w-6 text-[12px] font-bold text-[#4F46E5] tabular-nums">
+                    {/* PRODUCT HEADER ROW (~36px trên lg+, card dọc thoáng trên mobile/tablet) */}
+                    <div
+                      className="min-h-[36px] p-3 lg:px-3 lg:py-1 border-b flex flex-wrap lg:flex-nowrap items-center gap-2.5 lg:gap-2 text-xs rounded-t-xl"
+                      style={{
+                        backgroundColor: 'var(--vico-bg-elevated)',
+                        borderColor: 'var(--vico-border)',
+                      }}
+                    >
+                      <span
+                        className="shrink-0 w-6 text-[12px] font-bold tabular-nums"
+                        style={{ color: 'var(--vico-primary-text)' }}
+                      >
                         #{lineIdx + 1}
                       </span>
 
-                      <select
-                        aria-label={`Chọn sản phẩm dòng ${lineIdx + 1}`}
-                        disabled={!isEditable}
-                        value={line.product_id}
-                        onChange={(e) => {
-                          const newProdId = Number(e.target.value);
-                          setLines((prev) =>
-                            prev.map((l) =>
-                              l.uid === line.uid ? { ...l, product_id: newProdId } : l,
-                            ),
-                          );
-                        }}
-                        className="w-full sm:w-auto sm:min-w-[210px] sm:flex-1 sm:max-w-xs h-8 bg-white border border-[#D0D5DD] rounded-lg px-2.5 text-[12.5px] font-semibold text-[#101828] focus:outline-none focus:border-[#4F46E5] disabled:bg-[#F9FAFB] disabled:text-[#667085]"
-                      >
-                        {prod &&
-                          !activeProducts.some((ap) => ap.id === prod.id) && (
-                            <option value={prod.id}>
-                              {prod.name} ({prod.code}) [Lịch sử]
+                      <div className="w-full sm:w-auto sm:flex-1 sm:min-w-[180px]" data-nav-row={headerNavRow} data-nav-col="product">
+                        <select
+                          aria-label={`Chọn sản phẩm dòng ${lineIdx + 1}`}
+                          disabled={!isEditable}
+                          value={line.product_id}
+                          onChange={(e) => {
+                            const newProdId = Number(e.target.value);
+                            setLines((prev) =>
+                              prev.map((l) =>
+                                l.uid === line.uid ? { ...l, product_id: newProdId } : l,
+                              ),
+                            );
+                          }}
+                          className="w-full min-h-[44px] lg:min-h-0 lg:h-[28px] border rounded-md px-2 text-xs font-semibold focus:outline-none"
+                          style={{
+                            backgroundColor: 'var(--vico-bg-surface)',
+                            borderColor: 'var(--vico-border-strong)',
+                            color: 'var(--vico-text-primary)',
+                          }}
+                        >
+                          {prod &&
+                            !activeProducts.some((ap) => ap.id === prod.id) && (
+                              <option value={prod.id}>
+                                {prod.name} ({prod.code}) [Lịch sử]
+                              </option>
+                            )}
+                          {activeProducts.map((ap) => (
+                            <option key={ap.id} value={ap.id}>
+                              {ap.name} ({ap.code})
                             </option>
-                          )}
-                        {activeProducts.map((ap) => (
-                          <option key={ap.id} value={ap.id}>
-                            {ap.name} ({ap.code})
-                          </option>
-                        ))}
-                      </select>
-
-                      <div
-                        className="text-[11.5px] text-[#667085] truncate max-w-[210px] px-1"
-                        title={`Khách hàng: ${prod?.customer?.name || prod?.customer?.code || '—'} · Mác thép: ${prod?.steel_grade || '—'}`}
-                      >
-                        {prod?.customer?.name || prod?.customer?.code || '—'} · {prod?.steel_grade || '—'}
+                          ))}
+                        </select>
                       </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <span className="font-semibold text-[#475467]">SL đánh giá:</span>
+                      <div
+                        className="text-[11px] whitespace-normal break-words leading-snug lg:max-w-[260px]"
+                        style={{ color: 'var(--vico-text-muted)' }}
+                        title={`Khách hàng: ${prod?.customer?.name || prod?.customer?.code || '—'} · Mác thép: ${prod?.steel_grade || '—'}`}
+                      >
+                        {prod?.customer?.code || prod?.customer?.name || '—'} · {prod?.steel_grade || '—'}
+                      </div>
+
+                      <div
+                        className="flex items-center gap-1.5 lg:gap-1 shrink-0"
+                        data-nav-row={headerNavRow}
+                        data-nav-col="eval_qty"
+                      >
+                        <span className="font-semibold text-[11px]" style={{ color: 'var(--vico-text-secondary)' }}>
+                          SL đánh giá:
+                        </span>
                         <input
                           type="number"
                           min={1}
@@ -1524,16 +2013,38 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                               ),
                             );
                           }}
-                          className="h-8 w-16 bg-white border border-[#D0D5DD] rounded-lg px-2 text-[12.5px] font-semibold text-center text-[#101828] tabular-nums focus:outline-none focus:border-[#4F46E5] disabled:bg-[#F9FAFB] disabled:text-[#667085]"
+                          className="min-h-[44px] lg:min-h-0 lg:h-[28px] w-20 lg:w-14 border rounded-md px-1.5 text-xs font-semibold text-center tabular-nums focus:outline-none"
+                          style={{
+                            backgroundColor: 'var(--vico-bg-surface)',
+                            borderColor: 'var(--vico-border-strong)',
+                            color: 'var(--vico-text-primary)',
+                          }}
                         />
                       </div>
 
-                      <span className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#ECFDF3] text-[#027A48] text-[11.5px] font-semibold tabular-nums">
-                        <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[#12B76A]" />
+                      <span
+                        className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold tabular-nums"
+                        style={{
+                          backgroundColor: 'var(--vico-success-soft)',
+                          color: 'var(--vico-success-text)',
+                        }}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="w-1.5 h-1.5 rounded-full"
+                          style={{ backgroundColor: 'var(--vico-success)' }}
+                        />
                         Đạt: {netLinePass} ({formatPct(netLinePass, evQty)})
                       </span>
 
-                      <label className="h-8 shrink-0 inline-flex items-center gap-1.5 cursor-pointer select-none bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] px-2.5 rounded-lg font-medium text-[#344054]">
+                      <label
+                        className="min-h-[44px] lg:min-h-0 lg:h-[28px] shrink-0 inline-flex items-center gap-1.5 lg:gap-1 cursor-pointer select-none border px-3 lg:px-2 rounded-md text-[11.5px] font-medium"
+                        style={{
+                          backgroundColor: 'var(--vico-bg-surface)',
+                          borderColor: 'var(--vico-border-strong)',
+                          color: 'var(--vico-text-primary)',
+                        }}
+                      >
                         <input
                           type="checkbox"
                           disabled={!isEditable}
@@ -1555,15 +2066,16 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                               ),
                             );
                           }}
-                          className="rounded border-[#D0D5DD] accent-[#4F46E5]"
+                          className="rounded"
                         />
                         <span>Đạt 100%</span>
                       </label>
 
-                      <div className="ml-auto flex items-center gap-1.5 shrink-0">
+                      <div className="ml-auto flex items-center gap-1.5 lg:gap-1 shrink-0 relative" data-bm0403-line-menu>
                         {isEditable && !line.is_100_pass && (
                           <button
                             type="button"
+                            tabIndex={-1}
                             onClick={() => {
                               const newRow = createEmptyDefectRow();
                               setLines((prev) =>
@@ -1575,30 +2087,58 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                               );
                               setTargetRowUid(newRow.uid);
                             }}
-                            className="h-8 px-2.5 rounded-lg bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] font-semibold text-[#344054] inline-flex items-center gap-1 transition"
+                            className="vico-btn-secondary min-h-[44px] lg:min-h-0 lg:h-[28px] px-3 lg:px-2 rounded-md text-[11.5px] font-semibold inline-flex items-center gap-1"
                           >
-                            <Plus className="w-3.5 h-3.5 text-[#4F46E5]" />
-                            <span>Thêm lỗi</span>
+                            <Plus
+                              className="w-3 h-3"
+                              style={{ color: 'var(--vico-primary-text)' }}
+                              aria-hidden="true"
+                            />
+                            <span>Lỗi</span>
                           </button>
                         )}
 
                         {isEditable && lines.length > 1 && (
-                          <button
-                            type="button"
-                            title="Xóa dòng sản phẩm này"
-                            onClick={() => {
-                              revokeLinesPendingUrls([line]);
-                              setLines((prev) => prev.filter((l) => l.uid !== line.uid));
-                            }}
-                            className="h-8 w-8 inline-flex items-center justify-center text-[#667085] hover:text-[#B42318] hover:bg-[#FEF3F2] rounded-lg transition"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              tabIndex={-1}
+                              aria-label={`Tùy chọn sản phẩm dòng ${lineIdx + 1}`}
+                              onClick={() =>
+                                setOpenLineMenuUid((cur) => (cur === line.uid ? null : line.uid))
+                              }
+                              className="vico-btn-secondary min-h-[44px] min-w-[44px] lg:min-h-0 lg:min-w-0 lg:h-[28px] lg:w-[28px] rounded-md inline-flex items-center justify-center"
+                            >
+                              <MoreHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+
+                            {openLineMenuUid === line.uid && (
+                              <div
+                                role="menu"
+                                className="absolute right-0 top-8 w-44 rounded-xl border p-1.5 z-30"
+                                style={{
+                                  backgroundColor: 'var(--vico-bg-surface)',
+                                  borderColor: 'var(--vico-border)',
+                                  boxShadow: 'var(--vico-shadow-md)',
+                                }}
+                              >
+                                <button
+                                  type="button"
+                                  tabIndex={-1}
+                                  onClick={() => requestDeleteLine(line, lineIdx + 1)}
+                                  className="vico-btn-destructive w-full h-8 px-2.5 rounded-lg text-xs font-semibold flex items-center gap-1.5"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <span>Xóa sản phẩm #{lineIdx + 1}</span>
+                                </button>
+                              </div>
+                            )}
+                          </>
                         )}
                       </div>
                     </div>
 
-                    {/* DÒNG 2: Hoặc Lô Đạt 100%, hoặc Dòng lỗi hợp nhất [Xử lý / Hủy] + SL + Tình trạng lỗi + Ghi chú + Ảnh */}
+                    {/* DEFECT SUB-ROWS (~36px) hoặc Lô Đạt 100% */}
                     {line.is_100_pass ? (
                       <div
                         onDragOver={(e) => {
@@ -1633,11 +2173,25 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                             }
                           }
                         }}
-                        className="px-3.5 py-2.5 bg-white flex flex-wrap items-center justify-between gap-2 text-xs text-[#475467]"
+                        className="min-h-[36px] p-3 lg:px-3 lg:py-1 flex flex-wrap items-center justify-between gap-2 text-xs rounded-b-xl"
+                        style={{
+                          backgroundColor: 'var(--vico-bg-surface)',
+                          color: 'var(--vico-text-secondary)',
+                        }}
                       >
-                        <span className="font-medium flex items-center gap-1.5 pl-6">
-                          <CheckCircle2 className="w-4 h-4 text-[#12B76A] shrink-0" />
-                          Lô hàng đạt 100%: <strong className="text-[#101828]">{evQty}/{evQty} SP</strong> · Xử lý: 0 · Hủy: 0
+                        <span className="font-medium flex items-center gap-1.5 pl-0 lg:pl-4">
+                          <CheckCircle2
+                            className="w-4 h-4 shrink-0"
+                            style={{ color: 'var(--vico-success)' }}
+                            aria-hidden="true"
+                          />
+                          <span>
+                            Lô hàng đạt 100%:{' '}
+                            <strong className="tabular-nums" style={{ color: 'var(--vico-text-primary)' }}>
+                              {evQty}/{evQty} SP
+                            </strong>{' '}
+                            · Xử lý: 0 · Hủy: 0
+                          </span>
                         </span>
                         <input
                           type="text"
@@ -1651,15 +2205,109 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                               ),
                             )
                           }
-                          className="h-8 bg-white border border-[#D0D5DD] rounded-lg px-2.5 text-xs text-[#101828] w-full sm:w-72 focus:outline-none focus:border-[#4F46E5]"
+                          className="min-h-[44px] lg:min-h-0 lg:h-[28px] border rounded-md px-2 text-xs w-full sm:w-72 focus:outline-none"
+                          style={{
+                            backgroundColor: 'var(--vico-bg-surface)',
+                            borderColor: 'var(--vico-border-strong)',
+                            color: 'var(--vico-text-primary)',
+                          }}
                         />
                       </div>
                     ) : (
-                      <div className="divide-y divide-[#F2F4F7] bg-white">
+                      <div className="divide-y" style={{ borderColor: 'var(--vico-border)' }}>
                         {line.defect_rows.map((row) => {
                           const isTarget = targetRowUid === row.uid;
                           const isScrap = row.disposition === 'SCRAP';
                           const rowQty = Number(row.qty) || 0;
+                          const subNavRow = navRowSeq++;
+                          const savedPhotoCount = currentReport ? row.attachments.length : 0;
+                          const totalRowPhotos = savedPhotoCount + row.pendingPhotos.length;
+                          const usePhotoGalleryRow = totalRowPhotos > 2;
+
+                          const renderRowThumbnails = (sizeClass: string) => (
+                            <>
+                              {row.attachments.map((att, attIdx) => (
+                                <div
+                                  key={`att_${att.id}`}
+                                  onClick={(ev) => {
+                                    ev.stopPropagation();
+                                    openRowPhotoLightbox(line, row, attIdx);
+                                  }}
+                                  className={`relative group ${sizeClass} rounded overflow-hidden border cursor-zoom-in shrink-0`}
+                                  style={{
+                                    borderColor: 'var(--vico-border-strong)',
+                                    backgroundColor: 'var(--vico-bg-surface)',
+                                  }}
+                                  title={`${att.original_filename} — Bấm để phóng to`}
+                                >
+                                  {currentReport && (
+                                    <img
+                                      src={`${API_BASE}/api/reports/public-album/${currentReport.album_share_token}/photos/${att.id}?k=${currentReport.album_photo_key}`}
+                                      alt={att.original_filename}
+                                      className="w-full h-full object-cover"
+                                    />
+                                  )}
+                                  {isEditable && (
+                                    <button
+                                      type="button"
+                                      tabIndex={-1}
+                                      aria-label="Xóa ảnh đính kèm"
+                                      onClick={(ev) => {
+                                        ev.stopPropagation();
+                                        setConfirmState({
+                                          kind: 'delete_photo',
+                                          lineUid: line.uid,
+                                          rowUid: row.uid,
+                                          attachmentId: att.id,
+                                          filename: att.original_filename,
+                                        });
+                                      }}
+                                      className="absolute top-0 right-0 z-10 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 inline-flex items-center justify-center bg-slate-900/75 text-white rounded-bl sm:p-0.5 opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 transition"
+                                    >
+                                      <X className="w-2.5 h-2.5" aria-hidden="true" />
+                                    </button>
+                                  )}
+                                </div>
+                              ))}
+
+                              {row.pendingPhotos.map((p, pendIdx) => (
+                                <div
+                                  key={p.uid}
+                                  onClick={(ev) => {
+                                    ev.stopPropagation();
+                                    const offset = currentReport ? row.attachments.length : 0;
+                                    openRowPhotoLightbox(line, row, offset + pendIdx);
+                                  }}
+                                  className={`relative group ${sizeClass} rounded overflow-hidden border border-dashed cursor-zoom-in shrink-0`}
+                                  style={{
+                                    borderColor: 'var(--vico-primary)',
+                                    backgroundColor: 'var(--vico-bg-surface)',
+                                  }}
+                                  title={`${p.file.name} — Bấm để phóng to (Sẽ tải lên khi Lưu báo cáo)`}
+                                >
+                                  <img
+                                    src={p.previewUrl}
+                                    alt={p.file.name}
+                                    className="w-full h-full object-cover"
+                                  />
+                                  {isEditable && (
+                                    <button
+                                      type="button"
+                                      tabIndex={-1}
+                                      aria-label="Gỡ ảnh chờ tải lên"
+                                      onClick={(ev) => {
+                                        ev.stopPropagation();
+                                        handleRemovePendingPhoto(line.uid, row.uid, p.uid);
+                                      }}
+                                      className="absolute top-0 right-0 z-10 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 inline-flex items-center justify-center bg-slate-900/75 text-white rounded-bl sm:p-0.5 opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 transition"
+                                    >
+                                      <X className="w-2.5 h-2.5" aria-hidden="true" />
+                                    </button>
+                                  )}
+                                </div>
+                              ))}
+                            </>
+                          );
 
                           return (
                             <div
@@ -1710,40 +2358,43 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                                   }
                                 }
                               }}
-                              className={`px-3.5 py-2.5 flex flex-wrap lg:flex-nowrap items-center gap-2.5 text-xs border-l-2 transition ${
-                                trayItems.length > 0 && isTarget
-                                  ? 'border-l-[#4F46E5] bg-white'
-                                  : 'border-l-transparent bg-white hover:bg-[#F9FAFB]/60'
-                              }`}
+                              className="min-h-[36px] p-3 lg:px-3 lg:py-1.5 flex flex-col gap-2 text-xs border-l-2 transition"
+                              style={{
+                                backgroundColor:
+                                  trayItems.length > 0 && isTarget
+                                    ? 'var(--vico-primary-soft)'
+                                    : 'var(--vico-bg-surface)',
+                                borderLeftColor:
+                                  trayItems.length > 0 && isTarget
+                                    ? 'var(--vico-primary)'
+                                    : 'transparent',
+                              }}
                             >
-                              {/* Chấm chọn dòng nhận ảnh từ Khay tạm (chỉ hiện khi có ảnh trong khay) */}
-                              {trayItems.length > 0 && (
-                                <span
-                                  title={
-                                    isTarget
-                                      ? 'Đang chọn dòng này để nhận ảnh từ Khay ảnh tạm'
-                                      : 'Bấm vào dòng này để chọn nhận ảnh từ Khay ảnh tạm'
-                                  }
-                                  className="shrink-0 w-6 flex items-center justify-center cursor-pointer select-none"
-                                >
-                                  <span
-                                    className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center ${
-                                      isTarget
-                                        ? 'border-[#4F46E5]'
-                                        : 'border-[#D0D5DD] hover:border-[#98A2B3]'
-                                    }`}
-                                  >
-                                    {isTarget && (
-                                      <span className="w-1.5 h-1.5 rounded-full bg-[#4F46E5]" />
-                                    )}
-                                  </span>
-                                </span>
-                              )}
+                              <div className="flex flex-wrap xl:flex-nowrap items-center gap-2.5 lg:gap-2 min-w-0">
+                              {/* Radio chọn dòng nhận ảnh từ Khay ảnh tạm */}
+                              <input
+                                type="radio"
+                                name={`bm0403-photo-target-${currentReport?.id || 'draft'}`}
+                                tabIndex={-1}
+                                checked={isTarget}
+                                onChange={() => setTargetRowUid(row.uid)}
+                                onClick={(ev) => ev.stopPropagation()}
+                                title="Chọn dòng này nhận ảnh từ Khay ảnh tạm / Ctrl+V"
+                                aria-label="Chọn dòng nhận ảnh từ Khay ảnh tạm"
+                                className="shrink-0 w-4 h-4 lg:w-3.5 lg:h-3.5 cursor-pointer accent-indigo-600"
+                              />
 
-                              {/* Segmented Pill chuẩn XBuddy: Xử lý (Vàng cam) | Hủy (Đỏ) */}
-                              <div className="shrink-0 h-8 inline-flex items-center rounded-lg bg-[#F9FAFB] border border-[#EAECF0] p-0.5">
+                              {/* Segmented Pill: Xử lý | Hủy */}
+                              <div
+                                className="shrink-0 min-h-[44px] lg:min-h-0 lg:h-[28px] inline-flex items-center rounded-md border p-0 lg:p-0.5"
+                                style={{
+                                  backgroundColor: 'var(--vico-bg-elevated)',
+                                  borderColor: 'var(--vico-border)',
+                                }}
+                              >
                                 <button
                                   type="button"
+                                  tabIndex={-1}
                                   disabled={!isEditable}
                                   onClick={(ev) => {
                                     ev.stopPropagation();
@@ -1753,16 +2404,25 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                                       disposition: 'REWORK',
                                     }));
                                   }}
-                                  className={`h-full px-2.5 rounded-md text-xs transition-colors ${
+                                  className="min-h-[44px] lg:min-h-0 lg:h-full px-3 lg:px-2 rounded text-[11px] font-semibold transition-colors"
+                                  style={
                                     !isScrap
-                                      ? 'bg-[#D97706] text-white font-semibold'
-                                      : 'text-[#475467] hover:text-[#101828] font-medium'
-                                  }`}
+                                      ? {
+                                          backgroundColor: 'var(--vico-warning-soft)',
+                                          color: 'var(--vico-warning-text)',
+                                          border: '1px solid var(--vico-warning)',
+                                        }
+                                      : {
+                                          backgroundColor: 'transparent',
+                                          color: 'var(--vico-text-muted)',
+                                        }
+                                  }
                                 >
                                   Xử lý
                                 </button>
                                 <button
                                   type="button"
+                                  tabIndex={-1}
                                   disabled={!isEditable}
                                   onClick={(ev) => {
                                     ev.stopPropagation();
@@ -1772,19 +2432,35 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                                       disposition: 'SCRAP',
                                     }));
                                   }}
-                                  className={`h-full px-2.5 rounded-md text-xs transition-colors ${
+                                  className="min-h-[44px] lg:min-h-0 lg:h-full px-3 lg:px-2 rounded text-[11px] font-semibold transition-colors"
+                                  style={
                                     isScrap
-                                      ? 'bg-[#DC2626] text-white font-semibold'
-                                      : 'text-[#475467] hover:text-[#101828] font-medium'
-                                  }`}
+                                      ? {
+                                          backgroundColor: 'var(--vico-danger)',
+                                          color: '#ffffff',
+                                        }
+                                      : {
+                                          backgroundColor: 'transparent',
+                                          color: 'var(--vico-text-muted)',
+                                        }
+                                  }
                                 >
                                   Hủy
                                 </button>
                               </div>
 
                               {/* Số lượng lỗi + % */}
-                              <div className="shrink-0 flex items-center gap-1.5">
-                                <span className="font-medium text-[#667085]">SL:</span>
+                              <div
+                                className="shrink-0 flex items-center gap-1"
+                                data-nav-row={subNavRow}
+                                data-nav-col="defect_qty"
+                              >
+                                <span
+                                  className="font-medium text-[11px]"
+                                  style={{ color: 'var(--vico-text-muted)' }}
+                                >
+                                  SL:
+                                </span>
                                 <input
                                   type="number"
                                   min={0}
@@ -1797,138 +2473,111 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                                       qty: Math.max(0, Number(e.target.value) || 0),
                                     }))
                                   }
-                                  className="h-8 w-16 bg-white border border-[#D0D5DD] rounded-lg px-2 text-[12.5px] font-semibold text-center text-[#101828] tabular-nums focus:outline-none focus:border-[#4F46E5] disabled:bg-[#F9FAFB] disabled:text-[#667085]"
+                                  className="min-h-[44px] lg:min-h-0 lg:h-[28px] w-20 lg:w-14 border rounded-md px-1.5 text-xs font-semibold text-center tabular-nums focus:outline-none"
+                                  style={{
+                                    backgroundColor: 'var(--vico-bg-surface)',
+                                    borderColor: 'var(--vico-border-strong)',
+                                    color: 'var(--vico-text-primary)',
+                                  }}
                                 />
-                                <span className="text-[11px] text-[#667085] min-w-[40px] tabular-nums">
+                                <span
+                                  className="text-[11px] min-w-[38px] text-right tabular-nums"
+                                  style={{ color: 'var(--vico-text-muted)' }}
+                                >
                                   ({formatPct(rowQty, evQty)})
                                 </span>
                               </div>
 
-                              {/* Trường Tình trạng lỗi hợp nhất */}
-                              <select
-                                aria-label="Tình trạng lỗi"
-                                disabled={!isEditable}
-                                value={row.defect_type_id || ''}
-                                onChange={(e) =>
-                                  updateRow(line.uid, row.uid, (r) => ({
-                                    ...r,
-                                    defect_type_id: e.target.value
-                                      ? Number(e.target.value)
-                                      : null,
-                                  }))
-                                }
-                                className="h-8 w-full sm:w-auto sm:min-w-[200px] sm:flex-1 sm:max-w-xs bg-white border border-[#D0D5DD] rounded-lg px-2.5 text-[12.5px] font-medium text-[#101828] focus:outline-none focus:border-[#4F46E5] disabled:bg-[#F9FAFB] disabled:text-[#667085]"
+                              {/* Tình trạng lỗi */}
+                              <div
+                                className="w-full sm:w-auto sm:min-w-[155px] sm:flex-1 min-w-0"
+                                data-nav-row={subNavRow}
+                                data-nav-col="defect_type"
                               >
-                                <option value="">— Chọn tình trạng lỗi —</option>
-                                {defectTypes.map((dt) => (
-                                  <option key={dt.id} value={dt.id}>
-                                    {dt.name}
-                                  </option>
-                                ))}
-                              </select>
+                                <select
+                                  aria-label="Tình trạng lỗi"
+                                  disabled={!isEditable}
+                                  value={row.defect_type_id || ''}
+                                  onChange={(e) =>
+                                    updateRow(line.uid, row.uid, (r) => ({
+                                      ...r,
+                                      defect_type_id: e.target.value
+                                        ? Number(e.target.value)
+                                        : null,
+                                    }))
+                                  }
+                                  className="min-h-[44px] lg:min-h-0 lg:h-[28px] w-full border rounded-md px-2 text-xs font-medium focus:outline-none"
+                                  style={{
+                                    backgroundColor: 'var(--vico-bg-surface)',
+                                    borderColor: 'var(--vico-border-strong)',
+                                    color: 'var(--vico-text-primary)',
+                                  }}
+                                >
+                                  <option value="">— Chọn tình trạng lỗi —</option>
+                                  {defectTypes.map((dt) => (
+                                    <option key={dt.id} value={dt.id}>
+                                      {dt.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
 
-                              {/* Ghi chú gọn trên cùng dòng */}
-                              <input
-                                type="text"
-                                disabled={!isEditable}
-                                placeholder="Ghi chú chi tiết (nếu có)..."
-                                value={row.note}
-                                onChange={(e) =>
-                                  updateRow(line.uid, row.uid, (r) => ({
-                                    ...r,
-                                    note: e.target.value,
-                                  }))
-                                }
-                                className="h-8 w-full sm:w-auto sm:min-w-[140px] sm:flex-1 bg-white border border-[#D0D5DD] rounded-lg px-2.5 text-[12.5px] text-[#101828] focus:outline-none focus:border-[#4F46E5] disabled:bg-[#F9FAFB] disabled:text-[#667085]"
-                              />
+                              {/* Ghi chú */}
+                              <div
+                                className="w-full sm:w-auto sm:min-w-[120px] sm:flex-1 min-w-0"
+                                data-nav-row={subNavRow}
+                                data-nav-col="defect_note"
+                              >
+                                <input
+                                  type="text"
+                                  disabled={!isEditable}
+                                  placeholder="Ghi chú chi tiết (nếu có)..."
+                                  value={row.note}
+                                  onChange={(e) =>
+                                    updateRow(line.uid, row.uid, (r) => ({
+                                      ...r,
+                                      note: e.target.value,
+                                    }))
+                                  }
+                                  className="min-h-[44px] lg:min-h-0 lg:h-[28px] w-full border rounded-md px-2 text-xs focus:outline-none"
+                                  style={{
+                                    backgroundColor: 'var(--vico-bg-surface)',
+                                    borderColor: 'var(--vico-border-strong)',
+                                    color: 'var(--vico-text-primary)',
+                                  }}
+                                />
+                              </div>
 
-                              {/* Chùm ảnh đính kèm ngay trên cùng dòng */}
-                              <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-                                {row.attachments.map((att, attIdx) => (
-                                  <div
-                                    key={`att_${att.id}`}
-                                    onClick={(ev) => {
-                                      ev.stopPropagation();
-                                      openRowPhotoLightbox(line, row, attIdx);
-                                    }}
-                                    className="relative group w-8 h-8 rounded-md overflow-hidden border border-[#D0D5DD] bg-white cursor-zoom-in"
-                                    title={`${att.original_filename} — Bấm để phóng to`}
-                                  >
-                                    {currentReport && (
-                                      <img
-                                        src={`${API_BASE}/api/reports/public-album/${currentReport.album_share_token}/photos/${att.id}`}
-                                        alt={att.original_filename}
-                                        className="w-full h-full object-cover"
-                                      />
-                                    )}
-                                    <span className="pointer-events-none absolute inset-0 bg-black/25 flex items-center justify-center opacity-0 group-hover:opacity-100 transition">
-                                      <ZoomIn className="w-3.5 h-3.5 text-white drop-shadow" />
-                                    </span>
-                                    {isEditable && (
-                                      <button
-                                        type="button"
-                                        aria-label="Xóa ảnh đính kèm"
-                                        onClick={(ev) => {
-                                          ev.stopPropagation();
-                                          handleDeleteUploadedPhoto(line.uid, row.uid, att.id);
-                                        }}
-                                        className="absolute top-0 right-0 z-10 bg-slate-900/75 text-white rounded-bl p-1 opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 transition"
-                                      >
-                                        <X className="w-2.5 h-2.5" />
-                                      </button>
-                                    )}
-                                  </div>
-                                ))}
+                              {/* Thumbnail inline (1-2 ảnh) + Phóng to + + Ảnh + Xóa dòng */}
+                              <div className="flex items-center gap-1.5 lg:gap-1 shrink-0 ml-auto">
+                                {!usePhotoGalleryRow && renderRowThumbnails('w-10 h-10 lg:w-7 lg:h-7')}
 
-                                {row.pendingPhotos.map((p, pendIdx) => (
-                                  <div
-                                    key={p.uid}
-                                    onClick={(ev) => {
-                                      ev.stopPropagation();
-                                      const offset = currentReport ? row.attachments.length : 0;
-                                      openRowPhotoLightbox(line, row, offset + pendIdx);
-                                    }}
-                                    className="relative group w-8 h-8 rounded-md overflow-hidden border border-dashed border-[#4F46E5] bg-white cursor-zoom-in"
-                                    title={`${p.file.name} — Bấm để phóng to (Sẽ tải lên khi Lưu báo cáo)`}
-                                  >
-                                    <img
-                                      src={p.previewUrl}
-                                      alt={p.file.name}
-                                      className="w-full h-full object-cover"
-                                    />
-                                    <span className="pointer-events-none absolute inset-0 bg-black/25 flex items-center justify-center opacity-0 group-hover:opacity-100 transition">
-                                      <ZoomIn className="w-3.5 h-3.5 text-white drop-shadow" />
-                                    </span>
-                                    {isEditable && (
-                                      <button
-                                        type="button"
-                                        aria-label="Gỡ ảnh chờ tải lên"
-                                        onClick={(ev) => {
-                                          ev.stopPropagation();
-                                          handleRemovePendingPhoto(line.uid, row.uid, p.uid);
-                                        }}
-                                        className="absolute top-0 right-0 z-10 bg-slate-900/75 text-white rounded-bl p-1 opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 transition"
-                                      >
-                                        <X className="w-2.5 h-2.5" />
-                                      </button>
-                                    )}
-                                  </div>
-                                ))}
-
-                                {(currentReport ? row.attachments.length : 0) +
-                                  row.pendingPhotos.length >
-                                  0 && (
+                                {totalRowPhotos > 0 && (
                                   <button
                                     type="button"
+                                    tabIndex={-1}
                                     onClick={(ev) => {
                                       ev.stopPropagation();
                                       openRowPhotoLightbox(line, row, 0);
                                     }}
-                                    title="Phóng to xem ảnh kích thước thật & chuyển các ảnh của lỗi này"
-                                    className="h-8 inline-flex items-center gap-1 px-2.5 rounded-lg border border-[#D0D5DD] hover:bg-[#F9FAFB] text-xs font-medium text-[#344054] bg-white transition"
+                                    title="Phóng to xem ảnh kích thước thật"
+                                    aria-label={
+                                      usePhotoGalleryRow
+                                        ? `Phóng to ${totalRowPhotos} ảnh`
+                                        : 'Phóng to'
+                                    }
+                                    className={
+                                      usePhotoGalleryRow
+                                        ? 'vico-btn-secondary min-h-[44px] lg:min-h-0 lg:h-[28px] px-2.5 lg:px-2 inline-flex items-center gap-1 rounded-md text-[11.5px] font-semibold whitespace-nowrap shrink-0 tabular-nums'
+                                        : 'vico-btn-secondary min-h-[44px] min-w-[44px] lg:min-h-0 lg:min-w-0 lg:h-[28px] lg:w-[28px] inline-flex items-center justify-center rounded-md shrink-0'
+                                    }
                                   >
-                                    <ZoomIn className="w-3.5 h-3.5 text-[#4F46E5]" />
-                                    <span>Phóng to</span>
+                                    <ZoomIn
+                                      className="w-3.5 h-3.5 shrink-0"
+                                      style={{ color: 'var(--vico-primary-text)' }}
+                                      aria-hidden="true"
+                                    />
+                                    {usePhotoGalleryRow && <span>{totalRowPhotos} ảnh</span>}
                                   </button>
                                 )}
 
@@ -1936,12 +2585,17 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                                   <label
                                     onClick={(ev) => ev.stopPropagation()}
                                     title="Chọn ảnh từ máy, kéo thả từ Khay tạm hoặc bấm dòng rồi Ctrl+V"
-                                    className="h-8 cursor-pointer inline-flex items-center gap-1 px-2.5 rounded-lg border border-[#D0D5DD] hover:bg-[#F9FAFB] text-xs font-medium text-[#344054] bg-white transition"
+                                    className="vico-btn-secondary min-h-[44px] lg:min-h-0 lg:h-[28px] cursor-pointer inline-flex items-center gap-1 px-3 lg:px-2 rounded-md text-[11.5px] font-medium whitespace-nowrap shrink-0"
                                   >
-                                    <ImagePlus className="w-3.5 h-3.5 text-[#4F46E5]" />
+                                    <ImagePlus
+                                      className="w-3.5 h-3.5 shrink-0"
+                                      style={{ color: 'var(--vico-primary-text)' }}
+                                      aria-hidden="true"
+                                    />
                                     <span>+ Ảnh</span>
                                     <input
                                       type="file"
+                                      tabIndex={-1}
                                       accept="image/*"
                                       multiple
                                       className="hidden"
@@ -1960,34 +2614,34 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                                     />
                                   </label>
                                 )}
+
+                                {isEditable && line.defect_rows.length > 1 && (
+                                  <button
+                                    type="button"
+                                    tabIndex={-1}
+                                    title="Xóa dòng lỗi này"
+                                    aria-label="Xóa dòng lỗi"
+                                    onClick={(ev) => {
+                                      ev.stopPropagation();
+                                      requestDeleteDefectRow(line.uid, row);
+                                    }}
+                                    className="shrink-0 min-h-[44px] min-w-[44px] lg:min-h-0 lg:min-w-0 lg:h-7 lg:w-7 inline-flex items-center justify-center rounded-md transition hover:opacity-80"
+                                    style={{ color: 'var(--vico-danger-text)' }}
+                                  >
+                                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                                  </button>
+                                )}
+                              </div>
                               </div>
 
-                              {isEditable && line.defect_rows.length > 1 && (
-                                <button
-                                  type="button"
-                                  title="Xóa dòng lỗi này"
-                                  onClick={(ev) => {
-                                    ev.stopPropagation();
-                                    for (const p of row.pendingPhotos) {
-                                      URL.revokeObjectURL(p.previewUrl);
-                                    }
-                                    setLines((prev) =>
-                                      prev.map((l) =>
-                                        l.uid === line.uid
-                                          ? {
-                                              ...l,
-                                              defect_rows: l.defect_rows.filter(
-                                                (x) => x.uid !== row.uid,
-                                              ),
-                                            }
-                                          : l,
-                                      ),
-                                    );
-                                  }}
-                                  className="shrink-0 h-8 w-8 inline-flex items-center justify-center text-[#667085] hover:text-[#B42318] hover:bg-[#FEF3F2] rounded-lg transition"
+                              {usePhotoGalleryRow && (
+                                <div
+                                  data-bm0403-photo-gallery
+                                  className="pl-0 lg:pl-6 pt-2 border-t border-dashed flex flex-wrap items-center gap-1.5 max-h-40 overflow-y-auto"
+                                  style={{ borderColor: 'var(--vico-border)' }}
                                 >
-                                  <X className="w-3.5 h-3.5" />
-                                </button>
+                                  {renderRowThumbnails('w-11 h-11 lg:w-9 lg:h-9')}
+                                </div>
                               )}
                             </div>
                           );
@@ -2001,7 +2655,13 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
 
             {/* Chân biểu mẫu: 1 nút Thêm sản phẩm + Ghi chú ca thu gọn */}
             {((isEditable && activeProducts.length > 0) || isEditable || isNotesVisible) && (
-              <div className="px-4 py-3 border-t border-[#EAECF0] bg-[#F9FAFB] flex flex-wrap items-center gap-3">
+              <div
+                className="px-3.5 py-2.5 border-t flex flex-wrap items-center gap-3"
+                style={{
+                  backgroundColor: 'var(--vico-bg-elevated)',
+                  borderColor: 'var(--vico-border)',
+                }}
+              >
                 {isEditable && activeProducts.length > 0 && (
                   <button
                     type="button"
@@ -2010,9 +2670,13 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                       setLines((prev) => [...prev, nl]);
                       setTargetRowUid(nl.defect_rows[0].uid);
                     }}
-                    className="h-9 px-3.5 bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] rounded-lg text-[12.5px] font-semibold text-[#344054] inline-flex items-center gap-1.5 transition"
+                    className="vico-btn-secondary min-h-[44px] lg:min-h-0 lg:h-9 px-3.5 rounded-lg text-[12.5px] font-semibold inline-flex items-center gap-1.5"
                   >
-                    <Plus className="w-4 h-4 text-[#4F46E5]" />
+                    <Plus
+                      className="w-4 h-4"
+                      style={{ color: 'var(--vico-primary-text)' }}
+                      aria-hidden="true"
+                    />
                     <span>Thêm sản phẩm</span>
                   </button>
                 )}
@@ -2021,13 +2685,15 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                   isEditable && (
                     <button
                       type="button"
+                      tabIndex={-1}
                       onClick={() => {
                         setShowReportNotes(true);
                         setTimeout(() => reportNotesInputRef.current?.focus(), 0);
                       }}
-                      className="h-9 px-3 rounded-lg text-[12.5px] font-medium text-[#475467] hover:text-[#101828] hover:bg-white border border-transparent hover:border-[#D0D5DD] inline-flex items-center gap-1 transition"
+                      className="min-h-[44px] lg:min-h-0 lg:h-9 px-3 rounded-lg text-[12.5px] font-medium inline-flex items-center gap-1 transition hover:opacity-80"
+                      style={{ color: 'var(--vico-text-muted)' }}
                     >
-                      <Plus className="w-3.5 h-3.5 text-[#667085]" />
+                      <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>Ghi chú ca</span>
                     </button>
                   )
@@ -2040,16 +2706,22 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                       value={reportNotes}
                       onChange={(e) => setReportNotes(e.target.value)}
                       placeholder="Ghi chú chung của ca sản xuất..."
-                      className="h-9 flex-1 bg-white border border-[#D0D5DD] rounded-lg px-3 text-[12.5px] text-[#101828] focus:outline-none focus:border-[#4F46E5] disabled:bg-[#F9FAFB] disabled:text-[#667085]"
+                      className="min-h-[44px] lg:min-h-0 lg:h-9 flex-1 border rounded-lg px-3 text-[12.5px] focus:outline-none"
+                      style={{
+                        backgroundColor: 'var(--vico-bg-surface)',
+                        borderColor: 'var(--vico-border-strong)',
+                        color: 'var(--vico-text-primary)',
+                      }}
                     />
                     {isEditable && reportNotes.length === 0 && (
                       <button
                         type="button"
+                        tabIndex={-1}
                         title="Thu gọn ghi chú ca"
                         onClick={() => setShowReportNotes(false)}
-                        className="h-9 w-9 shrink-0 inline-flex items-center justify-center rounded-lg border border-[#D0D5DD] bg-white text-[#667085] hover:text-[#101828] hover:bg-[#F9FAFB] transition"
+                        className="vico-btn-secondary min-h-[44px] min-w-[44px] lg:min-h-0 lg:min-w-0 lg:h-9 lg:w-9 shrink-0 inline-flex items-center justify-center rounded-lg"
                       >
-                        <X className="w-4 h-4" />
+                        <X className="w-4 h-4" aria-hidden="true" />
                       </button>
                     )}
                   </div>
@@ -2060,80 +2732,170 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
         </div>
       )}
 
-      {/* MODAL XUẤT ẢNH BẢNG 14 CỘT EXCEL & GỬI ZALO ĐỒNG BỘ MODAL XBUDDY */}
+      {/* MODAL XUẤT ẢNH BẢNG 14 CỘT EXCEL & GỬI ZALO */}
       {exportModalOpen && currentReport && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl border border-[#EAECF0]">
-            <div className="bg-white border-b border-[#EAECF0] px-6 py-4 flex items-center justify-between">
-              <div>
-                <h3 className="font-bold text-base text-[#101828]">
+        <div
+          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-2 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Xuất ảnh báo cáo 14 cột"
+        >
+          <div
+            className="rounded-2xl max-w-5xl w-full max-h-[92dvh] flex flex-col overflow-hidden border"
+            style={{
+              backgroundColor: 'var(--vico-bg-surface)',
+              borderColor: 'var(--vico-border)',
+              color: 'var(--vico-text-primary)',
+              boxShadow: 'var(--vico-shadow-md)',
+            }}
+          >
+            <div
+              className="border-b px-4 sm:px-6 py-3 sm:py-4 flex items-start justify-between gap-3"
+              style={{ borderColor: 'var(--vico-border)' }}
+            >
+              <div className="min-w-0 flex-1">
+                <h3
+                  className="font-bold text-sm sm:text-base whitespace-normal break-words leading-snug"
+                  style={{ color: 'var(--vico-text-primary)' }}
+                >
                   Ảnh Báo cáo Ngày chuẩn 14 cột ({currentReport.form_code})
                 </h3>
-                <p className="text-xs text-[#667085]">
+                <p
+                  className="text-xs whitespace-normal break-words leading-snug"
+                  style={{ color: 'var(--vico-text-muted)' }}
+                >
                   Bố cục 14 cột chuẩn BM.KTCN.04.03 kèm đường dẫn Album xem ảnh lỗi theo mã hàng.
                 </p>
               </div>
               <button
                 type="button"
+                title="Đóng"
+                aria-label="Đóng hộp thoại xuất ảnh"
                 onClick={() => setExportModalOpen(false)}
-                className="p-1.5 rounded-lg hover:bg-slate-100 text-[#667085]"
+                className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:h-8 sm:w-8 rounded-lg inline-flex items-center justify-center shrink-0 transition hover:opacity-80"
+                style={{ color: 'var(--vico-text-muted)' }}
               >
-                <X className="w-4 h-4" />
+                <X className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
 
-            <div className="p-4 bg-[#F8F9FB] flex-1 overflow-auto flex items-center justify-center">
+            <div
+              className="p-2.5 sm:p-4 flex-1 overflow-auto flex items-center justify-center"
+              style={{ backgroundColor: 'var(--vico-bg-muted)' }}
+            >
               {exportLoading ? (
-                <div className="py-16 text-sm text-[#667085] font-medium">
+                <div className="py-16 text-sm font-medium text-center" style={{ color: 'var(--vico-text-muted)' }}>
                   Đang kết xuất ảnh báo cáo độ nét cao...
                 </div>
               ) : exportPngUrl ? (
-                <img
-                  src={exportPngUrl}
-                  alt="BM.KTCN.04.03 PNG Preview"
-                  className="max-w-full h-auto rounded-lg border border-[#EAECF0] bg-white shadow-xs"
-                />
+                <div className="vico-print-paper p-2 rounded-lg border max-w-full overflow-auto" style={{ borderColor: 'var(--vico-border)' }}>
+                  <img
+                    src={exportPngUrl}
+                    alt="BM.KTCN.04.03 PNG Preview"
+                    className="max-w-full h-auto rounded"
+                  />
+                </div>
               ) : null}
             </div>
 
-            <div className="px-6 py-4 border-t border-[#EAECF0] bg-white space-y-3">
+            <div
+              className="px-4 sm:px-6 py-3 sm:py-4 border-t space-y-2.5"
+              style={{
+                backgroundColor: 'var(--vico-bg-surface)',
+                borderColor: 'var(--vico-border)',
+              }}
+            >
+              <div className="space-y-1">
+                <label
+                  htmlFor="bm0403-zalo-msg-preview"
+                  className="block text-[11px] font-semibold"
+                  style={{ color: 'var(--vico-text-muted)' }}
+                >
+                  Tin nhắn tóm tắt &amp; Link Album Zalo (bấm vào khung để chọn nhanh)
+                </label>
+                <textarea
+                  id="bm0403-zalo-msg-preview"
+                  ref={zaloMsgTextareaRef}
+                  readOnly
+                  rows={3}
+                  value={buildZaloAlbumMessage(currentReport)}
+                  onClick={(e) => e.currentTarget.select()}
+                  className="w-full rounded-lg border px-2.5 py-1.5 text-[11.5px] leading-snug font-mono resize-none focus:outline-none"
+                  style={{
+                    backgroundColor: 'var(--vico-bg-elevated)',
+                    borderColor: 'var(--vico-border-strong)',
+                    color: 'var(--vico-text-primary)',
+                  }}
+                />
+              </div>
+
+              {!canCopyImageToClipboard && (
+                <p className="text-[11px] leading-snug" style={{ color: 'var(--vico-text-muted)' }}>
+                  Đang truy cập qua HTTP: bấm &quot;Tải file PNG&quot; hoặc chuột phải vào ảnh →
+                  &quot;Sao chép hình ảnh&quot; để dán thẳng vào Zalo (Copy ảnh 1 chạm tự mở khi dùng
+                  HTTPS).
+                </p>
+              )}
+
               {copyFeedback && (
-                <div className="text-xs font-medium text-[#027A48] bg-[#ECFDF3] border border-[#ABEFC6] px-3 py-2 rounded-lg">
-                  {copyFeedback}
+                <div
+                  className="text-xs font-medium border px-3 py-2 rounded-lg whitespace-normal break-words"
+                  style={
+                    copyFeedback.type === 'ok'
+                      ? {
+                          backgroundColor: 'var(--vico-success-soft)',
+                          borderColor: 'var(--vico-success)',
+                          color: 'var(--vico-success-text)',
+                        }
+                      : {
+                          backgroundColor: 'var(--vico-warning-soft)',
+                          borderColor: 'var(--vico-warning)',
+                          color: 'var(--vico-warning-text)',
+                        }
+                  }
+                >
+                  {copyFeedback.text}
                 </div>
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={!exportPngBlob}
-                    onClick={handleCopyImageToClipboard}
-                    className="h-9 bg-[#4F46E5] hover:bg-[#4338CA] text-white text-xs font-semibold px-4 rounded-lg flex items-center gap-1.5 shadow-2xs transition"
-                  >
-                    <ClipboardCopy className="w-4 h-4" />
-                    1. Copy ảnh bảng vào Clipboard
-                  </button>
+                <div className="w-full sm:w-auto flex flex-wrap items-center gap-2">
+                  {canCopyImageToClipboard && (
+                    <button
+                      type="button"
+                      disabled={!exportPngBlob}
+                      onClick={handleCopyImageToClipboard}
+                      className="vico-btn-primary min-h-[44px] sm:min-h-0 sm:h-9 w-full sm:w-auto justify-center text-xs font-semibold px-4 rounded-lg flex items-center gap-1.5"
+                    >
+                      <ClipboardCopy className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span>1. Copy ảnh bảng vào Clipboard</span>
+                    </button>
+                  )}
 
                   {exportPngUrl && (
                     <a
                       href={exportPngUrl}
                       download={`BM_KTCN_04_03_${currentReport.workshop_unit.code}_${currentReport.report_date}.png`}
-                      className="h-9 bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-[#344054] text-xs font-medium px-3.5 rounded-lg flex items-center gap-1.5 transition"
+                      className={`${
+                        canCopyImageToClipboard ? 'vico-btn-secondary font-medium' : 'vico-btn-primary font-semibold'
+                      } min-h-[44px] sm:min-h-0 sm:h-9 w-full sm:w-auto justify-center text-xs px-3.5 rounded-lg flex items-center gap-1.5`}
                     >
-                      <Download className="w-4 h-4 text-[#667085]" />
-                      Tải file PNG
+                      <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span>Tải file PNG</span>
                     </a>
                   )}
 
                   <button
                     type="button"
                     onClick={handleCopyZaloAlbumMessage}
-                    className="h-9 bg-white border border-[#D0D5DD] hover:bg-[#F9FAFB] text-[#344054] text-xs font-medium px-3.5 rounded-lg flex items-center gap-1.5 transition"
+                    className="vico-btn-secondary min-h-[44px] sm:min-h-0 sm:h-9 w-full sm:w-auto justify-center text-xs font-medium px-3.5 rounded-lg flex items-center gap-1.5"
                   >
-                    <ClipboardCopy className="w-4 h-4 text-[#4F46E5]" />
-                    2. Copy tin nhắn + Link Album ({currentReport.summary_stats.total_photos}{' '}
-                    ảnh)
+                    <ClipboardCopy className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>
+                      {canCopyImageToClipboard
+                        ? `2. Copy tin nhắn + Link Album (${currentReport.summary_stats.total_photos} ảnh)`
+                        : `Copy tin nhắn + Link Album (${currentReport.summary_stats.total_photos} ảnh)`}
+                    </span>
                   </button>
                 </div>
 
@@ -2141,11 +2903,32 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                   href={`/?album=${currentReport.album_share_token}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="text-xs font-semibold text-[#4F46E5] hover:underline inline-flex items-center gap-1"
+                  className="text-xs font-semibold hover:underline inline-flex items-center gap-1"
+                  style={{ color: 'var(--vico-primary-text)' }}
                 >
-                  <ExternalLink className="w-3.5 h-3.5" />
+                  <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
                   Xem trước giao diện Album
                 </a>
+
+                {currentReport.summary_stats.total_photos > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span style={{ color: 'var(--vico-text-secondary)' }}>
+                      Link mở được đến {formatDateVn(currentReport.album_expires_at.slice(0, 10))}.
+                    </span>
+                    {canRevokeAlbumLink && (
+                      <button
+                        type="button"
+                        onClick={handleRevokeAlbumLink}
+                        className="min-h-[44px] sm:min-h-0 font-semibold hover:underline"
+                        style={{ color: 'var(--vico-danger-text)' }}
+                      >
+                        {confirmRevokeAlbum
+                          ? 'Bấm lần nữa để thu hồi (link đã gửi sẽ hỏng)'
+                          : 'Thu hồi link đã gửi'}
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -2163,29 +2946,28 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
             onClick={() => setLightbox(null)}
             className="fixed inset-0 z-[100] bg-black/92 text-white flex flex-col select-none"
           >
-            {/* Thanh công cụ phía trên */}
             <div
               onClick={(ev) => ev.stopPropagation()}
-              className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-black/60 border-b border-white/15 shrink-0"
+              className="flex items-start justify-between gap-3 px-4 py-3 bg-black/60 border-b border-white/15 shrink-0"
             >
-              <div className="min-w-0 flex flex-col">
-                <div className="flex items-center gap-2 text-sm font-semibold text-white truncate">
-                  <span className="truncate">{lightbox.title}</span>
-                  <span className="px-2 py-0.5 rounded-full bg-white/15 text-xs font-bold tabular-nums shrink-0">
-                    {lightbox.index + 1} / {lightbox.photos.length}
-                  </span>
-                  {lightboxNaturalDim && (
-                    <span className="text-xs text-zinc-300 font-mono shrink-0">
-                      {lightboxNaturalDim.w} × {lightboxNaturalDim.h} px
+              <div className="min-w-0 flex-1 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="min-w-0 flex flex-col">
+                  <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-white whitespace-normal break-words leading-snug">
+                    <span className="whitespace-normal break-words leading-snug">{lightbox.title}</span>
+                    <span className="px-2 py-0.5 rounded-full bg-white/15 text-xs font-bold tabular-nums shrink-0">
+                      {lightbox.index + 1} / {lightbox.photos.length}
                     </span>
-                  )}
+                    {lightboxNaturalDim && (
+                      <span className="text-xs text-zinc-300 font-mono shrink-0">
+                        {lightboxNaturalDim.w} × {lightboxNaturalDim.h} px
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-xs text-zinc-400 whitespace-normal break-words leading-snug">
+                    {lightbox.photos[lightbox.index].name}
+                  </span>
                 </div>
-                <span className="text-xs text-zinc-400 truncate">
-                  {lightbox.photos[lightbox.index].name}
-                </span>
-              </div>
 
-              <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setLightboxActualSize((v) => !v)}
@@ -2197,29 +2979,29 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                 >
                   {lightboxActualSize ? (
                     <>
-                      <Minimize2 className="w-3.5 h-3.5" />
+                      <Minimize2 className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>Vừa màn hình</span>
                     </>
                   ) : (
                     <>
-                      <Maximize2 className="w-3.5 h-3.5" />
+                      <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>Kích thước thật (1:1)</span>
                     </>
                   )}
                 </button>
-
-                <button
-                  type="button"
-                  aria-label="Đóng xem ảnh"
-                  onClick={() => setLightbox(null)}
-                  className="h-9 w-9 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 inline-flex items-center justify-center text-white transition"
-                >
-                  <X className="w-4 h-4" />
-                </button>
               </div>
+
+              <button
+                type="button"
+                title="Đóng"
+                aria-label="Đóng xem ảnh"
+                onClick={() => setLightbox(null)}
+                className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:h-9 sm:w-9 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 inline-flex items-center justify-center text-white transition shrink-0"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
             </div>
 
-            {/* Khu vực hiển thị ảnh + 2 nút điều hướng trái/phải */}
             <div className="relative flex-1 min-h-0 flex items-center justify-center">
               {lightbox.photos.length > 1 && (
                 <button
@@ -2239,7 +3021,7 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                   }}
                   className="absolute left-3 sm:left-5 z-20 h-11 w-11 rounded-full bg-black/70 hover:bg-black/90 border border-white/25 text-white flex items-center justify-center shadow-lg transition"
                 >
-                  <ChevronLeft className="w-6 h-6" />
+                  <ChevronLeft className="w-6 h-6" aria-hidden="true" />
                 </button>
               )}
 
@@ -2290,12 +3072,11 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                   }}
                   className="absolute right-3 sm:right-5 z-20 h-11 w-11 rounded-full bg-black/70 hover:bg-black/90 border border-white/25 text-white flex items-center justify-center shadow-lg transition"
                 >
-                  <ChevronRight className="w-6 h-6" />
+                  <ChevronRight className="w-6 h-6" aria-hidden="true" />
                 </button>
               )}
             </div>
 
-            {/* Dải thumbnail điều hướng nhanh bên dưới */}
             {lightbox.photos.length > 1 && (
               <div
                 onClick={(ev) => ev.stopPropagation()}
@@ -2328,6 +3109,46 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
           </div>,
           document.body,
         )}
+
+      <ConfirmReasonModal
+        open={confirmState !== null}
+        title={
+          confirmState?.kind === 'unlock'
+            ? 'Mở khóa chỉnh sửa báo cáo 24h'
+            : confirmState?.kind === 'delete_photo'
+              ? 'Xác nhận xóa ảnh đính kèm'
+              : confirmState?.kind === 'delete_line'
+                ? `Xác nhận xóa sản phẩm #${confirmState.lineNo}`
+                : 'Xác nhận xóa dòng lỗi'
+        }
+        description={
+          confirmState?.kind === 'unlock'
+            ? 'Cho phép phân xưởng chỉnh sửa lại báo cáo đã quá hạn 24h. Lý do sẽ được ghi vào Audit Log.'
+            : confirmState?.kind === 'delete_photo'
+              ? `Ảnh "${confirmState.filename}" sẽ bị xóa khỏi hệ thống và Google Drive.`
+              : confirmState?.kind === 'delete_line'
+                ? 'Sản phẩm này đã có dữ liệu/ảnh lỗi. Bạn có chắc muốn xóa khỏi báo cáo?'
+                : 'Dòng lỗi này đang có số liệu hoặc ảnh đính kèm. Bạn có chắc muốn xóa?'
+        }
+        variant={confirmState?.kind === 'unlock' ? 'warning' : 'destructive'}
+        reasonRequired={confirmState?.kind === 'unlock'}
+        showReasonInput={confirmState?.kind === 'unlock'}
+        minReasonLength={5}
+        reasonLabel="Lý do mở khóa"
+        reasonPlaceholder="Nhập lý do chi tiết (tối thiểu 5 ký tự)..."
+        confirmLabel={
+          confirmState?.kind === 'unlock'
+            ? 'Mở khóa 24h'
+            : confirmState?.kind === 'delete_photo'
+              ? 'Xóa ảnh'
+              : 'Xóa'
+        }
+        loading={confirmBusy}
+        onConfirm={handleConfirmAction}
+        onCancel={() => {
+          if (!confirmBusy) setConfirmState(null);
+        }}
+      />
     </div>
   );
 };

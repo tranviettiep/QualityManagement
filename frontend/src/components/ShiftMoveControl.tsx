@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { CalendarClock } from 'lucide-react';
 import { apiFetch } from '../api';
 import { ReportShiftResult, ShiftItem } from '../types';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 
 interface Props {
   reportId: number;
@@ -26,6 +27,7 @@ export const ShiftMoveControl: React.FC<Props> = ({
   const [code, setCode] = useState(shiftCode);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  useEscapeKey(open && !busy, () => setOpen(false));
 
   const toggle = () => {
     setDate(reportDate);

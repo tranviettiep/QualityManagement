@@ -9,6 +9,18 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="VICO QMS" />
     <title>VICO QMS — Hệ thống Quản lý Chất lượng &amp; Công nghệ Đúc</title>
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem('vico_qms_theme_mode');
+          if (mode === 'dark') {
+            document.documentElement.classList.add('dark');
+            var meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) meta.setAttribute('content', '#0D1117');
+          }
+        } catch (e) {}
+      })();
+    </script>
     <link rel="icon" type="image/png" href="/favicon.png?v=2" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2" />
     <link rel="manifest" href="/manifest.webmanifest?v=2" />
@@ -19,7 +31,7 @@
       rel="stylesheet"
     />
   </head>
-  <body class="bg-[#F8F9FB] text-[#101828] antialiased selection:bg-[#4F46E5] selection:text-white">
+  <body class="bg-[#F4F6F9] dark:bg-[#0D1117] text-[#0F172A] dark:text-[#F1F5F9] antialiased selection:bg-[#4338CA] selection:text-white">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -25,6 +25,9 @@ import {
 } from '../types';
 import { computeKphActiveStep, formatKph6StepLabel } from './KphBookAndDetailView';
 import { QuickDatePresetBar } from './QuickDatePresetBar';
+import { useToast } from './ui/ToastProvider';
+import { ConfirmReasonModal } from './ui/ConfirmReasonModal';
+import { formatDateVn } from '../utils/formatters';
 
 interface ColumnDef {
   key: string;
@@ -91,6 +94,11 @@ export const CustomerComplaintsTab: React.FC<Props> = ({
   onFocusExistingTicket,
   onSetToast,
 }) => {
+  const { toast } = useToast();
+  const [deletingComplaint, setDeletingComplaint] =
+    useState<CustomerComplaintItem | null>(null);
+  const [deletingLoading, setDeletingLoading] = useState(false);
+
   // Bộ lọc Sổ Khiếu nại khách hàng (tương tự Sổ Hồ sơ KPH)
   const [filterCustomerName, setFilterCustomerName] = useState('');
   const [filterProductId, setFilterProductId] = useState('');
@@ -100,6 +108,20 @@ export const CustomerComplaintsTab: React.FC<Props> = ({
   const [filterDateTo, setFilterDateTo] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [loadingRefresh, setLoadingRefresh] = useState(false);
+  const [isMobile, setIsMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 767px)').matches
+      : false,
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const sync = () => setIsMobile(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
 
   // Tùy chỉnh cột hiển thị
   const [visibleCols, setVisibleCols] = useState<Set<string>>(() =>
@@ -336,24 +358,26 @@ export const CustomerComplaintsTab: React.FC<Props> = ({
       setEditingId(null);
       await onRefresh();
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleDelete = async (c: CustomerComplaintItem) => {
-    if (!window.confirm(`Bạn có chắc chắn muốn xóa phiếu khiếu nại ${c.code}?`)) {
-      return;
-    }
+  const handleConfirmDelete = async () => {
+    if (!deletingComplaint) return;
+    setDeletingLoading(true);
     try {
-      await apiFetch(`/api/tech-meeting/complaints/${c.id}`, {
+      await apiFetch(`/api/tech-meeting/complaints/${deletingComplaint.id}`, {
         method: 'DELETE',
       });
-      onSetToast(`Đã xóa phiếu khiếu nại ${c.code}.`);
+      onSetToast(`Đã xóa phiếu khiếu nại ${deletingComplaint.code}.`);
+      setDeletingComplaint(null);
       await onRefresh();
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
+    } finally {
+      setDeletingLoading(false);
     }
   };
 
@@ -562,7 +586,7 @@ export const CustomerComplaintsTab: React.FC<Props> = ({
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-visible">
         <div className="p-4 border-b border-slate-200 flex flex-wrap items-end justify-between gap-3">
           <div className="flex flex-wrap items-end gap-2.5">
-            <div>
+            <div className="w-full sm:w-auto">
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                 Khách hàng
               </label>
@@ -570,7 +594,7 @@ export const CustomerComplaintsTab: React.FC<Props> = ({
                 aria-label="Lọc theo khách hàng"
                 value={filterCustomerName}
                 onChange={(e) => setFilterCustomerName(e.target.value)}
-                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium bg-white text-slate-900 max-w-[180px]"
+                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium bg-white text-slate-900 w-full sm:w-auto sm:max-w-[180px]"
               >
                 <option value="">Tất cả khách hàng</option>
                 {customerOptions.map((name) => (
@@ -581,7 +605,7 @@ export const CustomerComplaintsTab: React.FC<Props> = ({
               </select>
             </div>
 
-            <div>
+            <div className="w-full sm:w-auto">
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                 Sản phẩm
               </label>
@@ -589,7 +613,7 @@ export const CustomerComplaintsTab: React.FC<Props> = ({
                 aria-label="Lọc theo sản phẩm"
                 value={filterProductId}
                 onChange={(e) => setFilterProductId(e.target.value)}
-                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium bg-white text-slate-900 max-w-[210px]"
+                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium bg-white text-slate-900 w-full sm:w-auto sm:max-w-[210px]"
               >
                 <option value="">Tất cả sản phẩm</option>
                 {products.map((p) => (
@@ -600,7 +624,7 @@ export const CustomerComplaintsTab: React.FC<Props> = ({
               </select>
             </div>
 
-            <div>
+            <div className="w-full sm:w-auto">
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                 Loại lỗi
               </label>
@@ -608,7 +632,7 @@ export const CustomerComplaintsTab: React.FC<Props> = ({
                 aria-label="Lọc theo loại lỗi"
                 value={filterDefectId}
                 onChange={(e) => setFilterDefectId(e.target.value)}
-                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium bg-white text-slate-900 max-w-[180px]"
+                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium bg-white text-slate-900 w-full sm:w-auto sm:max-w-[180px]"
               >
                 <option value="">Tất cả loại lỗi</option>
                 {defectTypes.map((d) => (
@@ -619,7 +643,7 @@ export const CustomerComplaintsTab: React.FC<Props> = ({
               </select>
             </div>
 
-            <div>
+            <div className="w-full sm:w-auto">
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                 Trạng thái KPH
               </label>
@@ -627,7 +651,7 @@ export const CustomerComplaintsTab: React.FC<Props> = ({
                 aria-label="Lọc theo trạng thái KPH"
                 value={filterKphState}
                 onChange={(e) => setFilterKphState(e.target.value)}
-                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium bg-white text-slate-900"
+                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium bg-white text-slate-900 w-full sm:w-auto"
               >
                 <option value="">Tất cả trạng thái</option>
                 <option value="NONE">Chưa mở Hồ sơ KPH</option>
@@ -645,7 +669,7 @@ export const CustomerComplaintsTab: React.FC<Props> = ({
               }}
             />
 
-            <div>
+            <div className="w-full sm:w-auto">
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                 Từ ngày nhận
               </label>
@@ -653,11 +677,11 @@ export const CustomerComplaintsTab: React.FC<Props> = ({
                 type="date"
                 value={filterDateFrom}
                 onChange={(e) => setFilterDateFrom(e.target.value)}
-                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white w-full sm:w-auto"
               />
             </div>
 
-            <div>
+            <div className="w-full sm:w-auto">
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                 Đến ngày nhận
               </label>
@@ -665,11 +689,11 @@ export const CustomerComplaintsTab: React.FC<Props> = ({
                 type="date"
                 value={filterDateTo}
                 onChange={(e) => setFilterDateTo(e.target.value)}
-                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white w-full sm:w-auto"
               />
             </div>
 
-            <div>
+            <div className="w-full sm:w-auto">
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                 Tìm kiếm nhanh
               </label>
@@ -680,7 +704,7 @@ export const CustomerComplaintsTab: React.FC<Props> = ({
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Mã KN, mã SP, khách hàng, nội dung..."
-                  className="border border-slate-300 rounded-lg pl-8 pr-3 py-1.5 text-xs w-56 bg-white focus:outline-none focus:border-[#4F46E5]"
+                  className="border border-slate-300 rounded-lg pl-8 pr-3 py-1.5 text-xs w-full sm:w-56 bg-white focus:outline-none focus:border-[#4F46E5]"
                 />
               </div>
             </div>
@@ -740,7 +764,7 @@ export const CustomerComplaintsTab: React.FC<Props> = ({
                         onClick={() =>
                           persistVisibleCols(new Set(COMPLAINT_COLUMNS.map((c) => c.key)))
                         }
-                        className="text-[#4F46E5] hover:underline font-semibold"
+                        className="vico-hit text-[#4F46E5] hover:underline font-semibold"
                       >
                         Hiện hết
                       </button>
@@ -796,7 +820,162 @@ export const CustomerComplaintsTab: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* BẢNG SỔ KHIẾU NẠI KHÁCH HÀNG */}
+        {/* BẢNG SỔ KHIẾU NẠI KHÁCH HÀNG / THẺ MOBILE (< 768px) */}
+        {isMobile ? (
+          <div className="p-3 space-y-3">
+            {filteredComplaints.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400">
+                Không có phiếu Khiếu nại khách hàng nào khớp với bộ lọc hiện tại.
+              </div>
+            ) : (
+              filteredComplaints.map((c) => {
+                const linkedTicket = c.ticket_id ? ticketById.get(c.ticket_id) : undefined;
+                const step = linkedTicket ? computeKphActiveStep(linkedTicket) : null;
+                const isClosed = step !== null ? step > 6 : c.ticket_status === 'CLOSED_EFFECTIVE';
+
+                return (
+                  <article
+                    key={c.id}
+                    className="rounded-xl border p-3.5 space-y-2.5 text-xs"
+                    style={{
+                      backgroundColor: 'var(--vico-bg-surface)',
+                      borderColor: 'var(--vico-border)',
+                    }}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono font-bold text-[#4F46E5] whitespace-nowrap">
+                          {c.code}
+                        </span>
+                        <span className="font-mono text-[11px] text-slate-600 whitespace-nowrap tabular-nums">
+                          {formatDateVn(c.received_date) || formatIsoDateVn(c.received_date)}
+                        </span>
+                      </div>
+                      {c.complaint_qty !== null && (
+                        <span className="px-2 py-0.5 rounded-md bg-rose-50 text-rose-800 border border-rose-200 font-mono font-bold whitespace-nowrap tabular-nums">
+                          {c.complaint_qty} SP
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-baseline gap-1.5">
+                        <span className="font-mono font-bold text-blue-700 whitespace-nowrap">
+                          {c.product.code}
+                        </span>
+                        <span className="font-semibold text-slate-900 whitespace-normal break-words leading-snug">
+                          {c.product.name}
+                        </span>
+                      </div>
+                      <div className="text-[11.5px] text-slate-600 whitespace-normal break-words leading-snug">
+                        Khách hàng:{' '}
+                        <strong className="text-slate-800">
+                          {c.product.customer?.name || '—'}
+                        </strong>
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg bg-rose-50/70 border border-rose-200/80 px-2.5 py-2 space-y-1">
+                      <div className="font-semibold text-rose-800 whitespace-normal break-words leading-snug">
+                        Lỗi: {c.defect_type.name}
+                      </div>
+                      <p className="text-slate-700 whitespace-normal break-words leading-snug">
+                        {c.feedback_content}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {c.ticket_code && c.ticket_id ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onFocusExistingTicket(c.ticket_id!)}
+                            className="vico-hit font-mono font-bold text-[#4F46E5] hover:underline text-xs whitespace-nowrap"
+                          >
+                            {c.ticket_code}
+                          </button>
+                          {linkedTicket && (
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold whitespace-nowrap ${
+                                isClosed
+                                  ? 'bg-[#ECFDF3] text-[#027A48]'
+                                  : step === 5 || step === 6
+                                    ? 'bg-[#FFFAEB] text-[#B54708]'
+                                    : 'bg-[#EEF2FF] text-[#4338CA]'
+                              }`}
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full ${
+                                  isClosed
+                                    ? 'bg-[#12B76A]'
+                                    : step === 5 || step === 6
+                                      ? 'bg-[#F79009]'
+                                      : 'bg-[#4F46E5]'
+                                }`}
+                              />
+                              {formatKph6StepLabel(linkedTicket)}
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10.5px] font-semibold whitespace-nowrap">
+                          Chưa mở KPH
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-2">
+                      {c.ticket_id ? (
+                        <button
+                          type="button"
+                          onClick={() => onFocusExistingTicket(c.ticket_id!)}
+                          className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1.5 bg-indigo-50 hover:bg-indigo-100 text-[#4F46E5] px-3 py-2 rounded-lg font-semibold"
+                        >
+                          <FolderOpen className="w-4 h-4" />
+                          <span>Mở KPH</span>
+                        </button>
+                      ) : (
+                        canManage && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenTicketFromComplaint(c.id)}
+                            className="vico-btn-primary min-h-[44px] flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold"
+                          >
+                            <PlusCircle className="w-4 h-4" />
+                            <span>Kế thừa lập KPH</span>
+                          </button>
+                        )
+                      )}
+
+                      {canManage && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => openEditForm(c)}
+                            title="Sửa khiếu nại"
+                            className="min-h-[44px] px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold inline-flex items-center justify-center gap-1.5"
+                          >
+                            <Pencil className="w-3.5 h-3.5 text-amber-600" />
+                            <span>Sửa</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeletingComplaint(c)}
+                            title="Xóa khiếu nại"
+                            className="min-h-[44px] px-3 py-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold inline-flex items-center justify-center gap-1.5"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Xóa</span>
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </article>
+                );
+              })
+            )}
+          </div>
+        ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-xs border-collapse">
             <thead>
@@ -804,14 +983,14 @@ export const CustomerComplaintsTab: React.FC<Props> = ({
                 {COMPLAINT_COLUMNS.filter((c) => visibleCols.has(c.key)).map((col) => (
                   <th
                     key={col.key}
-                    className={`py-2.5 px-3 font-bold whitespace-nowrap ${
-                      col.key === 'complaint_qty' ? 'text-right' : ''
+                    className={`py-2.5 px-2.5 font-bold whitespace-nowrap ${
+                      col.key === 'complaint_qty' ? 'text-right min-w-[95px]' : ''
                     }`}
                   >
                     {col.label}
                   </th>
                 ))}
-                <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap sticky right-0 bg-slate-100">
+                <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap sticky right-0 z-20 bg-slate-100 dark:bg-[#1E2430] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                   Thao tác
                 </th>
               </tr>
@@ -831,8 +1010,8 @@ export const CustomerComplaintsTab: React.FC<Props> = ({
                     )}
 
                     {visibleCols.has('received_date') && (
-                      <td className="py-2.5 px-3 font-mono font-semibold text-slate-800 whitespace-nowrap">
-                        {formatIsoDateVn(c.received_date)}
+                      <td className="py-2.5 px-3 font-mono font-semibold text-slate-800 whitespace-nowrap tabular-nums">
+                        {formatDateVn(c.received_date) || formatIsoDateVn(c.received_date)}
                       </td>
                     )}
 
@@ -844,7 +1023,7 @@ export const CustomerComplaintsTab: React.FC<Props> = ({
 
                     {visibleCols.has('product_customer') && (
                       <td
-                        className="py-2.5 px-3 font-semibold text-slate-900 max-w-[200px] truncate whitespace-nowrap"
+                        className="py-2.5 px-3 font-semibold text-slate-900 min-w-[160px] max-w-[240px] whitespace-normal break-words leading-snug"
                         title={`${c.product.name} · Mác: ${c.product.steel_grade}`}
                       >
                         {c.product.name}
@@ -853,7 +1032,7 @@ export const CustomerComplaintsTab: React.FC<Props> = ({
 
                     {visibleCols.has('customer') && (
                       <td
-                        className="py-2.5 px-3 text-slate-700 max-w-[160px] truncate whitespace-nowrap"
+                        className="py-2.5 px-3 text-slate-700 min-w-[140px] max-w-[200px] whitespace-normal break-words leading-snug"
                         title={c.product.customer?.name || '—'}
                       >
                         {c.product.customer?.name || '—'}
@@ -862,7 +1041,7 @@ export const CustomerComplaintsTab: React.FC<Props> = ({
 
                     {visibleCols.has('defect') && (
                       <td
-                        className="py-2.5 px-3 font-semibold text-rose-800 max-w-[220px] truncate whitespace-nowrap"
+                        className="py-2.5 px-3 font-semibold text-rose-800 min-w-[150px] max-w-[240px] whitespace-normal break-words leading-snug"
                         title={c.defect_type.name}
                       >
                         {c.defect_type.name}
@@ -877,7 +1056,7 @@ export const CustomerComplaintsTab: React.FC<Props> = ({
 
                     {visibleCols.has('feedback_content') && (
                       <td
-                        className="py-2.5 px-3 text-slate-700 max-w-xs truncate whitespace-nowrap"
+                        className="py-2.5 px-3 text-slate-700 min-w-[200px] max-w-[320px] whitespace-normal break-words leading-snug"
                         title={c.feedback_content}
                       >
                         {c.feedback_content}
@@ -891,7 +1070,7 @@ export const CustomerComplaintsTab: React.FC<Props> = ({
                             <button
                               type="button"
                               onClick={() => onFocusExistingTicket(c.ticket_id!)}
-                              className="font-mono font-bold text-[#4F46E5] hover:underline text-xs whitespace-nowrap"
+                              className="vico-hit font-mono font-bold text-[#4F46E5] hover:underline text-xs whitespace-nowrap"
                             >
                               {c.ticket_code}
                             </button>
@@ -926,7 +1105,7 @@ export const CustomerComplaintsTab: React.FC<Props> = ({
                       </td>
                     )}
 
-                    <td className="py-2.5 px-3 text-right whitespace-nowrap sticky right-0 bg-white/95">
+                    <td className="py-2.5 px-3 text-right whitespace-nowrap sticky right-0 z-10 bg-white dark:bg-[#161B26] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                       <div className="inline-flex items-center gap-1">
                         {c.ticket_id ? (
                           <button
@@ -942,7 +1121,7 @@ export const CustomerComplaintsTab: React.FC<Props> = ({
                             <button
                               type="button"
                               onClick={() => onOpenTicketFromComplaint(c.id)}
-                              className="inline-flex items-center gap-1 bg-slate-900 hover:bg-slate-800 text-white px-2.5 py-1 rounded-md font-semibold"
+                              className="vico-btn-primary inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold"
                             >
                               <PlusCircle className="w-3.5 h-3.5" />
                               <span>Kế thừa lập KPH</span>
@@ -963,7 +1142,7 @@ export const CustomerComplaintsTab: React.FC<Props> = ({
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleDelete(c)}
+                              onClick={() => setDeletingComplaint(c)}
                               title="Xóa khiếu nại"
                               className="px-2 py-1 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold inline-flex items-center gap-1"
                             >
@@ -991,7 +1170,26 @@ export const CustomerComplaintsTab: React.FC<Props> = ({
             </tbody>
           </table>
         </div>
+        )}
       </div>
+
+      <ConfirmReasonModal
+        open={deletingComplaint !== null}
+        title="Xác nhận xóa phiếu khiếu nại"
+        description={
+          deletingComplaint
+            ? `Bạn có chắc chắn muốn xóa phiếu khiếu nại ${deletingComplaint.code}?`
+            : undefined
+        }
+        confirmLabel="Xóa phiếu"
+        variant="destructive"
+        reasonRequired={false}
+        loading={deletingLoading}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => {
+          if (!deletingLoading) setDeletingComplaint(null);
+        }}
+      />
     </div>
   );
 };

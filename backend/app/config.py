@@ -40,6 +40,33 @@ class Settings(BaseSettings):
     google_service_account_file: str = ""
     google_oauth_token_file: str = ""
 
+    # --- Email SMTP & Password Reset OTP ---
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_use_tls: bool = True
+    smtp_use_ssl: bool = False
+    smtp_from_email: str = ""
+    smtp_from_name: str = "VICO QMS"
+    smtp_timeout_seconds: int = 15
+    otp_expire_minutes: int = 10
+    otp_resend_cooldown_seconds: int = 60
+    otp_max_attempts: int = 5
+
+    @property
+    def smtp_configured(self) -> bool:
+        return bool(self.smtp_host.strip())
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env.strip().lower() in ("production", "prod")
+
+    @property
+    def dev_auth_active(self) -> bool:
+        """Đăng nhập không mật khẩu: không bao giờ bật trên môi trường production."""
+        return self.enable_dev_auth and not self.is_production
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

@@ -85,7 +85,7 @@ export const QuickDatePresetBar: React.FC<QuickDatePresetBarProps> = ({
       <div
         role="group"
         aria-label="Bộ lọc nhanh theo thời gian"
-        className="inline-flex items-center rounded-lg border border-slate-300 bg-[#F9FAFB] p-0.5 gap-0.5"
+        className="flex flex-wrap items-center rounded-lg border border-slate-300 bg-[#F9FAFB] p-0.5 gap-0.5"
       >
         {presets.map((p) => {
           const active = Boolean(
@@ -106,7 +106,7 @@ export const QuickDatePresetBar: React.FC<QuickDatePresetBarProps> = ({
                   onSelectRange(live.from, live.to, live.key);
                 }
               }}
-              className={`px-2.5 py-1 rounded-md text-xs font-semibold whitespace-nowrap transition-colors ${
+              className={`min-h-[44px] sm:min-h-0 px-2.5 py-1 rounded-md text-xs font-semibold whitespace-nowrap transition-colors ${
                 active
                   ? 'bg-[#4F46E5] text-white shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'

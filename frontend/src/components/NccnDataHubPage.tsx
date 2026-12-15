@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useBusyAction } from '../hooks/useBusyAction';
 import {
   AlertTriangle,
   Bell,
   Building2,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Columns3,
   Download,
@@ -12,11 +14,13 @@ import {
   FolderSearch,
   Layers,
   Link2,
+  MoreHorizontal,
   Package,
   PauseCircle,
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Trash2,
   Upload,
@@ -24,6 +28,10 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch, apiFetchBlob, apiPostFormData } from '../api';
+import {
+  ColumnVisibilityDef,
+  useColumnVisibility,
+} from '../hooks/useColumnVisibility';
 import {
   AuthSession,
   CustomerItem,
@@ -38,9 +46,12 @@ import {
   ShiftItem,
   WorkshopUnitItem,
 } from '../types';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 import { ExcelHistoricalImporterPanel } from './ExcelHistoricalImporterPanel';
 import { MaterialCatalogPanel } from './MaterialCatalogPanel';
 import { ProductDossierView } from './ProductDossierView';
+import { ConfirmReasonModal } from './ui/ConfirmReasonModal';
+import { useToast } from './ui/ToastProvider';
 
 type HubSubTab =
   | 'products'
@@ -65,15 +76,15 @@ type ProdColKey =
 type WsSectionFilter = 'ALL' | 'FACTORIES' | 'WORKSHOPS' | 'SHIFTS';
 type WsCreateMode = 'factory' | 'workshop' | 'shift' | null;
 
-const PROD_COL_DEFS: { key: ProdColKey; label: string }[] = [
-  { key: 'customer', label: 'Khách hàng' },
-  { key: 'family', label: 'Họ SP' },
-  { key: 'group', label: 'Nhóm SP' },
-  { key: 'steel_grade', label: 'Mác thép' },
-  { key: 'weight', label: 'Đơn trọng (kg)' },
-  { key: 'dossier', label: 'Hồ sơ Kỹ thuật SP' },
-  { key: 'drive', label: 'Folder Drive' },
-  { key: 'status', label: 'Trạng thái SX' },
+const PROD_COL_DEFS: ColumnVisibilityDef<ProdColKey>[] = [
+  { key: 'customer', label: 'Khách hàng', defaultVisible: true },
+  { key: 'family', label: 'Họ SP', defaultVisible: true },
+  { key: 'group', label: 'Nhóm SP', defaultVisible: true },
+  { key: 'steel_grade', label: 'Mác thép', defaultVisible: true },
+  { key: 'weight', label: 'Đơn trọng (kg)', defaultVisible: true },
+  { key: 'dossier', label: 'Hồ sơ Kỹ thuật SP', defaultVisible: true },
+  { key: 'drive', label: 'Folder Drive', defaultVisible: true },
+  { key: 'status', label: 'Trạng thái SX', defaultVisible: true },
 ];
 
 function formatDriveInputFromRef(folderRef: string | null | undefined): string {
@@ -102,6 +113,7 @@ const CatalogExcelBar: React.FC<CatalogExcelBarProps> = ({
   catalogLabel,
   onSuccess,
 }) => {
+  const { toast } = useToast();
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
@@ -116,7 +128,7 @@ const CatalogExcelBar: React.FC<CatalogExcelBarProps> = ({
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -136,7 +148,7 @@ const CatalogExcelBar: React.FC<CatalogExcelBarProps> = ({
         `Đã nạp Excel ${catalogLabel}: thêm mới ${res.created_count} dòng, cập nhật ${res.updated_count} dòng!`,
       );
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     } finally {
       setBusy(false);
       if (fileRef.current) fileRef.current.value = '';
@@ -158,7 +170,7 @@ const CatalogExcelBar: React.FC<CatalogExcelBarProps> = ({
             type="button"
             disabled={busy}
             onClick={() => fileRef.current?.click()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-700 font-semibold transition"
+            className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-700 font-semibold transition"
           >
             <Upload className="w-3.5 h-3.5 text-[#4F46E5]" />
             Import Excel
@@ -169,7 +181,7 @@ const CatalogExcelBar: React.FC<CatalogExcelBarProps> = ({
         type="button"
         disabled={busy}
         onClick={handleExport}
-        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-700 font-semibold transition"
+        className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-700 font-semibold transition"
       >
         <Download className="w-3.5 h-3.5 text-emerald-600" />
         Export Excel
@@ -178,11 +190,30 @@ const CatalogExcelBar: React.FC<CatalogExcelBarProps> = ({
   );
 };
 
+function useIsMobile(): boolean {
+  const [isMobile, setIsMobile] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.matchMedia ? window.matchMedia('(max-width: 767px)').matches : window.innerWidth < 768;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const sync = () => setIsMobile(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  return isMobile;
+}
+
 export interface NccnDataHubPageProps {
   session: AuthSession;
   externalDossierProductId?: number | null;
   onClearExternalDossierProduct?: () => void;
   onOpenKphTicket?: (ticketId: number) => void;
+  onToggleCompactSidebar?: (forced: boolean) => void;
 }
 
 export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
@@ -190,14 +221,39 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
   externalDossierProductId = null,
   onClearExternalDossierProduct,
   onOpenKphTicket,
+  onToggleCompactSidebar,
 }) => {
+  const { toast } = useToast();
+  const isMobile = useIsMobile();
   const canManage = Boolean(session.permissions['catalog.manage']);
   const canViewDossier = Boolean(session.permissions['ai_chat.access']);
   const canViewKph = Boolean(session.permissions['tech_meeting.view']);
 
   const [subTab, setSubTab] = useState<HubSubTab>('products');
-  const [message, setMessage] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+
+  // Unified confirmation modal & dropdown menus
+  type NccnConfirmAction =
+    | { kind: 'delete_product'; product: ProductItem }
+    | { kind: 'toggle_prod_status'; product: ProductItem }
+    | { kind: 'delete_customer'; customer: CustomerItem }
+    | { kind: 'delete_family'; family: ProductFamilyItem }
+    | { kind: 'delete_group'; group: ProductGroupItem }
+    | { kind: 'delete_factory'; factory: FactoryItem }
+    | { kind: 'delete_workshop'; workshop: WorkshopUnitItem }
+    | { kind: 'delete_shift'; shift: ShiftItem }
+    | { kind: 'delete_defect'; defect: DefectTypeItem };
+  const [pendingConfirm, setPendingConfirm] = useState<NccnConfirmAction | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [openRowMenuId, setOpenRowMenuId] = useState<number | null>(null);
+  const [prodToolsBusy, setProdToolsBusy] = useState(false);
+  const prodImportRef = useRef<HTMLInputElement | null>(null);
+  const prodToolsRef = useRef<HTMLDivElement | null>(null);
+  const prodTableRef = useRef<HTMLDivElement | null>(null);
+
+  const notifySuccess = (msg: string) => {
+    toast.success(msg);
+  };
 
   const [products, setProducts] = useState<ProductItem[]>([]);
   const [dossierSummaries, setDossierSummaries] = useState<ProductChatSummaryItem[]>([]);
@@ -215,11 +271,21 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
   const [dossierProductId, setDossierProductId] = useState<number | null>(null);
   const [dossierRefreshTick, setDossierRefreshTick] = useState(0);
 
+  useEffect(() => {
+    if (!onToggleCompactSidebar) return;
+    const isDossierOpen =
+      subTab === 'products' && dossierProductId !== null && canViewDossier;
+    onToggleCompactSidebar(isDossierOpen);
+    return () => onToggleCompactSidebar(false);
+  }, [subTab, dossierProductId, canViewDossier, onToggleCompactSidebar]);
+
   // --- 1. SẢN PHẨM ---
   const [showCreateProdForm, setShowCreateProdForm] = useState(false);
   const [showPendingProposals, setShowPendingProposals] = useState(false);
   const [prodName, setProdName] = useState('');
   const [custId, setCustId] = useState<number>(0);
+  const [approvingProposal, runApproveProposal] = useBusyAction();
+  const [proposalGrades, setProposalGrades] = useState<Record<number, string>>({});
   const [grpId, setGrpId] = useState<number>(0);
   const [prodFamId, setProdFamId] = useState<number>(0);
   const [steelGrade, setSteelGrade] = useState('SCW480');
@@ -234,16 +300,11 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
   const [filterSteelGrade, setFilterSteelGrade] = useState('');
   const [filterStatus, setFilterStatus] = useState<ProductStatusFilter>('ACTIVE');
   const [showProdColMenu, setShowProdColMenu] = useState(false);
-  const [visibleProdCols, setVisibleProdCols] = useState<Record<ProdColKey, boolean>>({
-    customer: true,
-    family: true,
-    group: true,
-    steel_grade: true,
-    weight: true,
-    dossier: true,
-    drive: true,
-    status: true,
-  });
+  const {
+    visibleCols: visibleProdCols,
+    toggleCol: toggleProdCol,
+    resetCols: resetProdCols,
+  } = useColumnVisibility<ProdColKey>('vico.nccn.products.cols', PROD_COL_DEFS);
 
   const [editingProd, setEditingProd] = useState<ProductItem | null>(null);
   const [editName, setEditName] = useState('');
@@ -353,6 +414,15 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
   const [defCatFilter, setDefCatFilter] = useState('');
   const [defCompoundFilter, setDefCompoundFilter] = useState<'ALL' | 'SINGLE' | 'COMPOUND'>('ALL');
   const [editingDef, setEditingDef] = useState<DefectTypeItem | null>(null);
+  const canCloseEditModal = pendingConfirm === null && !savingEdit;
+  useEscapeKey(editingProd !== null && canCloseEditModal, () => setEditingProd(null));
+  useEscapeKey(editingCust !== null && canCloseEditModal, () => setEditingCust(null));
+  useEscapeKey(editingFam !== null && canCloseEditModal, () => setEditingFam(null));
+  useEscapeKey(editingGrp !== null && canCloseEditModal, () => setEditingGrp(null));
+  useEscapeKey(editingFac !== null && canCloseEditModal, () => setEditingFac(null));
+  useEscapeKey(editingWs !== null && canCloseEditModal, () => setEditingWs(null));
+  useEscapeKey(editingShift !== null && canCloseEditModal, () => setEditingShift(null));
+  useEscapeKey(editingDef !== null && canCloseEditModal, () => setEditingDef(null));
   const [editDefCode, setEditDefCode] = useState('');
   const [editDefName, setEditDefName] = useState('');
   const [editDefCategory, setEditDefCategory] = useState('');
@@ -427,9 +497,74 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
       .catch(() => setCodePreview(null));
   }, [custId, grpId, products.length]);
 
+  useEffect(() => {
+    if (!showProdColMenu && openRowMenuId === null) return;
+    const onDocMouseDown = (ev: MouseEvent) => {
+      const target = ev.target as Node;
+      if (showProdColMenu && prodToolsRef.current && !prodToolsRef.current.contains(target)) {
+        setShowProdColMenu(false);
+      }
+      if (openRowMenuId !== null && prodTableRef.current && !prodTableRef.current.contains(target)) {
+        setOpenRowMenuId(null);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        setShowProdColMenu(false);
+        setOpenRowMenuId(null);
+      }
+    };
+    document.addEventListener('mousedown', onDocMouseDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocMouseDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showProdColMenu, openRowMenuId]);
+
   const handleExcelImported = async (msg: string) => {
-    setMessage(msg);
+    notifySuccess(msg);
     await loadAll();
+  };
+
+  const handleProductExportExcel = async () => {
+    setProdToolsBusy(true);
+    try {
+      const blob = await apiFetchBlob('/api/products/export.xlsx');
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Danh_Muc_San_Pham_VICO_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setShowProdColMenu(false);
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setProdToolsBusy(false);
+    }
+  };
+
+  const handleProductImportExcel = async (file: File | null) => {
+    if (!file) return;
+    setProdToolsBusy(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file, file.name);
+      const res = await apiPostFormData<{ created_count: number; updated_count: number }>(
+        '/api/products/import-excel',
+        fd,
+      );
+      setShowProdColMenu(false);
+      await handleExcelImported(
+        `Đã nạp Excel Danh mục Sản phẩm: thêm mới ${res.created_count} dòng, cập nhật ${res.updated_count} dòng!`,
+      );
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setProdToolsBusy(false);
+      if (prodImportRef.current) prodImportRef.current.value = '';
+    }
   };
 
   // ================= HANDLERS: SẢN PHẨM =================
@@ -449,7 +584,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
     e.preventDefault();
     const trimmedManualDrive = manualDriveUrl.trim();
     if (!trimmedManualDrive) {
-      alert('Vui lòng nhập đường dẫn Folder Sản phẩm trên Google Drive.');
+      toast.warning('Vui lòng nhập đường dẫn Folder Sản phẩm trên Google Drive.');
       return;
     }
     try {
@@ -466,7 +601,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
           create_drive_folders: false,
         }),
       });
-      setMessage(
+      notifySuccess(
         `Đã tạo Mã SP chuẩn "${created.code}" & gắn đường dẫn Folder Sản phẩm trên Google Drive!`,
       );
       setProdName('');
@@ -475,7 +610,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
       setShowCreateProdForm(false);
       await loadAll();
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
@@ -484,7 +619,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
     if (!editingProd) return;
     const trimmedDrive = editDriveUrl.trim();
     if (!trimmedDrive) {
-      alert('Vui lòng nhập đường dẫn Folder Sản phẩm trên Google Drive.');
+      toast.warning('Vui lòng nhập đường dẫn Folder Sản phẩm trên Google Drive.');
       return;
     }
     setSavingEdit(true);
@@ -500,62 +635,51 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
           is_active_production: editActive,
         }),
       });
-      setMessage(`Đã cập nhật thông tin Sản phẩm "${updated.code}" thành công!`);
+      notifySuccess(`Đã cập nhật thông tin Sản phẩm "${updated.code}" thành công!`);
       setEditingProd(null);
       await loadAll();
       setDossierRefreshTick((t) => t + 1);
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     } finally {
       setSavingEdit(false);
     }
   };
 
-  const handleDeleteProduct = async (p: ProductItem) => {
-    if (!window.confirm(`Xác nhận xóa Sản phẩm "${p.code} — ${p.name}"?`)) return;
-    try {
-      await apiFetch(`/api/products/${p.id}`, { method: 'DELETE' });
-      setMessage(`Đã xóa Sản phẩm "${p.code}".`);
-      if (dossierProductId === p.id) setDossierProductId(null);
-      await loadAll();
-    } catch (err) {
-      alert((err as Error).message);
-    }
+  const handleDeleteProduct = (p: ProductItem) => {
+    setPendingConfirm({ kind: 'delete_product', product: p });
   };
 
-  const handleToggleActiveProd = async (p: ProductItem) => {
-    try {
-      await apiFetch(`/api/products/${p.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ is_active_production: !p.is_active_production }),
-      });
-      await loadAll();
-    } catch (err) {
-      alert((err as Error).message);
-    }
+  const handleToggleActiveProd = (p: ProductItem) => {
+    setPendingConfirm({ kind: 'toggle_prod_status', product: p });
   };
 
   const handleApproveProposal = async (proposal: ProductItem) => {
     if (!custId || !grpId) return;
+    const steelGrade = (proposal.steel_grade || proposalGrades[proposal.id] || '').trim();
+    if (!steelGrade) {
+      toast.warning(`Vui lòng nhập Mác thép cho đề xuất ${proposal.code} trước khi duyệt.`);
+      return;
+    }
     try {
       const approved = await apiFetch<ProductItem>(`/api/products/${proposal.id}/approve`, {
         method: 'POST',
         body: JSON.stringify({
           customer_id: custId,
           product_group_id: grpId,
-          steel_grade: proposal.steel_grade || 'SCW480',
+          steel_grade: steelGrade,
           casting_process: 'LFC',
           is_active_production: true,
           create_drive_folders: false,
         }),
       });
-      setMessage(
+      notifySuccess(
         `Đã duyệt đề xuất → sinh Mã chuẩn "${approved.code}". Vui lòng dán link Folder Google Drive cho sản phẩm!`,
       );
       await loadAll();
       openEditModal(approved);
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
@@ -590,7 +714,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
           notes: newCustNotes.trim() || null,
         }),
       });
-      setMessage(`Đã thêm Khách hàng ${c.code} (${c.name})`);
+      notifySuccess(`Đã thêm Khách hàng ${c.code} (${c.name})`);
       setNewCustCode('');
       setNewCustName('');
       setNewCustAliases('');
@@ -598,7 +722,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
       setShowCreateCustForm(false);
       await loadAll();
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
@@ -628,23 +752,16 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
           notes: editCustNotes.trim() || null,
         }),
       });
-      setMessage(`Đã cập nhật Khách hàng "${updated.code}".`);
+      notifySuccess(`Đã cập nhật Khách hàng "${updated.code}".`);
       setEditingCust(null);
       await loadAll();
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
-  const handleDeleteCustomer = async (c: CustomerItem) => {
-    if (!window.confirm(`Xác nhận xóa Khách hàng "${c.code} — ${c.name}"?`)) return;
-    try {
-      await apiFetch(`/api/catalog/customers/${c.id}`, { method: 'DELETE' });
-      setMessage(`Đã xóa Khách hàng "${c.code}".`);
-      await loadAll();
-    } catch (err) {
-      alert((err as Error).message);
-    }
+  const handleDeleteCustomer = (c: CustomerItem) => {
+    setPendingConfirm({ kind: 'delete_customer', customer: c });
   };
 
   // ================= HANDLERS: HỌ SẢN PHẨM & NHÓM SP CHUẨN =================
@@ -660,14 +777,14 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
           description: newFamDesc.trim() || null,
         }),
       });
-      setMessage(`Đã thêm Họ sản phẩm "${created.name}" (${created.code}).`);
+      notifySuccess(`Đã thêm Họ sản phẩm "${created.name}" (${created.code}).`);
       setNewFamCode('');
       setNewFamName('');
       setNewFamDesc('');
       setShowCreateFamForm(false);
       await loadAll();
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
@@ -695,23 +812,16 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
           }),
         },
       );
-      setMessage(`Đã cập nhật Họ sản phẩm "${updated.name}".`);
+      notifySuccess(`Đã cập nhật Họ sản phẩm "${updated.name}".`);
       setEditingFam(null);
       await loadAll();
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
-  const handleDeleteFamily = async (fam: ProductFamilyItem) => {
-    if (!window.confirm(`Xác nhận xóa Họ sản phẩm "${fam.name}" (${fam.code})?`)) return;
-    try {
-      await apiFetch(`/api/catalog/product-families/${fam.id}`, { method: 'DELETE' });
-      setMessage(`Đã xóa Họ sản phẩm "${fam.name}".`);
-      await loadAll();
-    } catch (err) {
-      alert((err as Error).message);
-    }
+  const handleDeleteFamily = (fam: ProductFamilyItem) => {
+    setPendingConfirm({ kind: 'delete_family', family: fam });
   };
 
   const handleCreateGroup = async (e: React.FormEvent) => {
@@ -726,14 +836,14 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
           description: newGrpDesc.trim() || null,
         }),
       });
-      setMessage(`Đã thêm Nhóm SP chuẩn "${created.code} — ${created.name}".`);
+      notifySuccess(`Đã thêm Nhóm SP chuẩn "${created.code} — ${created.name}".`);
       setNewGrpCode('');
       setNewGrpName('');
       setNewGrpDesc('');
       setShowCreateGrpForm(false);
       await loadAll();
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
@@ -761,23 +871,16 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
           }),
         },
       );
-      setMessage(`Đã cập nhật Nhóm SP "${updated.code}".`);
+      notifySuccess(`Đã cập nhật Nhóm SP "${updated.code}".`);
       setEditingGrp(null);
       await loadAll();
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
-  const handleDeleteGroup = async (g: ProductGroupItem) => {
-    if (!window.confirm(`Xác nhận xóa Nhóm SP "${g.code} — ${g.name}"?`)) return;
-    try {
-      await apiFetch(`/api/catalog/product-groups/${g.id}`, { method: 'DELETE' });
-      setMessage(`Đã xóa Nhóm SP "${g.code}".`);
-      await loadAll();
-    } catch (err) {
-      alert((err as Error).message);
-    }
+  const handleDeleteGroup = (g: ProductGroupItem) => {
+    setPendingConfirm({ kind: 'delete_group', group: g });
   };
 
   // ================= HANDLERS: NHÀ MÁY, XƯỞNG, CA =================
@@ -792,14 +895,14 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
           description: newFacDesc.trim() || null,
         }),
       });
-      setMessage(`Đã thêm Nhà máy "${created.code}".`);
+      notifySuccess(`Đã thêm Nhà máy "${created.code}".`);
       setNewFacCode('');
       setNewFacName('');
       setNewFacDesc('');
       setWsCreateMode(null);
       await loadAll();
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
@@ -822,29 +925,22 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
           description: editFacDesc.trim() || null,
         }),
       });
-      setMessage(`Đã cập nhật Nhà máy "${updated.code}".`);
+      notifySuccess(`Đã cập nhật Nhà máy "${updated.code}".`);
       setEditingFac(null);
       await loadAll();
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
-  const handleDeleteFactory = async (f: FactoryItem) => {
-    if (!window.confirm(`Xác nhận xóa Nhà máy "${f.code} — ${f.name}"?`)) return;
-    try {
-      await apiFetch(`/api/catalog/factories/${f.id}`, { method: 'DELETE' });
-      setMessage(`Đã xóa Nhà máy "${f.code}".`);
-      await loadAll();
-    } catch (err) {
-      alert((err as Error).message);
-    }
+  const handleDeleteFactory = (f: FactoryItem) => {
+    setPendingConfirm({ kind: 'delete_factory', factory: f });
   };
 
   const handleCreateWorkshop = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newWsFactoryId) {
-      alert('Vui lòng chọn Nhà máy trực thuộc.');
+      toast.warning('Vui lòng chọn Nhà máy trực thuộc.');
       return;
     }
     try {
@@ -860,14 +956,14 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
           description: newWsDesc.trim() || null,
         }),
       });
-      setMessage(`Đã thêm Phân xưởng "${created.code} — ${created.name}".`);
+      notifySuccess(`Đã thêm Phân xưởng "${created.code} — ${created.name}".`);
       setNewWsCode('');
       setNewWsName('');
       setNewWsDesc('');
       setWsCreateMode(null);
       await loadAll();
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
@@ -885,7 +981,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
       });
       await loadAll();
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
@@ -916,23 +1012,16 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
           description: editWsDesc.trim() || null,
         }),
       });
-      setMessage(`Đã cập nhật Phân xưởng "${updated.code}".`);
+      notifySuccess(`Đã cập nhật Phân xưởng "${updated.code}".`);
       setEditingWs(null);
       await loadAll();
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
-  const handleDeleteWorkshop = async (w: WorkshopUnitItem) => {
-    if (!window.confirm(`Xác nhận xóa Phân xưởng "${w.code} — ${w.name}"?`)) return;
-    try {
-      await apiFetch(`/api/catalog/workshops/${w.id}`, { method: 'DELETE' });
-      setMessage(`Đã xóa Phân xưởng "${w.code}".`);
-      await loadAll();
-    } catch (err) {
-      alert((err as Error).message);
-    }
+  const handleDeleteWorkshop = (w: WorkshopUnitItem) => {
+    setPendingConfirm({ kind: 'delete_workshop', workshop: w });
   };
 
   const handleCreateShift = async (e: React.FormEvent) => {
@@ -949,13 +1038,13 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
           crosses_midnight: newShiftCross,
         }),
       });
-      setMessage(`Đã thêm Ca làm việc "${created.code}".`);
+      notifySuccess(`Đã thêm Ca làm việc "${created.code}".`);
       setNewShiftCode('');
       setNewShiftName('');
       setWsCreateMode(null);
       await loadAll();
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
@@ -984,23 +1073,16 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
           crosses_midnight: editShiftCross,
         }),
       });
-      setMessage(`Đã cập nhật Ca làm việc "${updated.code}".`);
+      notifySuccess(`Đã cập nhật Ca làm việc "${updated.code}".`);
       setEditingShift(null);
       await loadAll();
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
-  const handleDeleteShift = async (s: ShiftItem) => {
-    if (!window.confirm(`Xác nhận xóa Ca làm việc "${s.code} — ${s.name}"?`)) return;
-    try {
-      await apiFetch(`/api/catalog/shifts/${s.id}`, { method: 'DELETE' });
-      setMessage(`Đã xóa Ca làm việc "${s.code}".`);
-      await loadAll();
-    } catch (err) {
-      alert((err as Error).message);
-    }
+  const handleDeleteShift = (s: ShiftItem) => {
+    setPendingConfirm({ kind: 'delete_shift', shift: s });
   };
 
   // ================= HANDLERS: LOẠI LỖI CHUNG =================
@@ -1020,7 +1102,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
             .filter(Boolean),
         }),
       });
-      setMessage(`Đã thêm Loại lỗi "${created.code} — ${created.name}".`);
+      notifySuccess(`Đã thêm Loại lỗi "${created.code} — ${created.name}".`);
       setNewDefCode('');
       setNewDefName('');
       setNewDefCategory('');
@@ -1029,7 +1111,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
       setShowCreateDefForm(false);
       await loadAll();
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
@@ -1061,22 +1143,101 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
           description: editDefDesc.trim() || null,
         }),
       });
-      setMessage(`Đã cập nhật Loại lỗi "${updated.code}".`);
+      notifySuccess(`Đã cập nhật Loại lỗi "${updated.code}".`);
       setEditingDef(null);
       await loadAll();
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
     }
   };
 
-  const handleDeleteDefectType = async (d: DefectTypeItem) => {
-    if (!window.confirm(`Xác nhận xóa Loại lỗi "${d.code} — ${d.name}"?`)) return;
+  const handleDeleteDefectType = (d: DefectTypeItem) => {
+    setPendingConfirm({ kind: 'delete_defect', defect: d });
+  };
+
+  const executePendingConfirm = async () => {
+    if (!pendingConfirm) return;
+    setConfirmBusy(true);
     try {
-      await apiFetch(`/api/catalog/defect-types/${d.id}`, { method: 'DELETE' });
-      setMessage(`Đã xóa Loại lỗi "${d.code}".`);
-      await loadAll();
+      switch (pendingConfirm.kind) {
+        case 'delete_product': {
+          const p = pendingConfirm.product;
+          await apiFetch(`/api/products/${p.id}`, { method: 'DELETE' });
+          notifySuccess(`Đã xóa Sản phẩm "${p.code}".`);
+          if (dossierProductId === p.id) setDossierProductId(null);
+          await loadAll();
+          break;
+        }
+        case 'toggle_prod_status': {
+          const p = pendingConfirm.product;
+          const nextActive = !p.is_active_production;
+          await apiFetch(`/api/products/${p.id}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ is_active_production: nextActive }),
+          });
+          notifySuccess(
+            nextActive
+              ? `Đã chuyển Sản phẩm "${p.code}" sang trạng thái Đang SX.`
+              : `Đã chuyển Sản phẩm "${p.code}" sang trạng thái Tạm ngưng.`,
+          );
+          await loadAll();
+          break;
+        }
+        case 'delete_customer': {
+          const c = pendingConfirm.customer;
+          await apiFetch(`/api/catalog/customers/${c.id}`, { method: 'DELETE' });
+          notifySuccess(`Đã xóa Khách hàng "${c.code}".`);
+          await loadAll();
+          break;
+        }
+        case 'delete_family': {
+          const fam = pendingConfirm.family;
+          await apiFetch(`/api/catalog/product-families/${fam.id}`, { method: 'DELETE' });
+          notifySuccess(`Đã xóa Họ sản phẩm "${fam.name}".`);
+          await loadAll();
+          break;
+        }
+        case 'delete_group': {
+          const g = pendingConfirm.group;
+          await apiFetch(`/api/catalog/product-groups/${g.id}`, { method: 'DELETE' });
+          notifySuccess(`Đã xóa Nhóm SP "${g.code}".`);
+          await loadAll();
+          break;
+        }
+        case 'delete_factory': {
+          const f = pendingConfirm.factory;
+          await apiFetch(`/api/catalog/factories/${f.id}`, { method: 'DELETE' });
+          notifySuccess(`Đã xóa Nhà máy "${f.code}".`);
+          await loadAll();
+          break;
+        }
+        case 'delete_workshop': {
+          const w = pendingConfirm.workshop;
+          await apiFetch(`/api/catalog/workshops/${w.id}`, { method: 'DELETE' });
+          notifySuccess(`Đã xóa Phân xưởng "${w.code}".`);
+          await loadAll();
+          break;
+        }
+        case 'delete_shift': {
+          const s = pendingConfirm.shift;
+          await apiFetch(`/api/catalog/shifts/${s.id}`, { method: 'DELETE' });
+          notifySuccess(`Đã xóa Ca làm việc "${s.code}".`);
+          await loadAll();
+          break;
+        }
+        case 'delete_defect': {
+          const d = pendingConfirm.defect;
+          await apiFetch(`/api/catalog/defect-types/${d.id}`, { method: 'DELETE' });
+          notifySuccess(`Đã xóa Loại lỗi "${d.code}".`);
+          await loadAll();
+          break;
+        }
+      }
+      setPendingConfirm(null);
     } catch (err) {
-      alert((err as Error).message);
+      toast.error((err as Error).message);
+    } finally {
+      setConfirmBusy(false);
     }
   };
 
@@ -1283,22 +1444,6 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
 
   return (
     <div className="space-y-4">
-      {message && (
-        <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 px-4 py-3 rounded-xl flex items-center justify-between text-xs">
-          <span className="flex items-center gap-2 font-semibold">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            {message}
-          </span>
-          <button
-            type="button"
-            onClick={() => setMessage(null)}
-            className="text-xs font-semibold text-emerald-800 hover:underline"
-          >
-            Đóng
-          </button>
-        </div>
-      )}
-
       {/* HEADER & UNDERLINE TABS ĐỒNG BỘ KPH VÀ HĐKP */}
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1312,7 +1457,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-6 border-b border-[#EAECF0] overflow-x-auto no-scrollbar">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-b border-[#EAECF0]">
           {[
             { id: 'products', label: `Sản phẩm & Hồ sơ KT (${approvedProducts.length})` },
             {
@@ -1341,7 +1486,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                 setShowCreateDefForm(false);
                 setShowProdColMenu(false);
               }}
-              className={`pb-2.5 -mb-px border-b-2 text-[13.5px] whitespace-nowrap transition-colors ${
+              className={`min-h-[44px] md:min-h-0 pb-2.5 -mb-px border-b-2 text-[13.5px] whitespace-nowrap transition-colors ${
                 subTab === t.id
                   ? 'border-[#4F46E5] text-[#4F46E5] font-semibold'
                   : 'border-transparent text-[#667085] hover:text-[#101828] font-medium'
@@ -1364,12 +1509,14 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
               allProducts={approvedProducts}
               refreshTick={dossierRefreshTick}
               canManageProduct={canManage}
+              canEditDossier={Boolean(session.permissions['product_dossier.edit'])}
               canViewKph={canViewKph}
               onBack={() => setDossierProductId(null)}
               onSelectProduct={(nextId) => setDossierProductId(nextId)}
               onEditProduct={(prod) => openEditModal(prod)}
               onSyncedDrive={() => loadAll()}
               onOpenKphTicket={onOpenKphTicket}
+              onToggleCompactSidebar={onToggleCompactSidebar}
             />
           ) : (
             <>
@@ -1466,7 +1613,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowPendingProposals((prev) => !prev)}
-                      className="px-3 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 font-semibold transition"
+                      className="min-h-[44px] md:min-h-0 px-3 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 font-semibold transition"
                     >
                       {showPendingProposals ? 'Thu gọn' : 'Xem & Duyệt đề xuất'}
                     </button>
@@ -1476,13 +1623,13 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                     <>
                       {canManage && (
                         <div className="flex flex-wrap items-center gap-2 bg-white/80 p-2.5 rounded-lg border border-amber-200">
-                          <span className="font-semibold text-slate-700">
+                          <span className="font-semibold text-slate-700 w-full sm:w-auto">
                             Chọn Khách hàng &amp; Nhóm SP đích để duyệt sinh mã:
                           </span>
                           <select
                             value={custId}
                             onChange={(e) => setCustId(Number(e.target.value))}
-                            className="border border-slate-300 rounded-lg px-2 py-1 bg-white font-medium"
+                            className="w-full sm:w-auto border border-slate-300 rounded-lg px-2.5 py-2 md:py-1 bg-white font-medium"
                           >
                             {customers.map((c) => (
                               <option key={c.id} value={c.id}>
@@ -1493,7 +1640,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                           <select
                             value={grpId}
                             onChange={(e) => setGrpId(Number(e.target.value))}
-                            className="border border-slate-300 rounded-lg px-2 py-1 bg-white font-medium"
+                            className="w-full sm:w-auto border border-slate-300 rounded-lg px-2.5 py-2 md:py-1 bg-white font-medium"
                           >
                             {groups.map((g) => (
                               <option key={g.id} value={g.id}>
@@ -1509,7 +1656,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                             key={prop.id}
                             className="bg-white border border-amber-200 rounded-lg p-3 flex flex-wrap items-center justify-between gap-3"
                           >
-                            <div>
+                            <div className="min-w-0 flex-1 whitespace-normal break-words leading-snug">
                               <span className="font-mono text-[11px] font-bold bg-amber-100 text-amber-800 px-2 py-0.5 rounded mr-2">
                                 {prop.code}
                               </span>
@@ -1522,18 +1669,31 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                               )}
                             </div>
                             {canManage && (
-                              <div className="flex items-center gap-2">
+                              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                                {!prop.steel_grade && (
+                                  <input
+                                    type="text"
+                                    aria-label={`Mác thép của đề xuất ${prop.code}`}
+                                    placeholder="Mác thép (bắt buộc)"
+                                    value={proposalGrades[prop.id] ?? ''}
+                                    onChange={(e) =>
+                                      setProposalGrades((prev) => ({ ...prev, [prop.id]: e.target.value }))
+                                    }
+                                    className="w-full sm:w-40 border border-slate-300 rounded-lg px-2.5 py-2 md:py-1.5 text-xs bg-white"
+                                  />
+                                )}
                                 <button
                                   type="button"
-                                  onClick={() => handleApproveProposal(prop)}
-                                  className="bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold px-3 py-1.5 rounded-lg"
+                                  disabled={approvingProposal}
+                                  onClick={() => void runApproveProposal(() => handleApproveProposal(prop))}
+                                  className="min-h-[44px] md:min-h-0 flex-1 sm:flex-initial bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold px-3 py-1.5 rounded-lg"
                                 >
                                   Duyệt &amp; Sinh Mã chuẩn
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => handleDeleteProduct(prop)}
-                                  className="text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 font-semibold px-2.5 py-1.5 rounded-lg"
+                                  className="min-h-[44px] md:min-h-0 text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 font-semibold px-3 py-1.5 rounded-lg"
                                 >
                                   Xóa
                                 </button>
@@ -1551,11 +1711,11 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
               {canManage && showCreateProdForm && (
                 <form
                   onSubmit={handleCreateProduct}
-                  className="bg-white rounded-xl border-2 border-[#4F46E5] shadow-md p-5 space-y-3.5 text-xs"
+                  className="bg-white rounded-xl border-2 border-[#4F46E5] shadow-md p-3.5 sm:p-5 space-y-3.5 text-xs"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="font-bold text-sm text-slate-900 flex items-center gap-1.5">
-                      <Plus className="w-4 h-4 text-[#4F46E5]" />
+                      <Plus className="w-4 h-4 text-[#4F46E5] shrink-0" />
                       Tạo Sản phẩm mới — Tự sinh Mã SP chuẩn &amp; Gắn Folder Google Drive
                     </h3>
                     <div className="flex items-center gap-2">
@@ -1578,14 +1738,14 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                       <button
                         type="button"
                         onClick={() => setShowCreateProdForm(false)}
-                        className="text-slate-400 hover:text-slate-700 p-1"
+                        className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 text-slate-400 hover:text-slate-700 p-1 inline-flex items-center justify-center"
                       >
                         <X className="w-4 h-4" />
                       </button>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-6 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
                     <div>
                       <label className="block font-semibold text-slate-700 mb-1">
                         Khách hàng (YY) *
@@ -1714,17 +1874,17 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-end gap-2 pt-1">
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
                     <button
                       type="button"
                       onClick={() => setShowCreateProdForm(false)}
-                      className="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50"
+                      className="min-h-[44px] md:min-h-0 px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50"
                     >
                       Hủy
                     </button>
                     <button
                       type="submit"
-                      className="bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold px-4 py-1.5 rounded-lg"
+                      className="min-h-[44px] md:min-h-0 bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold px-4 py-1.5 rounded-lg"
                     >
                       Tạo Mã SP &amp; Gắn Folder Drive
                     </button>
@@ -1734,16 +1894,16 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
 
               {/* KHUNG BỘ LỌC + TOOLBAR + BẢNG SẢN PHẨM & HỒ SƠ KT */}
               <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-visible">
-                <div className="p-4 border-b border-slate-200 flex flex-wrap items-end justify-between gap-3">
-                  <div className="flex flex-wrap items-end gap-2.5">
-                    <div>
+                <div className="p-3.5 sm:p-4 border-b border-slate-200 flex flex-wrap items-end justify-between gap-3">
+                  <div className="flex flex-wrap items-end gap-2.5 w-full lg:w-auto">
+                    <div className="w-full sm:w-auto">
                       <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                         Khách hàng
                       </label>
                       <select
                         value={filterCustId}
                         onChange={(e) => setFilterCustId(Number(e.target.value))}
-                        className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium bg-white text-slate-900 max-w-[180px]"
+                        className="border border-slate-300 rounded-lg px-2.5 py-2 md:py-1.5 text-xs font-medium bg-white text-slate-900 w-full sm:w-auto sm:max-w-[180px]"
                       >
                         <option value={0}>Tất cả khách hàng</option>
                         {customers.map((c) => (
@@ -1754,14 +1914,14 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                       </select>
                     </div>
 
-                    <div>
+                    <div className="w-full sm:w-auto">
                       <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                         Họ sản phẩm
                       </label>
                       <select
                         value={filterFamId}
                         onChange={(e) => setFilterFamId(Number(e.target.value))}
-                        className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium bg-white text-slate-900 max-w-[175px]"
+                        className="border border-slate-300 rounded-lg px-2.5 py-2 md:py-1.5 text-xs font-medium bg-white text-slate-900 w-full sm:w-auto sm:max-w-[175px]"
                       >
                         <option value={0}>Tất cả họ SP</option>
                         {families.map((f) => (
@@ -1772,14 +1932,14 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                       </select>
                     </div>
 
-                    <div>
+                    <div className="w-full sm:w-auto">
                       <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                         Nhóm SP
                       </label>
                       <select
                         value={filterGrpId}
                         onChange={(e) => setFilterGrpId(Number(e.target.value))}
-                        className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium bg-white text-slate-900 max-w-[160px]"
+                        className="border border-slate-300 rounded-lg px-2.5 py-2 md:py-1.5 text-xs font-medium bg-white text-slate-900 w-full sm:w-auto sm:max-w-[160px]"
                       >
                         <option value={0}>Tất cả nhóm SP</option>
                         {groups.map((g) => (
@@ -1790,14 +1950,14 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                       </select>
                     </div>
 
-                    <div>
+                    <div className="w-full sm:w-auto">
                       <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                         Mác thép
                       </label>
                       <select
                         value={filterSteelGrade}
                         onChange={(e) => setFilterSteelGrade(e.target.value)}
-                        className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium bg-white text-slate-900 max-w-[140px]"
+                        className="border border-slate-300 rounded-lg px-2.5 py-2 md:py-1.5 text-xs font-medium bg-white text-slate-900 w-full sm:w-auto sm:max-w-[140px]"
                       >
                         <option value="">Tất cả mác thép</option>
                         {steelGradeOptions.map((sg) => (
@@ -1808,14 +1968,14 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                       </select>
                     </div>
 
-                    <div>
+                    <div className="w-full sm:w-auto">
                       <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                         Trạng thái SX
                       </label>
                       <select
                         value={filterStatus}
                         onChange={(e) => setFilterStatus(e.target.value as ProductStatusFilter)}
-                        className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium bg-white text-slate-900"
+                        className="border border-slate-300 rounded-lg px-2.5 py-2 md:py-1.5 text-xs font-medium bg-white text-slate-900 w-full sm:w-auto"
                       >
                         <option value="ACTIVE">Đang sản xuất ({activeProdCount})</option>
                         <option value="INACTIVE">Tạm ngưng ({inactiveCount})</option>
@@ -1824,17 +1984,17 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                       </select>
                     </div>
 
-                    <div>
+                    <div className="w-full sm:w-auto">
                       <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                         Tìm kiếm nhanh
                       </label>
                       <div className="relative">
-                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-[15px] md:top-2" />
                         <input
                           value={searchQuery}
                           onChange={(e) => setSearchQuery(e.target.value)}
                           placeholder="Mã SP, tên SP, KH, mác thép..."
-                          className="border border-slate-300 rounded-lg pl-8 pr-2.5 py-1.5 text-xs bg-white w-52"
+                          className="border border-slate-300 rounded-lg pl-8 pr-2.5 py-2 md:py-1.5 text-xs bg-white w-full sm:w-52"
                         />
                       </div>
                     </div>
@@ -1843,7 +2003,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                       <button
                         type="button"
                         onClick={resetFilters}
-                        className="text-xs font-semibold text-[#4F46E5] hover:underline py-1.5"
+                        className="min-h-[44px] md:min-h-0 text-xs font-semibold text-[#4F46E5] hover:underline py-1.5 px-1"
                       >
                         Xóa lọc
                       </button>
@@ -1855,53 +2015,106 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                       type="button"
                       disabled={refreshing}
                       onClick={() => loadAll().catch(console.error)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                      className="vico-btn-secondary min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
                       Làm mới
                     </button>
 
-                    <CatalogExcelBar
-                      canManage={canManage}
-                      exportPath="/api/products/export.xlsx"
-                      importPath="/api/products/import-excel"
-                      filenamePrefix="Danh_Muc_San_Pham_VICO"
-                      catalogLabel="Danh mục Sản phẩm"
-                      onSuccess={handleExcelImported}
-                    />
-
-                    <div className="relative">
+                    <div className="relative" ref={prodToolsRef}>
+                      {canManage && (
+                        <input
+                          ref={prodImportRef}
+                          type="file"
+                          accept=".xlsx,.xls"
+                          className="hidden"
+                          onChange={(e) => handleProductImportExcel(e.target.files?.[0] || null)}
+                        />
+                      )}
                       <button
                         type="button"
+                        disabled={prodToolsBusy}
+                        aria-expanded={showProdColMenu}
                         onClick={() => setShowProdColMenu((prev) => !prev)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                        className="vico-btn-secondary min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold"
                       >
                         <Columns3 className="w-3.5 h-3.5 text-[#4F46E5]" />
-                        Trường dữ liệu
+                        <span>Công cụ dữ liệu</span>
+                        <ChevronDown className="w-3.5 h-3.5 opacity-70" />
                       </button>
                       {showProdColMenu && (
-                        <div className="absolute right-0 mt-1.5 w-52 bg-white rounded-xl border border-slate-200 shadow-xl p-2.5 z-30 space-y-1 text-xs">
-                          <div className="font-bold text-slate-800 px-1.5 pb-1 border-b border-slate-100">
-                            Hiển thị cột bảng SP
-                          </div>
-                          {PROD_COL_DEFS.map((col) => (
-                            <label
-                              key={col.key}
-                              className="flex items-center gap-2 px-1.5 py-1 rounded hover:bg-slate-50 cursor-pointer text-slate-700 font-medium"
+                        <div
+                          role="dialog"
+                          aria-label="Công cụ dữ liệu sản phẩm"
+                          className="absolute right-0 mt-1.5 w-64 rounded-xl border p-2.5 z-30 space-y-2 text-xs"
+                          style={{
+                            backgroundColor: 'var(--vico-bg-surface)',
+                            borderColor: 'var(--vico-border)',
+                            color: 'var(--vico-text-primary)',
+                            boxShadow: 'var(--vico-shadow-md)',
+                          }}
+                        >
+                          <div className="space-y-1 pb-2 border-b" style={{ borderColor: 'var(--vico-border)' }}>
+                            <div
+                              className="px-1.5 text-[11px] font-bold uppercase tracking-wide"
+                              style={{ color: 'var(--vico-text-muted)' }}
                             >
-                              <input
-                                type="checkbox"
-                                checked={visibleProdCols[col.key]}
-                                onChange={() =>
-                                  setVisibleProdCols((prev) => ({
-                                    ...prev,
-                                    [col.key]: !prev[col.key],
-                                  }))
-                                }
-                              />
-                              {col.label}
-                            </label>
-                          ))}
+                              Thao tác Excel
+                            </div>
+                            {canManage && (
+                              <button
+                                type="button"
+                                disabled={prodToolsBusy}
+                                onClick={() => prodImportRef.current?.click()}
+                                className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold flex items-center gap-2"
+                              >
+                                <Upload className="w-3.5 h-3.5 text-[#4F46E5]" />
+                                <span>Import Excel</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={prodToolsBusy}
+                              onClick={handleProductExportExcel}
+                              className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold flex items-center gap-2"
+                            >
+                              <Download className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                              <span>Export Excel</span>
+                            </button>
+                          </div>
+
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between px-1.5 pb-1">
+                              <span
+                                className="text-[11px] font-bold"
+                                style={{ color: 'var(--vico-text-secondary)' }}
+                              >
+                                Trường dữ liệu
+                              </span>
+                              <button
+                                type="button"
+                                onClick={resetProdCols}
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold hover:underline"
+                                style={{ color: 'var(--vico-primary-text)' }}
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                Mặc định
+                              </button>
+                            </div>
+                            {PROD_COL_DEFS.map((col) => (
+                              <label
+                                key={col.key}
+                                className="flex items-center gap-2 px-1.5 py-1 rounded hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer font-medium"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(visibleProdCols[col.key])}
+                                  onChange={() => toggleProdCol(col.key)}
+                                />
+                                <span>{col.label}</span>
+                              </label>
+                            ))}
+                          </div>
                         </div>
                       )}
                     </div>
@@ -1910,7 +2123,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                       <button
                         type="button"
                         onClick={() => setShowCreateProdForm((prev) => !prev)}
-                        className="bg-[#4F46E5] hover:bg-[#4338CA] text-white text-xs font-semibold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 shadow-2xs transition"
+                        className="vico-btn-primary min-h-[44px] md:min-h-0 text-xs font-semibold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1.5"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         Tạo sản phẩm mới
@@ -1919,8 +2132,156 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                   </div>
                 </div>
 
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs border-collapse">
+                {isMobile ? (
+                  <div className="p-3 space-y-3 text-xs">
+                    {filteredProducts.length === 0 ? (
+                      <div className="py-10 text-center text-slate-400">
+                        Không tìm thấy sản phẩm nào khớp với bộ lọc hiện tại.
+                      </div>
+                    ) : (
+                      filteredProducts.map((p) => {
+                        const driveHref =
+                          p.drive_folder_ref &&
+                          !p.drive_folder_ref.includes('/') &&
+                          !p.drive_folder_ref.includes('\\')
+                            ? `https://drive.google.com/drive/folders/${p.drive_folder_ref}`
+                            : p.drive_folder_ref?.startsWith('http')
+                              ? p.drive_folder_ref
+                              : null;
+                        const sum = dossierSummaryMap.get(p.id);
+                        return (
+                          <div
+                            key={p.id}
+                            className="rounded-xl border border-slate-200 p-3.5 bg-white space-y-2.5 shadow-2xs"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              {canViewDossier ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setDossierProductId(p.id)}
+                                  className="vico-hit font-mono font-bold text-[#4F46E5] hover:underline text-left"
+                                >
+                                  {p.code}
+                                </button>
+                              ) : (
+                                <span className="font-mono font-bold text-[#4F46E5]">{p.code}</span>
+                              )}
+                              <button
+                                type="button"
+                                disabled={!canManage}
+                                onClick={() => handleToggleActiveProd(p)}
+                                className={`vico-hit px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                                  p.is_active_production
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-slate-200 text-slate-600'
+                                }`}
+                              >
+                                {p.is_active_production ? 'Đang SX' : 'Tạm ngưng'}
+                              </button>
+                            </div>
+
+                            <div className="font-bold text-sm text-slate-900 whitespace-normal break-words leading-snug">
+                              {p.name}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                              {p.customer && (
+                                <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 whitespace-normal break-words leading-snug">
+                                  KH: <strong className="font-mono">{p.customer.code}</strong> · {p.customer.name}
+                                </span>
+                              )}
+                              {(p.product_family || p.product_group?.product_family) && (
+                                <span className="px-2 py-0.5 rounded bg-[#EEF2FF] text-[#4338CA] font-semibold">
+                                  {p.product_family?.name || p.product_group?.product_family?.name}
+                                </span>
+                              )}
+                              {p.product_group && (
+                                <span className="font-mono font-semibold bg-slate-100 text-slate-700 px-2 py-0.5 rounded">
+                                  Nhóm {p.product_group.code}
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setExternalMaterialGrade(p.steel_grade);
+                                  setSubTab('materials');
+                                }}
+                                className="font-mono font-semibold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded whitespace-normal break-words leading-snug"
+                              >
+                                {p.steel_grade}
+                              </button>
+                              {p.weight_per_piece_kg != null && (
+                                <span className="font-mono text-slate-700 bg-slate-100 px-2 py-0.5 rounded tabular-nums">
+                                  {p.weight_per_piece_kg} kg
+                                </span>
+                              )}
+                            </div>
+
+                            {sum && canViewDossier && (
+                              <div className="text-[11px] text-slate-500 tabular-nums">
+                                {sum.tech_group_count} TL · {sum.defect_group_count} lỗi ·{' '}
+                                {sum.casting_group_count} đúc · {sum.drive_photo_count} ảnh
+                              </div>
+                            )}
+
+                            <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
+                              {canViewDossier && (
+                                <button
+                                  type="button"
+                                  onClick={() => setDossierProductId(p.id)}
+                                  className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1 font-semibold text-[#4F46E5] bg-[#EEF2FF] hover:bg-indigo-100 px-3 py-1.5 rounded-lg"
+                                >
+                                  <FolderSearch className="w-3.5 h-3.5" />
+                                  Mở Hồ sơ
+                                </button>
+                              )}
+                              {driveHref ? (
+                                <a
+                                  href={driveHref}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="min-h-[44px] inline-flex items-center justify-center gap-1 font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-lg"
+                                >
+                                  Drive <ExternalLink className="w-3 h-3" />
+                                </a>
+                              ) : canManage && !p.drive_folder_ref ? (
+                                <button
+                                  type="button"
+                                  onClick={() => openEditModal(p)}
+                                  className="min-h-[44px] text-amber-800 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-lg font-semibold"
+                                >
+                                  + Drive
+                                </button>
+                              ) : null}
+                              {canManage && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditModal(p)}
+                                    className="min-h-[44px] inline-flex items-center justify-center gap-1 font-semibold text-indigo-700 bg-indigo-50 px-3 py-1.5 rounded-lg"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                    Sửa
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteProduct(p)}
+                                    aria-label={`Xóa ${p.code}`}
+                                    className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center text-rose-700 bg-rose-50 px-3 py-1.5 rounded-lg"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                ) : (
+                <div className="overflow-x-auto" ref={prodTableRef}>
+                  <table className="vico-table-fit w-full text-xs border-collapse">
                     <thead>
                       <tr className="bg-slate-100/90 text-slate-700 border-b border-slate-200 text-left">
                         <th className="py-2.5 px-3 font-bold whitespace-nowrap">Mã SP</th>
@@ -1953,8 +2314,8 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                         {visibleProdCols.status && (
                           <th className="py-2.5 px-3 font-bold whitespace-nowrap">Trạng thái</th>
                         )}
-                        {canManage && (
-                          <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap sticky right-0 bg-slate-100">
+                        {(canManage || canViewDossier) && (
+                          <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap sticky right-0 z-20 bg-slate-100 dark:bg-[#1E2430] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                             Thao tác
                           </th>
                         )}
@@ -1990,7 +2351,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                                     type="button"
                                     onClick={() => setDossierProductId(p.id)}
                                     title="Mở Hồ sơ Kỹ thuật SP"
-                                    className="font-mono font-bold text-[#4F46E5] hover:text-[#4338CA] hover:underline"
+                                    className="vico-hit font-mono font-bold text-[#4F46E5] hover:text-[#4338CA] hover:underline"
                                   >
                                     {p.code}
                                   </button>
@@ -2001,14 +2362,14 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                                 )}
                               </td>
                               <td
-                                className="py-2.5 px-3 font-semibold text-slate-900 max-w-[220px] truncate whitespace-nowrap"
+                                className="py-2.5 px-3 font-semibold text-slate-900 min-w-[180px] whitespace-normal break-words leading-snug"
                                 title={p.name}
                               >
                                 {p.name}
                               </td>
                               {visibleProdCols.customer && (
                                 <td
-                                  className="py-2.5 px-3 text-slate-700 max-w-[190px] truncate whitespace-nowrap"
+                                  className="py-2.5 px-3 text-slate-700 min-w-[160px] whitespace-normal break-words leading-snug"
                                   title={custLabel}
                                 >
                                   {p.customer ? (
@@ -2024,7 +2385,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                                 </td>
                               )}
                               {visibleProdCols.family && (
-                                <td className="py-2.5 px-3 whitespace-nowrap">
+                                <td className="py-2.5 px-3 whitespace-normal break-words leading-snug">
                                   {p.product_family || p.product_group?.product_family ? (
                                     <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#EEF2FF] text-[#4338CA] text-[11px] font-semibold">
                                       {p.product_family?.name ||
@@ -2048,7 +2409,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                               )}
                               {visibleProdCols.steel_grade && (
                                 <td
-                                  className="py-2.5 px-3 font-medium text-slate-700 max-w-[180px] truncate whitespace-nowrap"
+                                  className="py-2.5 px-3 font-medium text-slate-700 whitespace-normal break-words leading-snug"
                                   title={`Tra cứu thông số & quy đổi mác ${p.steel_grade}`}
                                 >
                                   <button
@@ -2057,7 +2418,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                                       setExternalMaterialGrade(p.steel_grade);
                                       setSubTab('materials');
                                     }}
-                                    className="font-mono font-semibold text-slate-800 hover:text-[#4F46E5] hover:underline"
+                                    className="vico-hit font-mono font-semibold text-slate-800 hover:text-[#4F46E5] hover:underline text-left whitespace-normal break-words leading-snug"
                                   >
                                     {p.steel_grade}
                                   </button>
@@ -2072,25 +2433,17 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                               )}
                               {visibleProdCols.dossier && canViewDossier && (
                                 <td className="py-2.5 px-3 whitespace-nowrap">
-                                  <div className="inline-flex items-center gap-2 whitespace-nowrap">
-                                    <button
-                                      type="button"
-                                      onClick={() => setDossierProductId(p.id)}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#EEF2FF] hover:bg-indigo-100 text-[#4338CA] font-semibold transition"
+                                  {sum ? (
+                                    <span
+                                      className="text-[11px] text-slate-500 tabular-nums"
+                                      title="Tài liệu KT · Lô lỗi 04.03 · Nhật ký đúc 04.02 · Ảnh hiện trường"
                                     >
-                                      <FolderSearch className="w-3.5 h-3.5" />
-                                      Mở Hồ sơ
-                                    </button>
-                                    {sum && (
-                                      <span
-                                        className="text-[11px] text-slate-500 tabular-nums"
-                                        title="Tài liệu KT · Lô lỗi 04.03 · Nhật ký đúc 04.02 · Ảnh hiện trường"
-                                      >
-                                        {sum.tech_group_count} TL · {sum.defect_group_count} lỗi ·{' '}
-                                        {sum.casting_group_count} đúc · {sum.drive_photo_count} ảnh
-                                      </span>
-                                    )}
-                                  </div>
+                                      {sum.tech_group_count} TL · {sum.defect_group_count} lỗi ·{' '}
+                                      {sum.casting_group_count} đúc · {sum.drive_photo_count} ảnh
+                                    </span>
+                                  ) : (
+                                    <span className="text-slate-400">—</span>
+                                  )}
                                 </td>
                               )}
                               {visibleProdCols.drive && (
@@ -2130,7 +2483,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                                     type="button"
                                     disabled={!canManage}
                                     onClick={() => handleToggleActiveProd(p)}
-                                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${
+                                    className={`vico-hit px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${
                                       p.is_active_production
                                         ? 'bg-emerald-100 text-emerald-800'
                                         : 'bg-slate-200 text-slate-600'
@@ -2140,25 +2493,75 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                                   </button>
                                 </td>
                               )}
-                              {canManage && (
-                                <td className="py-2 px-3 text-right whitespace-nowrap sticky right-0 bg-white/95">
-                                  <div className="inline-flex items-center gap-1.5">
+                              {(canManage || canViewDossier) && (
+                                <td className={`py-2 px-3 text-right whitespace-nowrap sticky right-0 bg-white dark:bg-[#161B26] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)] ${openRowMenuId === p.id ? 'z-40' : 'z-10'}`}>
+                                  <div className="relative inline-block">
                                     <button
                                       type="button"
-                                      onClick={() => openEditModal(p)}
-                                      className="inline-flex items-center gap-1 font-semibold text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1 rounded-md transition"
+                                      aria-label={`Thao tác sản phẩm ${p.code}`}
+                                      aria-expanded={openRowMenuId === p.id}
+                                      onClick={() =>
+                                        setOpenRowMenuId((prev) => (prev === p.id ? null : p.id))
+                                      }
+                                      className="vico-btn-secondary px-2 py-1 rounded-md inline-flex items-center"
+                                      title="Thao tác"
                                     >
-                                      <Pencil className="w-3 h-3" />
-                                      Sửa
+                                      <MoreHorizontal className="w-3.5 h-3.5" />
                                     </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleDeleteProduct(p)}
-                                      className="inline-flex items-center gap-1 font-semibold text-rose-700 hover:text-rose-900 bg-rose-50 hover:bg-rose-100 px-2.5 py-1 rounded-md transition"
-                                    >
-                                      <Trash2 className="w-3 h-3" />
-                                      Xóa
-                                    </button>
+                                    {openRowMenuId === p.id && (
+                                      <div
+                                        role="menu"
+                                        className="absolute right-0 mt-1 w-44 rounded-xl border p-1 z-30 space-y-0.5 text-left"
+                                        style={{
+                                          backgroundColor: 'var(--vico-bg-surface)',
+                                          borderColor: 'var(--vico-border)',
+                                          boxShadow: 'var(--vico-shadow-md)',
+                                        }}
+                                      >
+                                        {canViewDossier && (
+                                          <button
+                                            type="button"
+                                            role="menuitem"
+                                            onClick={() => {
+                                              setOpenRowMenuId(null);
+                                              setDossierProductId(p.id);
+                                            }}
+                                            className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#4F46E5] dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 flex items-center gap-2"
+                                          >
+                                            <FolderSearch className="w-3.5 h-3.5" />
+                                            <span>Mở Hồ sơ</span>
+                                          </button>
+                                        )}
+                                        {canManage && (
+                                          <button
+                                            type="button"
+                                            role="menuitem"
+                                            onClick={() => {
+                                              setOpenRowMenuId(null);
+                                              openEditModal(p);
+                                            }}
+                                            className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
+                                          >
+                                            <Pencil className="w-3.5 h-3.5 text-[#4F46E5]" />
+                                            <span>Sửa</span>
+                                          </button>
+                                        )}
+                                        {canManage && (
+                                          <button
+                                            type="button"
+                                            role="menuitem"
+                                            onClick={() => {
+                                              setOpenRowMenuId(null);
+                                              handleDeleteProduct(p);
+                                            }}
+                                            className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2"
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                            <span>Xóa</span>
+                                          </button>
+                                        )}
+                                      </div>
+                                    )}
                                   </div>
                                 </td>
                               )}
@@ -2169,36 +2572,39 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                     </tbody>
                   </table>
                 </div>
+                )}
               </div>
             </>
           )}
 
           {/* MODAL CHỈNH SỬA SẢN PHẨM (DÙNG CHUNG CHO CẢ BẢNG & TRONG HỒ SƠ KT) */}
           {editingProd && canManage && (
-            <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-              <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-lg overflow-hidden text-xs">
-                <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-                  <div>
-                    <div className="font-mono font-bold text-[#4F46E5]">
+            <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-3 sm:p-4">
+              <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-lg max-h-[92dvh] flex flex-col overflow-hidden text-xs">
+                <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex items-start justify-between gap-2 bg-slate-50 shrink-0">
+                  <div className="min-w-0 flex-1">
+                    <div className="font-mono font-bold text-[#4F46E5] whitespace-normal break-words leading-snug">
                       {editingProd.code}
                       {editingProd.customer ? ` · ${editingProd.customer.name}` : ''}
                     </div>
-                    <h4 className="font-bold text-slate-900 text-sm">
+                    <h4 className="font-bold text-slate-900 text-sm whitespace-normal break-words leading-snug">
                       Chỉnh sửa thông tin Sản phẩm
                     </h4>
                   </div>
                   <button
                     type="button"
                     onClick={() => setEditingProd(null)}
-                    className="text-slate-400 hover:text-slate-700 p-1 rounded"
+                    title="Đóng"
+                    aria-label="Đóng hộp thoại"
+                    className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:h-8 sm:w-8 text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 rounded-lg inline-flex items-center justify-center shrink-0"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
 
-                <form onSubmit={handleSaveEditProduct} className="p-5 space-y-3.5">
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                    <div className="md:col-span-3">
+                <form onSubmit={handleSaveEditProduct} className="p-4 sm:p-5 space-y-3.5 overflow-y-auto">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                    <div className="sm:col-span-2 md:col-span-3">
                       <label className="block font-semibold text-slate-700 mb-1">
                         Tên sản phẩm *
                       </label>
@@ -2275,18 +2681,18 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                     Đang sản xuất (hiển thị trong danh sách chọn của các phân xưởng)
                   </label>
 
-                  <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-slate-100">
                     <button
                       type="button"
                       onClick={() => setEditingProd(null)}
-                      className="px-4 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 font-semibold"
+                      className="min-h-[44px] md:min-h-0 px-4 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 font-semibold"
                     >
                       Hủy
                     </button>
                     <button
                       type="submit"
                       disabled={savingEdit}
-                      className="px-4 py-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] disabled:opacity-60 text-white font-semibold"
+                      className="min-h-[44px] md:min-h-0 px-4 py-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] disabled:opacity-60 text-white font-semibold"
                     >
                       {savingEdit ? 'Đang lưu...' : 'Lưu thay đổi'}
                     </button>
@@ -2504,12 +2910,12 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                     Tìm kiếm nhanh
                   </label>
                   <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-[15px] md:top-2" />
                     <input
                       value={custSearch}
                       onChange={(e) => setCustSearch(e.target.value)}
                       placeholder="Mã KH, tên KH, Alias..."
-                      className="border border-slate-300 rounded-lg pl-8 pr-2.5 py-1.5 bg-white w-56"
+                      className="border border-slate-300 rounded-lg pl-8 pr-2.5 py-2 md:py-1.5 bg-white w-full sm:w-56"
                     />
                   </div>
                 </div>
@@ -2564,6 +2970,88 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
               </div>
             </div>
 
+            {isMobile ? (
+              <div className="p-3 space-y-3">
+                {filteredCustomers.length === 0 ? (
+                  <div className="py-10 text-center text-slate-400">
+                    Không có khách hàng nào khớp bộ lọc.
+                  </div>
+                ) : (
+                  filteredCustomers.map((c) => {
+                    const spCount = prodCountByCustomer.get(c.id) || 0;
+                    const aliasesStr = c.legacy_aliases?.join(', ') || '—';
+                    return (
+                      <div
+                        key={c.id}
+                        className="rounded-xl border border-slate-200 p-3.5 bg-white space-y-2 shadow-2xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-mono font-bold text-[#4F46E5]">{c.code}</span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                              c.customer_type === 'INDIVIDUAL'
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-blue-100 text-blue-800'
+                            }`}
+                          >
+                            {c.customer_type === 'INDIVIDUAL' ? 'Khách lẻ' : 'Doanh nghiệp'}
+                          </span>
+                        </div>
+                        <div className="font-bold text-sm text-slate-900 whitespace-normal break-words leading-snug">
+                          {c.name}
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <span className="text-slate-600 whitespace-normal break-words leading-snug">
+                            <strong>Alias:</strong> {aliasesStr}
+                          </span>
+                          {spCount > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFilterCustId(c.id);
+                                setFilterStatus('ALL');
+                                setDossierProductId(null);
+                                setSubTab('products');
+                              }}
+                              className="vico-hit text-[#4F46E5] hover:underline font-mono font-bold shrink-0"
+                            >
+                              {spCount} SP
+                            </button>
+                          ) : (
+                            <span className="font-mono text-slate-400">0 SP</span>
+                          )}
+                        </div>
+                        {c.notes && (
+                          <div className="text-slate-500 whitespace-normal break-words leading-snug">
+                            <strong>Ghi chú:</strong> {c.notes}
+                          </div>
+                        )}
+                        {canManage && (
+                          <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+                            <button
+                              type="button"
+                              onClick={() => openEditCustomer(c)}
+                              className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1 font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-3 py-1.5 rounded-lg transition"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                              Sửa
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteCustomer(c)}
+                              className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1 font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 px-3 py-1.5 rounded-lg transition"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Xóa
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-xs border-collapse">
                 <thead>
@@ -2575,7 +3063,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                     <th className="py-2.5 px-3 font-bold whitespace-nowrap">Tên gọi cũ (Alias)</th>
                     <th className="py-2.5 px-3 font-bold whitespace-nowrap">Ghi chú</th>
                     {canManage && (
-                      <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap sticky right-0 bg-slate-100">
+                      <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap sticky right-0 z-20 bg-slate-100 dark:bg-[#1E2430] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                         Thao tác
                       </th>
                     )}
@@ -2598,7 +3086,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                             {c.code}
                           </td>
                           <td
-                            className="py-2.5 px-3 font-semibold text-slate-900 max-w-[220px] truncate whitespace-nowrap"
+                            className="py-2.5 px-3 font-semibold text-slate-900 min-w-[160px] whitespace-normal break-words leading-snug"
                             title={c.name}
                           >
                             {c.name}
@@ -2624,7 +3112,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                                   setDossierProductId(null);
                                   setSubTab('products');
                                 }}
-                                className="text-[#4F46E5] hover:underline font-bold"
+                                className="vico-hit text-[#4F46E5] hover:underline font-bold"
                                 title="Xem các sản phẩm của khách hàng này"
                               >
                                 {spCount} SP
@@ -2634,19 +3122,19 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                             )}
                           </td>
                           <td
-                            className="py-2.5 px-3 text-slate-600 max-w-xs truncate whitespace-nowrap"
+                            className="py-2.5 px-3 text-slate-600 min-w-[160px] whitespace-normal break-words leading-snug"
                             title={aliasesStr}
                           >
                             {aliasesStr}
                           </td>
                           <td
-                            className="py-2.5 px-3 text-slate-500 max-w-[220px] truncate whitespace-nowrap"
+                            className="py-2.5 px-3 text-slate-500 min-w-[150px] whitespace-normal break-words leading-snug"
                             title={c.notes || '—'}
                           >
                             {c.notes || '—'}
                           </td>
                           {canManage && (
-                            <td className="py-2 px-3 text-right whitespace-nowrap sticky right-0 bg-white/95">
+                            <td className="py-2 px-3 text-right whitespace-nowrap sticky right-0 z-10 bg-white dark:bg-[#161B26] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                               <div className="inline-flex items-center gap-1.5">
                                 <button
                                   type="button"
@@ -2674,23 +3162,26 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                 </tbody>
               </table>
             </div>
+            )}
           </div>
 
           {editingCust && canManage && (
-            <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-              <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-lg overflow-hidden">
-                <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-                  <h4 className="font-bold text-slate-900 text-sm">Chỉnh sửa Khách hàng</h4>
+            <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-3 sm:p-4">
+              <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-lg max-h-[92dvh] flex flex-col overflow-hidden">
+                <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex items-start justify-between gap-2 bg-slate-50 shrink-0">
+                  <h4 className="font-bold text-slate-900 text-sm min-w-0 flex-1 pt-0.5">Chỉnh sửa Khách hàng</h4>
                   <button
                     type="button"
                     onClick={() => setEditingCust(null)}
-                    className="text-slate-400 hover:text-slate-700 p-1 rounded"
+                    title="Đóng"
+                    aria-label="Đóng hộp thoại"
+                    className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:h-8 sm:w-8 text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 rounded-lg inline-flex items-center justify-center shrink-0"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
-                <form onSubmit={handleSaveEditCustomer} className="p-5 space-y-3">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <form onSubmit={handleSaveEditCustomer} className="p-4 sm:p-5 space-y-3 overflow-y-auto">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block font-semibold text-slate-700 mb-1">
                         Mã Khách hàng *
@@ -2745,17 +3236,17 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                       />
                     </div>
                   </div>
-                  <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-slate-100">
                     <button
                       type="button"
                       onClick={() => setEditingCust(null)}
-                      className="px-4 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 font-semibold"
+                      className="min-h-[44px] md:min-h-0 px-4 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 font-semibold"
                     >
                       Hủy
                     </button>
                     <button
                       type="submit"
-                      className="px-4 py-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold"
+                      className="min-h-[44px] md:min-h-0 px-4 py-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold"
                     >
                       Lưu thay đổi
                     </button>
@@ -2800,8 +3291,9 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                   key={f.id}
                   className={`rounded-xl border p-4 shadow-xs ${palettes[idx % palettes.length]}`}
                 >
-                  <div className="text-[11px] font-bold flex items-center gap-1 truncate">
-                    <Package className="w-3.5 h-3.5 shrink-0" /> {f.name}
+                  <div className="text-[11px] font-bold flex items-start gap-1 whitespace-normal break-words leading-snug">
+                    <Package className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>{f.name}</span>
                   </div>
                   <div className="text-2xl font-extrabold mt-1 tabular-nums">
                     {spCnt} <span className="text-xs font-semibold">SP</span>
@@ -2908,12 +3400,12 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                     Tìm kiếm nhanh
                   </label>
                   <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-[15px] md:top-2" />
                     <input
                       value={famSearch}
                       onChange={(e) => setFamSearch(e.target.value)}
                       placeholder="Mã hoặc tên họ sản phẩm..."
-                      className="border border-slate-300 rounded-lg pl-8 pr-2.5 py-1.5 bg-white w-64"
+                      className="border border-slate-300 rounded-lg pl-8 pr-2.5 py-2 md:py-1.5 bg-white w-full sm:w-64"
                     />
                   </div>
                 </div>
@@ -2964,6 +3456,93 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
               </div>
             </div>
 
+            {isMobile ? (
+              <div className="p-3 space-y-3">
+                {filteredFamilies.length === 0 ? (
+                  <div className="py-10 text-center text-slate-400">
+                    Chưa có họ sản phẩm nào khớp bộ lọc.
+                  </div>
+                ) : (
+                  filteredFamilies.map((f) => {
+                    const spCount = prodCountByFamily.get(f.id) || 0;
+                    const linkedGroups = groups.filter((g) => g.product_family_id === f.id);
+                    return (
+                      <div
+                        key={f.id}
+                        className="rounded-xl border border-slate-200 p-3.5 bg-white space-y-2 shadow-2xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-mono font-bold text-[#4F46E5]">
+                            #{f.sequence_order} · {f.code}
+                          </span>
+                          {spCount > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFilterFamId(f.id);
+                                setFilterStatus('ALL');
+                                setDossierProductId(null);
+                                setSubTab('products');
+                              }}
+                              className="vico-hit text-[#4F46E5] hover:underline font-mono font-bold"
+                            >
+                              {spCount} SP
+                            </button>
+                          ) : (
+                            <span className="font-mono text-slate-400">0 SP</span>
+                          )}
+                        </div>
+                        <div className="font-bold text-sm text-slate-900 whitespace-normal break-words leading-snug">
+                          {f.name}
+                        </div>
+                        {linkedGroups.length > 0 && (
+                          <div className="flex flex-wrap gap-1">
+                            {linkedGroups.slice(0, 8).map((g) => (
+                              <span
+                                key={g.id}
+                                className="font-mono text-[11px] font-semibold bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded"
+                              >
+                                {g.code}
+                              </span>
+                            ))}
+                            {linkedGroups.length > 8 && (
+                              <span className="text-[11px] text-slate-500">
+                                +{linkedGroups.length - 8}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        {f.description && (
+                          <div className="text-slate-500 whitespace-normal break-words leading-snug">
+                            {f.description}
+                          </div>
+                        )}
+                        {canManage && (
+                          <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+                            <button
+                              type="button"
+                              onClick={() => openEditFamily(f)}
+                              className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1 font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-3 py-1.5 rounded-lg"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                              Sửa
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteFamily(f)}
+                              className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1 font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 px-3 py-1.5 rounded-lg"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Xóa
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-xs border-collapse">
                 <thead>
@@ -2979,7 +3558,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                     </th>
                     <th className="py-2.5 px-3 font-bold whitespace-nowrap">Mô tả</th>
                     {canManage && (
-                      <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap sticky right-0 bg-slate-100">
+                      <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap sticky right-0 z-20 bg-slate-100 dark:bg-[#1E2430] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                         Thao tác
                       </th>
                     )}
@@ -3004,7 +3583,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                           <td className="py-2.5 px-3 font-mono font-bold text-[#4F46E5] whitespace-nowrap">
                             {f.code}
                           </td>
-                          <td className="py-2.5 px-3 font-bold text-slate-900 whitespace-nowrap">
+                          <td className="py-2.5 px-3 font-bold text-slate-900 whitespace-normal break-words leading-snug">
                             {f.name}
                           </td>
                           <td className="py-2.5 px-3">
@@ -3039,7 +3618,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                                   setDossierProductId(null);
                                   setSubTab('products');
                                 }}
-                                className="text-[#4F46E5] hover:underline font-bold"
+                                className="vico-hit text-[#4F46E5] hover:underline font-bold"
                                 title="Xem danh sách sản phẩm thuộc họ này"
                               >
                                 {spCount} SP
@@ -3049,13 +3628,13 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                             )}
                           </td>
                           <td
-                            className="py-2.5 px-3 text-slate-500 max-w-sm truncate"
+                            className="py-2.5 px-3 text-slate-500 min-w-[180px] whitespace-normal break-words leading-snug"
                             title={f.description || '—'}
                           >
                             {f.description || '—'}
                           </td>
                           {canManage && (
-                            <td className="py-2 px-3 text-right whitespace-nowrap sticky right-0 bg-white/95">
+                            <td className="py-2 px-3 text-right whitespace-nowrap sticky right-0 z-10 bg-white dark:bg-[#161B26] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                               <div className="inline-flex items-center gap-1.5">
                                 <button
                                   type="button"
@@ -3083,24 +3662,27 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                 </tbody>
               </table>
             </div>
+            )}
           </div>
 
           {editingFam && canManage && (
-            <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-              <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-md overflow-hidden">
-                <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-                  <h4 className="font-bold text-slate-900 text-sm">Chỉnh sửa Họ Sản phẩm</h4>
+            <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-3 sm:p-4">
+              <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-md max-h-[92dvh] flex flex-col overflow-hidden">
+                <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex items-start justify-between gap-2 bg-slate-50 shrink-0">
+                  <h4 className="font-bold text-slate-900 text-sm min-w-0 flex-1 pt-0.5">Chỉnh sửa Họ Sản phẩm</h4>
                   <button
                     type="button"
                     onClick={() => setEditingFam(null)}
-                    className="text-slate-400 hover:text-slate-700 p-1 rounded"
+                    title="Đóng"
+                    aria-label="Đóng hộp thoại"
+                    className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:h-8 sm:w-8 text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 rounded-lg inline-flex items-center justify-center shrink-0"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
-                <form onSubmit={handleSaveEditFamily} className="p-5 space-y-3">
-                  <div className="grid grid-cols-3 gap-3">
-                    <div className="col-span-2">
+                <form onSubmit={handleSaveEditFamily} className="p-4 sm:p-5 space-y-3 overflow-y-auto">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="sm:col-span-2">
                       <label className="block font-semibold text-slate-700 mb-1">
                         Mã Họ SP *
                       </label>
@@ -3141,17 +3723,17 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                       className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5"
                     />
                   </div>
-                  <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-slate-100">
                     <button
                       type="button"
                       onClick={() => setEditingFam(null)}
-                      className="px-4 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 font-semibold"
+                      className="min-h-[44px] md:min-h-0 px-4 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 font-semibold"
                     >
                       Hủy
                     </button>
                     <button
                       type="submit"
-                      className="px-4 py-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold"
+                      className="min-h-[44px] md:min-h-0 px-4 py-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold"
                     >
                       Lưu thay đổi
                     </button>
@@ -3345,12 +3927,12 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                     Tìm kiếm nhanh
                   </label>
                   <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-[15px] md:top-2" />
                     <input
                       value={grpSearch}
                       onChange={(e) => setGrpSearch(e.target.value)}
                       placeholder="Mã nhóm hoặc tên nhóm SP..."
-                      className="border border-slate-300 rounded-lg pl-8 pr-2.5 py-1.5 bg-white w-60"
+                      className="border border-slate-300 rounded-lg pl-8 pr-2.5 py-2 md:py-1.5 bg-white w-full sm:w-60"
                     />
                   </div>
                 </div>
@@ -3402,6 +3984,88 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
               </div>
             </div>
 
+            {isMobile ? (
+              <div className="p-3 space-y-3">
+                {filteredGroups.length === 0 ? (
+                  <div className="py-10 text-center text-slate-400">
+                    Không có nhóm sản phẩm nào khớp bộ lọc.
+                  </div>
+                ) : (
+                  filteredGroups.map((g) => {
+                    const spCount = prodCountByGroup.get(g.id) || 0;
+                    return (
+                      <div
+                        key={g.id}
+                        className="rounded-xl border border-slate-200 p-3.5 bg-white space-y-2 shadow-2xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span
+                            className={`font-mono font-bold px-2.5 py-0.5 rounded ${
+                              g.code.length === 1
+                                ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                                : 'bg-indigo-100 text-[#4338CA]'
+                            }`}
+                          >
+                            {g.code}
+                          </span>
+                          {spCount > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFilterGrpId(g.id);
+                                setFilterStatus('ALL');
+                                setDossierProductId(null);
+                                setSubTab('products');
+                              }}
+                              className="vico-hit text-[#4F46E5] hover:underline font-mono font-bold"
+                            >
+                              {spCount} SP
+                            </button>
+                          ) : (
+                            <span className="font-mono text-slate-400">0 SP</span>
+                          )}
+                        </div>
+                        <div className="font-bold text-sm text-slate-900 whitespace-normal break-words leading-snug">
+                          {g.name}
+                        </div>
+                        {g.product_family && (
+                          <div>
+                            <span className="px-2 py-0.5 rounded-md bg-[#EEF2FF] text-[#4338CA] text-[11px] font-semibold">
+                              Họ SP: {g.product_family.name}
+                            </span>
+                          </div>
+                        )}
+                        {g.description && (
+                          <div className="text-slate-500 whitespace-normal break-words leading-snug">
+                            {g.description}
+                          </div>
+                        )}
+                        {canManage && (
+                          <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+                            <button
+                              type="button"
+                              onClick={() => openEditGroup(g)}
+                              className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1 font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-3 py-1.5 rounded-lg"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                              Sửa
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteGroup(g)}
+                              className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1 font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 px-3 py-1.5 rounded-lg"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Xóa
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-xs border-collapse">
                 <thead>
@@ -3412,7 +4076,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                     <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap">Số mã SP</th>
                     <th className="py-2.5 px-3 font-bold whitespace-nowrap">Mô tả</th>
                     {canManage && (
-                      <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap sticky right-0 bg-slate-100">
+                      <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap sticky right-0 z-20 bg-slate-100 dark:bg-[#1E2430] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                         Thao tác
                       </th>
                     )}
@@ -3442,12 +4106,12 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                             </span>
                           </td>
                           <td
-                            className="py-2.5 px-3 font-semibold text-slate-900 max-w-[220px] truncate whitespace-nowrap"
+                            className="py-2.5 px-3 font-semibold text-slate-900 min-w-[160px] whitespace-normal break-words leading-snug"
                             title={g.name}
                           >
                             {g.name}
                           </td>
-                          <td className="py-2.5 px-3 whitespace-nowrap">
+                          <td className="py-2.5 px-3 whitespace-normal break-words leading-snug">
                             {g.product_family ? (
                               <span className="px-2 py-0.5 rounded-md bg-[#EEF2FF] text-[#4338CA] text-[11px] font-semibold">
                                 {g.product_family.name}
@@ -3466,7 +4130,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                                   setDossierProductId(null);
                                   setSubTab('products');
                                 }}
-                                className="text-[#4F46E5] hover:underline font-bold"
+                                className="vico-hit text-[#4F46E5] hover:underline font-bold"
                                 title="Xem các sản phẩm thuộc nhóm này"
                               >
                                 {spCount} SP
@@ -3476,13 +4140,13 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                             )}
                           </td>
                           <td
-                            className="py-2.5 px-3 text-slate-500 max-w-md truncate whitespace-nowrap"
+                            className="py-2.5 px-3 text-slate-500 min-w-[180px] whitespace-normal break-words leading-snug"
                             title={g.description || '—'}
                           >
                             {g.description || '—'}
                           </td>
                           {canManage && (
-                            <td className="py-2 px-3 text-right whitespace-nowrap sticky right-0 bg-white/95">
+                            <td className="py-2 px-3 text-right whitespace-nowrap sticky right-0 z-10 bg-white dark:bg-[#161B26] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                               <div className="inline-flex items-center gap-1.5">
                                 <button
                                   type="button"
@@ -3510,22 +4174,25 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                 </tbody>
               </table>
             </div>
+            )}
           </div>
 
           {editingGrp && canManage && (
-            <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-              <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-md overflow-hidden">
-                <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-                  <h4 className="font-bold text-slate-900 text-sm">Chỉnh sửa Nhóm Sản phẩm</h4>
+            <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-3 sm:p-4">
+              <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-md max-h-[92dvh] flex flex-col overflow-hidden">
+                <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex items-start justify-between gap-2 bg-slate-50 shrink-0">
+                  <h4 className="font-bold text-slate-900 text-sm min-w-0 flex-1 pt-0.5">Chỉnh sửa Nhóm Sản phẩm</h4>
                   <button
                     type="button"
                     onClick={() => setEditingGrp(null)}
-                    className="text-slate-400 hover:text-slate-700 p-1 rounded"
+                    title="Đóng"
+                    aria-label="Đóng hộp thoại"
+                    className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:h-8 sm:w-8 text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 rounded-lg inline-flex items-center justify-center shrink-0"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
-                <form onSubmit={handleSaveEditGroup} className="p-5 space-y-3">
+                <form onSubmit={handleSaveEditGroup} className="p-4 sm:p-5 space-y-3 overflow-y-auto">
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1">
                       Mã Nhóm SP (1–2 ký tự) *
@@ -3574,17 +4241,17 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                       className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5"
                     />
                   </div>
-                  <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-slate-100">
                     <button
                       type="button"
                       onClick={() => setEditingGrp(null)}
-                      className="px-4 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 font-semibold"
+                      className="min-h-[44px] md:min-h-0 px-4 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 font-semibold"
                     >
                       Hủy
                     </button>
                     <button
                       type="submit"
-                      className="px-4 py-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold"
+                      className="min-h-[44px] md:min-h-0 px-4 py-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold"
                     >
                       Lưu thay đổi
                     </button>
@@ -3991,17 +4658,17 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                 </select>
               </div>
 
-              <div>
+              <div className="w-full sm:w-auto">
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                   Tìm kiếm nhanh
                 </label>
                 <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-[15px] md:top-2" />
                   <input
                     value={wsSearch}
                     onChange={(e) => setWsSearch(e.target.value)}
                     placeholder="Mã xưởng, tên xưởng, biểu mẫu, ca..."
-                    className="border border-slate-300 rounded-lg pl-8 pr-2.5 py-1.5 bg-white w-56"
+                    className="border border-slate-300 rounded-lg pl-8 pr-2.5 py-2 md:py-1.5 bg-white w-full sm:w-56"
                   />
                 </div>
               </div>
@@ -4016,7 +4683,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                     setWsFactoryFilter(0);
                     setWsSearch('');
                   }}
-                  className="font-semibold text-[#4F46E5] hover:underline py-1.5"
+                  className="min-h-[44px] md:min-h-0 font-semibold text-[#4F46E5] hover:underline py-1.5 px-1"
                 >
                   Xóa lọc
                 </button>
@@ -4028,7 +4695,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                 type="button"
                 disabled={refreshing}
                 onClick={() => loadAll().catch(console.error)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
+                className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
                 Làm mới
@@ -4041,7 +4708,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                     onClick={() =>
                       setWsCreateMode((prev) => (prev === 'factory' ? null : 'factory'))
                     }
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#C7D2FE] bg-[#EEF2FF] hover:bg-indigo-100 text-[#4338CA] font-semibold transition"
+                    className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#C7D2FE] bg-[#EEF2FF] hover:bg-indigo-100 text-[#4338CA] font-semibold transition"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     Nhà máy
@@ -4049,7 +4716,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                   <button
                     type="button"
                     onClick={() => setWsCreateMode((prev) => (prev === 'shift' ? null : 'shift'))}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#C7D2FE] bg-[#EEF2FF] hover:bg-indigo-100 text-[#4338CA] font-semibold transition"
+                    className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#C7D2FE] bg-[#EEF2FF] hover:bg-indigo-100 text-[#4338CA] font-semibold transition"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     Ca làm việc
@@ -4059,7 +4726,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                     onClick={() =>
                       setWsCreateMode((prev) => (prev === 'workshop' ? null : 'workshop'))
                     }
-                    className="bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 shadow-2xs transition"
+                    className="min-h-[44px] md:min-h-0 bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 shadow-2xs transition"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     Thêm Phân xưởng
@@ -4086,6 +4753,48 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                 />
               </div>
 
+              {isMobile ? (
+                <div className="p-3 space-y-2.5">
+                  {filteredFactories.map((f) => (
+                    <div
+                      key={f.id}
+                      className="rounded-xl border border-slate-200 p-3.5 bg-white space-y-2 shadow-2xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono font-bold text-[#4F46E5]">{f.code}</span>
+                      </div>
+                      <div className="font-bold text-sm text-slate-900 whitespace-normal break-words leading-snug">
+                        {f.name}
+                      </div>
+                      {f.description && (
+                        <div className="text-slate-600 whitespace-normal break-words leading-snug">
+                          {f.description}
+                        </div>
+                      )}
+                      {canManage && (
+                        <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+                          <button
+                            type="button"
+                            onClick={() => openEditFactory(f)}
+                            className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1 font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-3 py-1.5 rounded-lg"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            Sửa
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteFactory(f)}
+                            className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1 font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 px-3 py-1.5 rounded-lg"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Xóa
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-xs border-collapse">
                   <thead>
@@ -4096,7 +4805,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                         Mô tả tuyến công nghệ
                       </th>
                       {canManage && (
-                        <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap sticky right-0 bg-slate-100">
+                        <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap sticky right-0 z-20 bg-slate-100 dark:bg-[#1E2430] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                           Thao tác
                         </th>
                       )}
@@ -4108,17 +4817,17 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                         <td className="py-2.5 px-3 font-mono font-bold text-[#4F46E5] whitespace-nowrap">
                           {f.code}
                         </td>
-                        <td className="py-2.5 px-3 font-semibold text-slate-900 whitespace-nowrap">
+                        <td className="py-2.5 px-3 font-semibold text-slate-900 whitespace-normal break-words leading-snug">
                           {f.name}
                         </td>
                         <td
-                          className="py-2.5 px-3 text-slate-600 max-w-md truncate whitespace-nowrap"
+                          className="py-2.5 px-3 text-slate-600 min-w-[200px] whitespace-normal break-words leading-snug"
                           title={f.description || '—'}
                         >
                           {f.description || '—'}
                         </td>
                         {canManage && (
-                          <td className="py-2 px-3 text-right whitespace-nowrap sticky right-0 bg-white/95">
+                          <td className="py-2 px-3 text-right whitespace-nowrap sticky right-0 z-10 bg-white dark:bg-[#161B26] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                             <div className="inline-flex items-center gap-1.5">
                               <button
                                 type="button"
@@ -4144,6 +4853,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                   </tbody>
                 </table>
               </div>
+              )}
             </div>
           )}
 
@@ -4164,6 +4874,74 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                 />
               </div>
 
+              {isMobile ? (
+                <div className="p-3 space-y-2.5">
+                  {filteredWorkshops.map((w) => {
+                    const fac = factories.find((f) => f.id === w.factory_id);
+                    return (
+                      <div
+                        key={w.id}
+                        className="rounded-xl border border-slate-200 p-3.5 bg-white space-y-2 shadow-2xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-mono font-bold text-[#4F46E5]">
+                            #{w.sequence_order} · {w.code}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={!canManage}
+                            onClick={() => handleToggleWorkshopReport(w)}
+                            className={`vico-hit px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                              w.has_daily_report
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-slate-200 text-slate-600'
+                            }`}
+                          >
+                            {w.has_daily_report ? 'Có báo cáo ngày' : 'Tạm tắt'}
+                          </button>
+                        </div>
+                        <div className="font-bold text-sm text-slate-900 whitespace-normal break-words leading-snug">
+                          {w.name}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
+                          <span>
+                            <strong>Nhà máy:</strong> {fac?.name || '—'}
+                          </span>
+                          <span>·</span>
+                          <span className="font-mono">
+                            <strong>Biểu mẫu:</strong> {w.default_form_code || '—'}
+                          </span>
+                        </div>
+                        {w.description && (
+                          <div className="text-slate-600 whitespace-normal break-words leading-snug">
+                            {w.description}
+                          </div>
+                        )}
+                        {canManage && (
+                          <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+                            <button
+                              type="button"
+                              onClick={() => openEditWorkshop(w)}
+                              className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1 font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-3 py-1.5 rounded-lg"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                              Sửa
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteWorkshop(w)}
+                              className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1 font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 px-3 py-1.5 rounded-lg"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Xóa
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-xs border-collapse">
                   <thead>
@@ -4180,7 +4958,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                         Ghi chú tuyến công nghệ
                       </th>
                       {canManage && (
-                        <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap sticky right-0 bg-slate-100">
+                        <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap sticky right-0 z-20 bg-slate-100 dark:bg-[#1E2430] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                           Thao tác
                         </th>
                       )}
@@ -4197,10 +4975,10 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                           <td className="py-2.5 px-3 font-mono font-bold text-[#4F46E5] whitespace-nowrap">
                             {w.code}
                           </td>
-                          <td className="py-2.5 px-3 font-medium text-slate-700 whitespace-nowrap">
+                          <td className="py-2.5 px-3 font-medium text-slate-700 whitespace-normal break-words leading-snug">
                             {fac?.name || '—'}
                           </td>
-                          <td className="py-2.5 px-3 font-semibold text-slate-900 whitespace-nowrap">
+                          <td className="py-2.5 px-3 font-semibold text-slate-900 whitespace-normal break-words leading-snug">
                             {w.name}
                           </td>
                           <td className="py-2.5 px-3 whitespace-nowrap">
@@ -4208,7 +4986,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                               type="button"
                               disabled={!canManage}
                               onClick={() => handleToggleWorkshopReport(w)}
-                              className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${
+                              className={`vico-hit px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${
                                 w.has_daily_report
                                   ? 'bg-emerald-100 text-emerald-800'
                                   : 'bg-slate-200 text-slate-600'
@@ -4221,13 +4999,13 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                             {w.default_form_code || '—'}
                           </td>
                           <td
-                            className="py-2.5 px-3 text-slate-600 max-w-xs truncate whitespace-nowrap"
+                            className="py-2.5 px-3 text-slate-600 min-w-[180px] whitespace-normal break-words leading-snug"
                             title={w.description || '—'}
                           >
                             {w.description || '—'}
                           </td>
                           {canManage && (
-                            <td className="py-2 px-3 text-right whitespace-nowrap sticky right-0 bg-white/95">
+                            <td className="py-2 px-3 text-right whitespace-nowrap sticky right-0 z-10 bg-white dark:bg-[#161B26] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                               <div className="inline-flex items-center gap-1.5">
                                 <button
                                   type="button"
@@ -4254,6 +5032,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                   </tbody>
                 </table>
               </div>
+              )}
             </div>
           )}
 
@@ -4274,6 +5053,61 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                 />
               </div>
 
+              {isMobile ? (
+                <div className="p-3 space-y-2.5">
+                  {filteredShifts.map((s) => {
+                    const ws = workshops.find((w) => w.id === s.workshop_unit_id);
+                    return (
+                      <div
+                        key={s.id}
+                        className="rounded-xl border border-slate-200 p-3.5 bg-white space-y-2 shadow-2xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-mono font-bold text-[#4F46E5]">{s.code}</span>
+                          {s.crosses_midnight ? (
+                            <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 font-semibold">
+                              Qua đêm
+                            </span>
+                          ) : (
+                            <span className="text-slate-500">Trong ngày</span>
+                          )}
+                        </div>
+                        <div className="font-bold text-sm text-slate-900 whitespace-normal break-words leading-snug">
+                          {s.name}
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                          <span className="whitespace-normal break-words leading-snug">
+                            {ws ? `${ws.code} — ${ws.name}` : 'Dùng chung'}
+                          </span>
+                          <span className="font-mono font-semibold text-slate-800 tabular-nums">
+                            {s.start_time} → {s.end_time}
+                          </span>
+                        </div>
+                        {canManage && (
+                          <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+                            <button
+                              type="button"
+                              onClick={() => openEditShift(s)}
+                              className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1 font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-3 py-1.5 rounded-lg"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                              Sửa
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteShift(s)}
+                              className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1 font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 px-3 py-1.5 rounded-lg"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Xóa
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-xs border-collapse">
                   <thead>
@@ -4286,7 +5120,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                       <th className="py-2.5 px-3 font-bold whitespace-nowrap">Khung giờ</th>
                       <th className="py-2.5 px-3 font-bold whitespace-nowrap">Qua đêm</th>
                       {canManage && (
-                        <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap sticky right-0 bg-slate-100">
+                        <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap sticky right-0 z-20 bg-slate-100 dark:bg-[#1E2430] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                           Thao tác
                         </th>
                       )}
@@ -4300,10 +5134,10 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                           <td className="py-2.5 px-3 font-mono font-bold text-[#4F46E5] whitespace-nowrap">
                             {s.code}
                           </td>
-                          <td className="py-2.5 px-3 font-semibold text-slate-900 whitespace-nowrap">
+                          <td className="py-2.5 px-3 font-semibold text-slate-900 whitespace-normal break-words leading-snug">
                             {s.name}
                           </td>
-                          <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
+                          <td className="py-2.5 px-3 text-slate-600 whitespace-normal break-words leading-snug">
                             {ws ? `${ws.code} — ${ws.name}` : 'Dùng chung'}
                           </td>
                           <td className="py-2.5 px-3 font-mono tabular-nums whitespace-nowrap">
@@ -4319,7 +5153,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                             )}
                           </td>
                           {canManage && (
-                            <td className="py-2 px-3 text-right whitespace-nowrap sticky right-0 bg-white/95">
+                            <td className="py-2 px-3 text-right whitespace-nowrap sticky right-0 z-10 bg-white dark:bg-[#161B26] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                               <div className="inline-flex items-center gap-1.5">
                                 <button
                                   type="button"
@@ -4346,24 +5180,27 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                   </tbody>
                 </table>
               </div>
+              )}
             </div>
           )}
 
           {/* MODAL SỬA NHÀ MÁY */}
           {editingFac && canManage && (
-            <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-              <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-md overflow-hidden">
-                <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-                  <h4 className="font-bold text-slate-900 text-sm">Chỉnh sửa Nhà máy</h4>
+            <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-3 sm:p-4">
+              <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-md max-h-[92dvh] flex flex-col overflow-hidden">
+                <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex items-start justify-between gap-2 bg-slate-50 shrink-0">
+                  <h4 className="font-bold text-slate-900 text-sm min-w-0 flex-1 pt-0.5">Chỉnh sửa Nhà máy</h4>
                   <button
                     type="button"
                     onClick={() => setEditingFac(null)}
-                    className="text-slate-400 hover:text-slate-700 p-1 rounded"
+                    title="Đóng"
+                    aria-label="Đóng hộp thoại"
+                    className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:h-8 sm:w-8 text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 rounded-lg inline-flex items-center justify-center shrink-0"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
-                <form onSubmit={handleSaveEditFactory} className="p-5 space-y-3">
+                <form onSubmit={handleSaveEditFactory} className="p-4 sm:p-5 space-y-3 overflow-y-auto">
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1">Mã Nhà máy *</label>
                     <input
@@ -4392,17 +5229,17 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                       className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5"
                     />
                   </div>
-                  <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-slate-100">
                     <button
                       type="button"
                       onClick={() => setEditingFac(null)}
-                      className="px-4 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 font-semibold"
+                      className="min-h-[44px] md:min-h-0 px-4 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 font-semibold"
                     >
                       Hủy
                     </button>
                     <button
                       type="submit"
-                      className="px-4 py-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold"
+                      className="min-h-[44px] md:min-h-0 px-4 py-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold"
                     >
                       Lưu thay đổi
                     </button>
@@ -4414,22 +5251,24 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
 
           {/* MODAL SỬA PHÂN XƯỞNG */}
           {editingWs && canManage && (
-            <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-              <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-lg overflow-hidden">
-                <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-                  <h4 className="font-bold text-slate-900 text-sm">
+            <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-3 sm:p-4">
+              <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-lg max-h-[92dvh] flex flex-col overflow-hidden">
+                <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex items-start justify-between gap-2 bg-slate-50 shrink-0">
+                  <h4 className="font-bold text-slate-900 text-sm min-w-0 flex-1 pt-0.5">
                     Chỉnh sửa Phân xưởng / Đơn vị
                   </h4>
                   <button
                     type="button"
                     onClick={() => setEditingWs(null)}
-                    className="text-slate-400 hover:text-slate-700 p-1 rounded"
+                    title="Đóng"
+                    aria-label="Đóng hộp thoại"
+                    className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:h-8 sm:w-8 text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 rounded-lg inline-flex items-center justify-center shrink-0"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
-                <form onSubmit={handleSaveEditWorkshop} className="p-5 space-y-3">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <form onSubmit={handleSaveEditWorkshop} className="p-4 sm:p-5 space-y-3 overflow-y-auto">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block font-semibold text-slate-700 mb-1">Nhà máy *</label>
                       <select
@@ -4507,17 +5346,17 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                       />
                     </div>
                   </div>
-                  <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-slate-100">
                     <button
                       type="button"
                       onClick={() => setEditingWs(null)}
-                      className="px-4 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 font-semibold"
+                      className="min-h-[44px] md:min-h-0 px-4 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 font-semibold"
                     >
                       Hủy
                     </button>
                     <button
                       type="submit"
-                      className="px-4 py-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold"
+                      className="min-h-[44px] md:min-h-0 px-4 py-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold"
                     >
                       Lưu thay đổi
                     </button>
@@ -4529,19 +5368,21 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
 
           {/* MODAL SỬA CA LÀM VIỆC */}
           {editingShift && canManage && (
-            <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-              <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-md overflow-hidden">
-                <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-                  <h4 className="font-bold text-slate-900 text-sm">Chỉnh sửa Ca làm việc</h4>
+            <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-3 sm:p-4">
+              <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-md max-h-[92dvh] flex flex-col overflow-hidden">
+                <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex items-start justify-between gap-2 bg-slate-50 shrink-0">
+                  <h4 className="font-bold text-slate-900 text-sm min-w-0 flex-1 pt-0.5">Chỉnh sửa Ca làm việc</h4>
                   <button
                     type="button"
                     onClick={() => setEditingShift(null)}
-                    className="text-slate-400 hover:text-slate-700 p-1 rounded"
+                    title="Đóng"
+                    aria-label="Đóng hộp thoại"
+                    className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:h-8 sm:w-8 text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 rounded-lg inline-flex items-center justify-center shrink-0"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
-                <form onSubmit={handleSaveEditShift} className="p-5 space-y-3">
+                <form onSubmit={handleSaveEditShift} className="p-4 sm:p-5 space-y-3 overflow-y-auto">
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1">Mã Ca *</label>
                     <input
@@ -4611,17 +5452,17 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                     />
                     Ca qua đêm (vắt qua 00:00)
                   </label>
-                  <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-slate-100">
                     <button
                       type="button"
                       onClick={() => setEditingShift(null)}
-                      className="px-4 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 font-semibold"
+                      className="min-h-[44px] md:min-h-0 px-4 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 font-semibold"
                     >
                       Hủy
                     </button>
                     <button
                       type="submit"
-                      className="px-4 py-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold"
+                      className="min-h-[44px] md:min-h-0 px-4 py-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold"
                     >
                       Lưu thay đổi
                     </button>
@@ -4833,17 +5674,17 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                   </select>
                 </div>
 
-                <div>
+                <div className="w-full sm:w-auto">
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                     Tìm kiếm nhanh
                   </label>
                   <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-[15px] md:top-2" />
                     <input
                       value={defSearch}
                       onChange={(e) => setDefSearch(e.target.value)}
                       placeholder="Mã lỗi, tên lỗi, Alias..."
-                      className="border border-slate-300 rounded-lg pl-8 pr-2.5 py-1.5 bg-white w-56"
+                      className="border border-slate-300 rounded-lg pl-8 pr-2.5 py-2 md:py-1.5 bg-white w-full sm:w-56"
                     />
                   </div>
                 </div>
@@ -4858,7 +5699,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                       setDefCompoundFilter('ALL');
                       setDefSearch('');
                     }}
-                    className="font-semibold text-[#4F46E5] hover:underline py-1.5"
+                    className="min-h-[44px] md:min-h-0 font-semibold text-[#4F46E5] hover:underline py-1.5 px-1"
                   >
                     Xóa lọc
                   </button>
@@ -4870,7 +5711,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                   type="button"
                   disabled={refreshing}
                   onClick={() => loadAll().catch(console.error)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
+                  className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
                   Làm mới
@@ -4898,6 +5739,65 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
               </div>
             </div>
 
+            {isMobile ? (
+              <div className="p-3 space-y-2.5">
+                {filteredDefectTypes.length === 0 ? (
+                  <div className="py-10 text-center text-slate-400">
+                    Không có loại lỗi nào khớp bộ lọc.
+                  </div>
+                ) : (
+                  filteredDefectTypes.map((d) => {
+                    const legacyStr = d.legacy_names?.join(', ') || '—';
+                    return (
+                      <div
+                        key={d.id}
+                        className="rounded-xl border border-slate-200 p-3.5 bg-white space-y-2 shadow-2xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-mono font-bold text-[#4F46E5]">{d.code}</span>
+                          {d.is_compound ? (
+                            <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold">
+                              Tiêu chí gộp
+                            </span>
+                          ) : (
+                            <span className="text-slate-500">Đơn</span>
+                          )}
+                        </div>
+                        <div className="font-bold text-sm text-slate-900 whitespace-normal break-words leading-snug">
+                          {d.name}
+                        </div>
+                        <div className="text-[11px] text-slate-600 whitespace-normal break-words leading-snug">
+                          <strong>Nhóm:</strong> {d.category || '—'}
+                        </div>
+                        <div className="text-[11px] text-slate-600 whitespace-normal break-words leading-snug bg-slate-50 border border-slate-200 rounded-lg p-2">
+                          <strong>Tên cũ Excel:</strong> {legacyStr}
+                        </div>
+                        {canManage && (
+                          <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+                            <button
+                              type="button"
+                              onClick={() => openEditDefectType(d)}
+                              className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1 font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-3 py-1.5 rounded-lg"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                              Sửa
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteDefectType(d)}
+                              className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1 font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 px-3 py-1.5 rounded-lg"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Xóa
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-xs border-collapse">
                 <thead>
@@ -4908,7 +5808,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                     <th className="py-2.5 px-3 font-bold whitespace-nowrap">Tiêu chí gộp</th>
                     <th className="py-2.5 px-3 font-bold whitespace-nowrap">Tên gọi cũ Excel</th>
                     {canManage && (
-                      <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap sticky right-0 bg-slate-100">
+                      <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap sticky right-0 z-20 bg-slate-100 dark:bg-[#1E2430] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                         Thao tác
                       </th>
                     )}
@@ -4930,12 +5830,12 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                             {d.code}
                           </td>
                           <td
-                            className="py-2.5 px-3 font-semibold text-slate-900 max-w-[260px] truncate whitespace-nowrap"
+                            className="py-2.5 px-3 font-semibold text-slate-900 min-w-[180px] whitespace-normal break-words leading-snug"
                             title={d.name}
                           >
                             {d.name}
                           </td>
-                          <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
+                          <td className="py-2.5 px-3 text-slate-600 whitespace-normal break-words leading-snug">
                             {d.category || '—'}
                           </td>
                           <td className="py-2.5 px-3 whitespace-nowrap">
@@ -4948,13 +5848,13 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                             )}
                           </td>
                           <td
-                            className="py-2.5 px-3 text-slate-600 max-w-xs truncate whitespace-nowrap"
+                            className="py-2.5 px-3 text-slate-600 min-w-[180px] whitespace-normal break-words leading-snug"
                             title={legacyStr}
                           >
                             {legacyStr}
                           </td>
                           {canManage && (
-                            <td className="py-2 px-3 text-right whitespace-nowrap sticky right-0 bg-white/95">
+                            <td className="py-2 px-3 text-right whitespace-nowrap sticky right-0 z-10 bg-white dark:bg-[#161B26] border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                               <div className="inline-flex items-center gap-1.5">
                                 <button
                                   type="button"
@@ -4982,23 +5882,26 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                 </tbody>
               </table>
             </div>
+            )}
           </div>
 
           {editingDef && canManage && (
-            <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-              <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-lg overflow-hidden">
-                <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-                  <h4 className="font-bold text-slate-900 text-sm">Chỉnh sửa Loại lỗi chuẩn</h4>
+            <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-3 sm:p-4">
+              <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-lg max-h-[92dvh] flex flex-col overflow-hidden">
+                <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex items-start justify-between gap-2 bg-slate-50 shrink-0">
+                  <h4 className="font-bold text-slate-900 text-sm min-w-0 flex-1 pt-0.5">Chỉnh sửa Loại lỗi chuẩn</h4>
                   <button
                     type="button"
                     onClick={() => setEditingDef(null)}
-                    className="text-slate-400 hover:text-slate-700 p-1 rounded"
+                    title="Đóng"
+                    aria-label="Đóng hộp thoại"
+                    className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:h-8 sm:w-8 text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 rounded-lg inline-flex items-center justify-center shrink-0"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
-                <form onSubmit={handleSaveEditDefectType} className="p-5 space-y-3">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <form onSubmit={handleSaveEditDefectType} className="p-4 sm:p-5 space-y-3 overflow-y-auto">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block font-semibold text-slate-700 mb-1">
                         Mã Loại lỗi *
@@ -5058,17 +5961,17 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                     />
                     Tiêu chí gộp nhiều hiện tượng
                   </label>
-                  <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-slate-100">
                     <button
                       type="button"
                       onClick={() => setEditingDef(null)}
-                      className="px-4 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 font-semibold"
+                      className="min-h-[44px] md:min-h-0 px-4 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 font-semibold"
                     >
                       Hủy
                     </button>
                     <button
                       type="submit"
-                      className="px-4 py-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold"
+                      className="min-h-[44px] md:min-h-0 px-4 py-1.5 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold"
                     >
                       Lưu thay đổi
                     </button>
@@ -5100,7 +6003,7 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
             setDossierProductId(null);
             setSubTab('products');
           }}
-          onNotify={(msg) => setMessage(msg)}
+          onNotify={(msg) => notifySuccess(msg)}
           onMetaChanged={(m) => setMaterialMeta(m)}
         />
       )}
@@ -5125,6 +6028,77 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
           <option key={grade} value={grade} />
         ))}
       </datalist>
+
+      <ConfirmReasonModal
+        open={pendingConfirm !== null}
+        variant={
+          pendingConfirm?.kind === 'toggle_prod_status' &&
+          !pendingConfirm.product.is_active_production
+            ? 'primary'
+            : pendingConfirm?.kind === 'toggle_prod_status'
+              ? 'warning'
+              : 'destructive'
+        }
+        showReasonInput={true}
+        reasonRequired={false}
+        loading={confirmBusy}
+        title={
+          pendingConfirm?.kind === 'toggle_prod_status'
+            ? pendingConfirm.product.is_active_production
+              ? 'Xác nhận Tạm ngưng sản xuất'
+              : 'Xác nhận Chuyển sang Đang sản xuất'
+            : pendingConfirm?.kind === 'delete_product'
+              ? 'Xác nhận xóa Sản phẩm'
+              : pendingConfirm?.kind === 'delete_customer'
+                ? 'Xác nhận xóa Khách hàng'
+                : pendingConfirm?.kind === 'delete_family'
+                  ? 'Xác nhận xóa Họ sản phẩm'
+                  : pendingConfirm?.kind === 'delete_group'
+                    ? 'Xác nhận xóa Nhóm SP chuẩn'
+                    : pendingConfirm?.kind === 'delete_factory'
+                      ? 'Xác nhận xóa Nhà máy'
+                      : pendingConfirm?.kind === 'delete_workshop'
+                        ? 'Xác nhận xóa Phân xưởng'
+                        : pendingConfirm?.kind === 'delete_shift'
+                          ? 'Xác nhận xóa Ca làm việc'
+                          : 'Xác nhận xóa Loại lỗi'
+        }
+        description={
+          pendingConfirm?.kind === 'toggle_prod_status'
+            ? pendingConfirm.product.is_active_production
+              ? `Sản phẩm "${pendingConfirm.product.code} — ${pendingConfirm.product.name}" sẽ được chuyển sang trạng thái Tạm ngưng (ẩn khỏi biểu mẫu nhập ca hàng ngày nhưng vẫn giữ Hồ sơ Kỹ thuật).`
+              : `Khôi phục sản phẩm "${pendingConfirm.product.code} — ${pendingConfirm.product.name}" về trạng thái Đang sản xuất?`
+            : pendingConfirm?.kind === 'delete_product'
+              ? `Xác nhận xóa Sản phẩm "${pendingConfirm.product.code} — ${pendingConfirm.product.name}"?`
+              : pendingConfirm?.kind === 'delete_customer'
+                ? `Xác nhận xóa Khách hàng "${pendingConfirm.customer.code} — ${pendingConfirm.customer.name}"?`
+                : pendingConfirm?.kind === 'delete_family'
+                  ? `Xác nhận xóa Họ sản phẩm "${pendingConfirm.family.name}" (${pendingConfirm.family.code})?`
+                  : pendingConfirm?.kind === 'delete_group'
+                    ? `Xác nhận xóa Nhóm SP "${pendingConfirm.group.code} — ${pendingConfirm.group.name}"?`
+                    : pendingConfirm?.kind === 'delete_factory'
+                      ? `Xác nhận xóa Nhà máy "${pendingConfirm.factory.code} — ${pendingConfirm.factory.name}"?`
+                      : pendingConfirm?.kind === 'delete_workshop'
+                        ? `Xác nhận xóa Phân xưởng "${pendingConfirm.workshop.code} — ${pendingConfirm.workshop.name}"?`
+                        : pendingConfirm?.kind === 'delete_shift'
+                          ? `Xác nhận xóa Ca làm việc "${pendingConfirm.shift.code} — ${pendingConfirm.shift.name}"?`
+                          : pendingConfirm?.kind === 'delete_defect'
+                            ? `Xác nhận xóa Loại lỗi "${pendingConfirm.defect.code} — ${pendingConfirm.defect.name}"?`
+                            : undefined
+        }
+        reasonLabel="Ghi chú / Lý do (tùy chọn)"
+        confirmLabel={
+          pendingConfirm?.kind === 'toggle_prod_status'
+            ? pendingConfirm.product.is_active_production
+              ? 'Tạm ngưng SX'
+              : 'Chuyển Đang SX'
+            : 'Xác nhận xóa'
+        }
+        onCancel={() => {
+          if (!confirmBusy) setPendingConfirm(null);
+        }}
+        onConfirm={executePendingConfirm}
+      />
     </div>
   );
 };

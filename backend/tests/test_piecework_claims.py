@@ -318,7 +318,7 @@ def test_piecework_end_to_end_bm0403_sync_kcs_verify_and_2step_approval(
     assert gd_ok.status_code == 200
     final_sheet = gd_ok.json()
     assert final_sheet["status"] == "APPROVED"
-    assert final_sheet["approved_by"] == "GĐKT VICO"
+    assert final_sheet["approved_by"] == "Giám đốc Kỹ thuật VICO"
 
     # Sau khi APPROVED, mọi chỉnh sửa đều bị khóa
     assert (
@@ -345,3 +345,787 @@ def test_piecework_end_to_end_bm0403_sync_kcs_verify_and_2step_approval(
     ws2 = wb["2. Hang loi xu ly"]
     assert ws2["F5"].value == 5
     assert ws2["G5"].value == 3.5
+
+
+def _create_verified_sheet(
+    client,
+    *,
+    ht_headers: dict[str, str],
+    kscl_headers: dict[str, str],
+    ws_id: int,
+    product_id: int,
+    serial_code: str,
+    submit: bool = True,
+) -> dict:
+    batch_resp = client.post(
+        "/api/piecework/entries/batch",
+        headers=ht_headers,
+        json={
+            "entries": [
+                {
+                    "workshop_unit_id": ws_id,
+                    "entry_date": "2026-11-12",
+                    "item_type": "SCRAP",
+                    "product_id": product_id,
+                    "cause_text": "Lệch thao cát",
+                    "handover_destination": "Hồi liệu",
+                    "piece_serial_code": serial_code,
+                    "weight_kg": 200,
+                    "stage_completion_pct": 80,
+                    "unit_price_vnd": 2000,
+                    "workshop_preparer_name": "Nguyễn Văn Hoàng",
+                }
+            ]
+        },
+    )
+    assert batch_resp.status_code == 201, batch_resp.text
+    entry_id = batch_resp.json()[0]["id"]
+
+    verify_resp = client.post(
+        "/api/piecework/entries/kcs-verify",
+        headers=kscl_headers,
+        json={
+            "entry_ids": [entry_id],
+            "verified": True,
+            "verifier_name": "Trần Thị KCS",
+        },
+    )
+    assert verify_resp.status_code == 200, verify_resp.text
+
+    sheet_resp = client.post(
+        "/api/piecework/sheets",
+        headers=ht_headers,
+        json={
+            "workshop_unit_id": ws_id,
+            "period_start": "2026-11-01",
+            "period_end": "2026-11-30",
+            "prepared_by": "Nguyễn Văn Hoàng",
+            "entry_ids": [entry_id],
+        },
+    )
+    assert sheet_resp.status_code == 201, sheet_resp.text
+    sheet = sheet_resp.json()
+    if submit:
+        sub_resp = client.post(
+            f"/api/piecework/sheets/{sheet['id']}/submit",
+            headers=ht_headers,
+            json={"actor_name": "Nguyễn Văn Hoàng"},
+        )
+        assert sub_resp.status_code == 200, sub_resp.text
+        return sub_resp.json()
+    return sheet
+
+
+def test_piecework_batch_kscl_review_atomic_and_validation(client_and_sandbox):
+    client, _ = client_and_sandbox
+    ht_headers = login_headers(client, "hoanthien@vico.vn")
+    kscl_headers = login_headers(client, "kscl@vico.vn")
+
+    ht_ws_id = client.get("/api/auth/me", headers=ht_headers).json()["user"][
+        "workshop_unit_id"
+    ]
+    prod_id = client.get("/api/products/workshop-active", headers=ht_headers).json()[0][
+        "id"
+    ]
+
+    s1 = _create_verified_sheet(
+        client,
+        ht_headers=ht_headers,
+        kscl_headers=kscl_headers,
+        ws_id=ht_ws_id,
+        product_id=prod_id,
+        serial_code="VF-BATCH-KSCL-01",
+        submit=True,
+    )
+    s2 = _create_verified_sheet(
+        client,
+        ht_headers=ht_headers,
+        kscl_headers=kscl_headers,
+        ws_id=ht_ws_id,
+        product_id=prod_id,
+        serial_code="VF-BATCH-KSCL-02",
+        submit=True,
+    )
+    s_draft = _create_verified_sheet(
+        client,
+        ht_headers=ht_headers,
+        kscl_headers=kscl_headers,
+        ws_id=ht_ws_id,
+        product_id=prod_id,
+        serial_code="VF-BATCH-KSCL-DRAFT",
+        submit=False,
+    )
+
+    # Phân xưởng không có quyền thẩm tra KSCL -> 403
+    forbidden = client.post(
+        "/api/piecework/sheets/batch-kscl-review",
+        headers=ht_headers,
+        json={"sheet_ids": [s1["id"]], "decision": "approve"},
+    )
+    assert forbidden.status_code == 403
+
+    # Trả lại thiếu lý do -> 400
+    missing_note = client.post(
+        "/api/piecework/sheets/batch-kscl-review",
+        headers=kscl_headers,
+        json={"sheet_ids": [s1["id"], s2["id"]], "decision": "return", "note": "   "},
+    )
+    assert missing_note.status_code == 400
+
+    # Thiếu 1 phiếu không tồn tại -> 404 và không cập nhật s1
+    missing_sheet = client.post(
+        "/api/piecework/sheets/batch-kscl-review",
+        headers=kscl_headers,
+        json={"sheet_ids": [s1["id"], 999999], "decision": "approve"},
+    )
+    assert missing_sheet.status_code == 404
+    assert (
+        client.get(f"/api/piecework/sheets/{s1['id']}", headers=kscl_headers).json()[
+            "status"
+        ]
+        == "PENDING_KSCL"
+    )
+
+    # 1 phiếu sai trạng thái (DRAFT) -> rollback toàn bộ, s1 vẫn PENDING_KSCL
+    bad_status = client.post(
+        "/api/piecework/sheets/batch-kscl-review",
+        headers=kscl_headers,
+        json={
+            "sheet_ids": [s1["id"], s_draft["id"]],
+            "decision": "approve",
+            "actor_name": "Lê Văn Trưởng KSCL",
+        },
+    )
+    assert bad_status.status_code == 400
+    assert (
+        client.get(f"/api/piecework/sheets/{s1['id']}", headers=kscl_headers).json()[
+            "status"
+        ]
+        == "PENDING_KSCL"
+    )
+    assert (
+        client.get(
+            f"/api/piecework/sheets/{s_draft['id']}", headers=kscl_headers
+        ).json()["status"]
+        == "DRAFT"
+    )
+
+    # Duyệt hàng loạt (có trùng ID trong payload -> tự loại trùng giữ thứ tự)
+    ok_resp = client.post(
+        "/api/piecework/sheets/batch-kscl-review",
+        headers=kscl_headers,
+        json={
+            "sheet_ids": [s1["id"], s1["id"], s2["id"]],
+            "decision": "approve",
+            "actor_name": "Lê Văn Trưởng KSCL",
+            "note": "Đạt kiểm tra KSCL hàng loạt",
+        },
+    )
+    assert ok_resp.status_code == 200, ok_resp.text
+    body = ok_resp.json()
+    assert body["updated_count"] == 2
+    assert [sh["id"] for sh in body["sheets"]] == [s1["id"], s2["id"]]
+    assert all(sh["status"] == "PENDING_TECH_DIRECTOR" for sh in body["sheets"])
+    kscl_name = client.get("/api/auth/me", headers=kscl_headers).json()["user"]["full_name"]
+    assert all(sh["kscl_verified_by"] == kscl_name for sh in body["sheets"])
+
+
+def test_piecework_batch_director_decision_rbac_and_workflow(client_and_sandbox):
+    client, _ = client_and_sandbox
+    ht_headers = login_headers(client, "hoanthien@vico.vn")
+    kscl_headers = login_headers(client, "kscl@vico.vn")
+    gdkt_headers = login_headers(client, "gd.kythuat@vico.vn")
+
+    ht_ws_id = client.get("/api/auth/me", headers=ht_headers).json()["user"][
+        "workshop_unit_id"
+    ]
+    prod_id = client.get("/api/products/workshop-active", headers=ht_headers).json()[0][
+        "id"
+    ]
+
+    s1 = _create_verified_sheet(
+        client,
+        ht_headers=ht_headers,
+        kscl_headers=kscl_headers,
+        ws_id=ht_ws_id,
+        product_id=prod_id,
+        serial_code="VF-BATCH-GD-01",
+        submit=True,
+    )
+    s2 = _create_verified_sheet(
+        client,
+        ht_headers=ht_headers,
+        kscl_headers=kscl_headers,
+        ws_id=ht_ws_id,
+        product_id=prod_id,
+        serial_code="VF-BATCH-GD-02",
+        submit=True,
+    )
+    s3 = _create_verified_sheet(
+        client,
+        ht_headers=ht_headers,
+        kscl_headers=kscl_headers,
+        ws_id=ht_ws_id,
+        product_id=prod_id,
+        serial_code="VF-BATCH-GD-03",
+        submit=True,
+    )
+
+    # Đưa s1, s2 lên PENDING_TECH_DIRECTOR; giữ s3 ở PENDING_KSCL
+    kscl_ok = client.post(
+        "/api/piecework/sheets/batch-kscl-review",
+        headers=kscl_headers,
+        json={"sheet_ids": [s1["id"], s2["id"]], "decision": "approve"},
+    )
+    assert kscl_ok.status_code == 200
+
+    # Phân quyền: PHAN_XUONG & PHONG_KSCL đều bị 403
+    assert (
+        client.post(
+            "/api/piecework/sheets/batch-director-decision",
+            headers=ht_headers,
+            json={"sheet_ids": [s1["id"]], "decision": "approve"},
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            "/api/piecework/sheets/batch-director-decision",
+            headers=kscl_headers,
+            json={"sheet_ids": [s1["id"]], "decision": "approve"},
+        ).status_code
+        == 403
+    )
+
+    # Return thiếu note -> 400
+    assert (
+        client.post(
+            "/api/piecework/sheets/batch-director-decision",
+            headers=gdkt_headers,
+            json={"sheet_ids": [s1["id"]], "decision": "return", "note": ""},
+        ).status_code
+        == 400
+    )
+
+    # Lẫn s3 đang PENDING_KSCL -> rollback toàn bộ, s1 vẫn PENDING_TECH_DIRECTOR
+    mixed_status = client.post(
+        "/api/piecework/sheets/batch-director-decision",
+        headers=gdkt_headers,
+        json={"sheet_ids": [s1["id"], s3["id"]], "decision": "approve"},
+    )
+    assert mixed_status.status_code == 400
+    assert (
+        client.get(f"/api/piecework/sheets/{s1['id']}", headers=gdkt_headers).json()[
+            "status"
+        ]
+        == "PENDING_TECH_DIRECTOR"
+    )
+
+    # GĐKT phê duyệt hàng loạt s1, s2 -> APPROVED
+    approve_resp = client.post(
+        "/api/piecework/sheets/batch-director-decision",
+        headers=gdkt_headers,
+        json={
+            "sheet_ids": [s1["id"], s2["id"]],
+            "decision": "approve",
+            "actor_name": "GĐKT VICO",
+            "note": "Phê duyệt hàng loạt kỳ tháng 11",
+        },
+    )
+    assert approve_resp.status_code == 200, approve_resp.text
+    approve_body = approve_resp.json()
+    assert approve_body["updated_count"] == 2
+    assert all(sh["status"] == "APPROVED" for sh in approve_body["sheets"])
+    assert all(sh["approved_by"] == "Giám đốc Kỹ thuật VICO" for sh in approve_body["sheets"])
+
+    # Đưa s3 lên PENDING_TECH_DIRECTOR rồi GĐKT trả lại kèm note -> RETURNED
+    assert (
+        client.post(
+            "/api/piecework/sheets/batch-kscl-review",
+            headers=kscl_headers,
+            json={"sheet_ids": [s3["id"]], "decision": "approve"},
+        ).status_code
+        == 200
+    )
+    ret_resp = client.post(
+        "/api/piecework/sheets/batch-director-decision",
+        headers=gdkt_headers,
+        json={
+            "sheet_ids": [s3["id"]],
+            "decision": "return",
+            "actor_name": "GĐKT VICO",
+            "note": "Kiểm tra lại đơn giá công đoạn",
+        },
+    )
+    assert ret_resp.status_code == 200, ret_resp.text
+    ret_body = ret_resp.json()
+    assert ret_body["updated_count"] == 1
+    assert ret_body["sheets"][0]["status"] == "RETURNED"
+    assert ret_body["sheets"][0]["approval_note"] == "[GĐKT trả lại] Kiểm tra lại đơn giá công đoạn"
+
+
+def test_piecework_entry_rejects_invalid_numbers_and_blank_serial(client_and_sandbox):
+    client, _ = client_and_sandbox
+    ht_headers = login_headers(client, "hoanthien@vico.vn")
+    ht_ws_id = client.get("/api/auth/me", headers=ht_headers).json()["user"][
+        "workshop_unit_id"
+    ]
+    prod_id = client.get("/api/products/workshop-active", headers=ht_headers).json()[0][
+        "id"
+    ]
+
+    def _base_scrap(**overrides):
+        row = {
+            "workshop_unit_id": ht_ws_id,
+            "entry_date": "2026-12-10",
+            "item_type": "SCRAP",
+            "product_id": prod_id,
+            "cause_text": "Lệch thao cát",
+            "handover_destination": "Hồi liệu",
+            "piece_serial_code": "VF-VALID-001",
+            "weight_kg": 10.5,
+            "stage_completion_pct": 80,
+            "unit_price_vnd": 1000,
+        }
+        row.update(overrides)
+        return row
+
+    # Negative/zero weight -> 422
+    assert (
+        client.post(
+            "/api/piecework/entries/batch",
+            headers=ht_headers,
+            json={"entries": [_base_scrap(weight_kg=-2.5)]},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/piecework/entries/batch",
+            headers=ht_headers,
+            json={"entries": [_base_scrap(weight_kg=0)]},
+        ).status_code
+        == 422
+    )
+
+    # Stage completion pct <= 0 or > 100 -> 422
+    assert (
+        client.post(
+            "/api/piecework/entries/batch",
+            headers=ht_headers,
+            json={"entries": [_base_scrap(stage_completion_pct=101)]},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/piecework/entries/batch",
+            headers=ht_headers,
+            json={"entries": [_base_scrap(stage_completion_pct=0)]},
+        ).status_code
+        == 422
+    )
+
+    # Negative unit price -> 422
+    assert (
+        client.post(
+            "/api/piecework/entries/batch",
+            headers=ht_headers,
+            json={"entries": [_base_scrap(unit_price_vnd=-100)]},
+        ).status_code
+        == 422
+    )
+
+    # Blank / whitespace serial code on SCRAP -> 400
+    assert (
+        client.post(
+            "/api/piecework/entries/batch",
+            headers=ht_headers,
+            json={"entries": [_base_scrap(piece_serial_code="   ")]},
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/api/piecework/entries/batch",
+            headers=ht_headers,
+            json={"entries": [_base_scrap(piece_serial_code="")]},
+        ).status_code
+        == 400
+    )
+
+    # REWORK with quantity <= 0 or rework_hours <= 0 -> 422
+    assert (
+        client.post(
+            "/api/piecework/entries/batch",
+            headers=ht_headers,
+            json={
+                "entries": [
+                    {
+                        "workshop_unit_id": ht_ws_id,
+                        "entry_date": "2026-12-10",
+                        "item_type": "REWORK",
+                        "product_id": prod_id,
+                        "cause_text": "Mài sửa",
+                        "handover_destination": "Kho Thành phẩm",
+                        "quantity": 0,
+                        "rework_hours": 1.5,
+                    }
+                ]
+            },
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/piecework/entries/batch",
+            headers=ht_headers,
+            json={
+                "entries": [
+                    {
+                        "workshop_unit_id": ht_ws_id,
+                        "entry_date": "2026-12-10",
+                        "item_type": "REWORK",
+                        "product_id": prod_id,
+                        "cause_text": "Mài sửa",
+                        "handover_destination": "Kho Thành phẩm",
+                        "quantity": 2,
+                        "rework_hours": -1,
+                    }
+                ]
+            },
+        ).status_code
+        == 422
+    )
+
+    # Valid SCRAP entry created, then PATCH invalid values -> rejected
+    ok_resp = client.post(
+        "/api/piecework/entries/batch",
+        headers=ht_headers,
+        json={"entries": [_base_scrap()]},
+    )
+    assert ok_resp.status_code == 201, ok_resp.text
+    eid = ok_resp.json()[0]["id"]
+
+    assert (
+        client.patch(
+            f"/api/piecework/entries/{eid}",
+            headers=ht_headers,
+            json={"weight_kg": -1},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.patch(
+            f"/api/piecework/entries/{eid}",
+            headers=ht_headers,
+            json={"stage_completion_pct": 105},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.patch(
+            f"/api/piecework/entries/{eid}",
+            headers=ht_headers,
+            json={"unit_price_vnd": -50},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.patch(
+            f"/api/piecework/entries/{eid}",
+            headers=ht_headers,
+            json={"piece_serial_code": "   "},
+        ).status_code
+        == 400
+    )
+
+
+def test_returned_sheet_full_edit_flow_kscl_and_director(client_and_sandbox):
+    client, _ = client_and_sandbox
+    ht_headers = login_headers(client, "hoanthien@vico.vn")
+    kscl_headers = login_headers(client, "kscl@vico.vn")
+    gdkt_headers = login_headers(client, "gd.kythuat@vico.vn")
+
+    ht_ws_id = client.get("/api/auth/me", headers=ht_headers).json()["user"][
+        "workshop_unit_id"
+    ]
+    prod_id = client.get("/api/products/workshop-active", headers=ht_headers).json()[0][
+        "id"
+    ]
+
+    # Tạo 2 dòng SCRAP & 1 dòng REWORK và KCS xác nhận cả 3
+    batch_resp = client.post(
+        "/api/piecework/entries/batch",
+        headers=ht_headers,
+        json={
+            "entries": [
+                {
+                    "workshop_unit_id": ht_ws_id,
+                    "entry_date": "2026-12-10",
+                    "item_type": "SCRAP",
+                    "product_id": prod_id,
+                    "cause_text": "Rỗ khí bề mặt",
+                    "handover_destination": "Hồi liệu",
+                    "piece_serial_code": "VF-RET-01",
+                    "weight_kg": 200,
+                    "stage_completion_pct": 80,
+                    "unit_price_vnd": 2000,
+                    "workshop_preparer_name": "Nguyễn Văn A",
+                },
+                {
+                    "workshop_unit_id": ht_ws_id,
+                    "entry_date": "2026-12-10",
+                    "item_type": "SCRAP",
+                    "product_id": prod_id,
+                    "cause_text": "Lệch thao",
+                    "handover_destination": "Hồi liệu",
+                    "piece_serial_code": "VF-RET-02",
+                    "weight_kg": 150,
+                    "stage_completion_pct": 50,
+                    "unit_price_vnd": 2000,
+                    "workshop_preparer_name": "Nguyễn Văn A",
+                },
+                {
+                    "workshop_unit_id": ht_ws_id,
+                    "entry_date": "2026-12-10",
+                    "item_type": "REWORK",
+                    "product_id": prod_id,
+                    "cause_text": "Mài ba via",
+                    "handover_destination": "Kho Thành phẩm",
+                    "quantity": 4,
+                    "rework_hours": 2.0,
+                    "workshop_preparer_name": "Nguyễn Văn A",
+                },
+            ]
+        },
+    )
+    assert batch_resp.status_code == 201, batch_resp.text
+    e_scrap1, e_scrap2, e_rework = batch_resp.json()
+
+    v_resp = client.post(
+        "/api/piecework/entries/kcs-verify",
+        headers=kscl_headers,
+        json={
+            "entry_ids": [e_scrap1["id"], e_scrap2["id"], e_rework["id"]],
+            "verified": True,
+            "verifier_name": "KCS Kiểm tra",
+        },
+    )
+    assert v_resp.status_code == 200
+
+    # Gom phiếu với [VF-RET-01, REWORK] và gửi KSCL
+    sh_resp = client.post(
+        "/api/piecework/sheets",
+        headers=ht_headers,
+        json={
+            "workshop_unit_id": ht_ws_id,
+            "title": "Phiếu ban đầu",
+            "period_start": "2026-12-01",
+            "period_end": "2026-12-15",
+            "prepared_by": "Nguyễn Văn A",
+            "entry_ids": [e_scrap1["id"], e_rework["id"]],
+        },
+    )
+    assert sh_resp.status_code == 201, sh_resp.text
+    sheet_id = sh_resp.json()["id"]
+
+    assert (
+        client.post(
+            f"/api/piecework/sheets/{sheet_id}/submit",
+            headers=ht_headers,
+            json={"actor_name": "Nguyễn Văn A"},
+        ).status_code
+        == 200
+    )
+
+    # Case A: KSCL trả lại
+    kscl_ret = client.post(
+        f"/api/piecework/sheets/{sheet_id}/kscl-review?decision=return",
+        headers=kscl_headers,
+        json={"actor_name": "Trưởng KSCL", "note": "Cân lại khối lượng phôi và thêm VF-RET-02"},
+    )
+    assert kscl_ret.status_code == 200
+    assert kscl_ret.json()["status"] == "RETURNED"
+    assert kscl_ret.json()["approval_note"].startswith("[KSCL trả lại]")
+
+    # Phân xưởng sửa thông tin phiếu + bổ sung VF-RET-02
+    patch_sheet = client.patch(
+        f"/api/piecework/sheets/{sheet_id}",
+        headers=ht_headers,
+        json={
+            "title": "Phiếu đã bổ sung lần 1",
+            "period_start": "2026-12-01",
+            "period_end": "2026-12-20",
+            "prepared_by": "Trần Văn B",
+            "notes": "Đã thêm VF-RET-02 theo yêu cầu KSCL",
+            "entry_ids": [e_scrap1["id"], e_scrap2["id"], e_rework["id"]],
+        },
+    )
+    assert patch_sheet.status_code == 200, patch_sheet.text
+    ps_body = patch_sheet.json()
+    assert ps_body["title"] == "Phiếu đã bổ sung lần 1"
+    assert ps_body["prepared_by"] == "Trần Văn B"
+    assert len(ps_body["entries"]) == 3
+
+    # Sửa đơn giá riêng lẻ -> vẫn giữ kcs_verified=True
+    p_price = client.patch(
+        f"/api/piecework/entries/{e_scrap1['id']}",
+        headers=ht_headers,
+        json={"unit_price_vnd": 2500},
+    )
+    assert p_price.status_code == 200
+    assert p_price.json()["kcs_verified"] is True
+
+    # Sửa thông số kỹ thuật (weight_kg 200 -> 185) trên phiếu RETURNED -> được phép & tự đặt lại kcs_verified=False
+    p_tech = client.patch(
+        f"/api/piecework/entries/{e_scrap1['id']}",
+        headers=ht_headers,
+        json={"weight_kg": 185},
+    )
+    assert p_tech.status_code == 200, p_tech.text
+    assert p_tech.json()["weight_kg"] == 185
+    assert p_tech.json()["kcs_verified"] is False
+    assert p_tech.json()["amount_vnd"] == 185 * 80 // 100 * 2500
+
+    # Chưa KCS xác nhận lại -> submit phải bị chặn 400
+    blocked_sub = client.post(
+        f"/api/piecework/sheets/{sheet_id}/submit",
+        headers=ht_headers,
+        json={},
+    )
+    assert blocked_sub.status_code == 400
+
+    # KCS xác nhận lại dòng đã sửa -> submit lại thành công
+    assert (
+        client.post(
+            "/api/piecework/entries/kcs-verify",
+            headers=kscl_headers,
+            json={"entry_ids": [e_scrap1["id"]], "verified": True, "verifier_name": "KCS Kiểm tra"},
+        ).status_code
+        == 200
+    )
+    resub_a = client.post(
+        f"/api/piecework/sheets/{sheet_id}/submit",
+        headers=ht_headers,
+        json={},
+    )
+    assert resub_a.status_code == 200
+    assert resub_a.json()["status"] == "PENDING_KSCL"
+
+    # Case B: KSCL duyệt -> GĐKT trả lại
+    assert (
+        client.post(
+            f"/api/piecework/sheets/{sheet_id}/kscl-review?decision=approve",
+            headers=kscl_headers,
+            json={"actor_name": "Trưởng KSCL"},
+        ).status_code
+        == 200
+    )
+    gd_ret = client.post(
+        f"/api/piecework/sheets/{sheet_id}/director-decision?decision=return",
+        headers=gdkt_headers,
+        json={"actor_name": "GĐKT VICO", "note": "Gỡ VF-RET-02 sang kỳ sau và sửa giờ XL"},
+    )
+    assert gd_ret.status_code == 200
+    gd_ret_body = gd_ret.json()
+    assert gd_ret_body["status"] == "RETURNED"
+    assert gd_ret_body["approval_note"].startswith("[GĐKT trả lại]")
+    assert gd_ret_body["kscl_verified_by"] is None
+    assert gd_ret_body["kscl_verified_at"] is None
+
+    # Phân xưởng sửa REWORK rework_hours -> tự reset KCS, sau đó gỡ VF-RET-02 bằng PATCH sheet
+    p_rw = client.patch(
+        f"/api/piecework/entries/{e_rework['id']}",
+        headers=ht_headers,
+        json={"rework_hours": 1.5},
+    )
+    assert p_rw.status_code == 200, p_rw.text
+    assert p_rw.json()["rework_hours"] == 1.5
+    assert p_rw.json()["kcs_verified"] is False
+
+    patch_rm = client.patch(
+        f"/api/piecework/sheets/{sheet_id}",
+        headers=ht_headers,
+        json={
+            "notes": "Đã tách VF-RET-02 và giảm giờ XL xuống 1.5h",
+            "entry_ids": [e_scrap1["id"], e_rework["id"]],
+        },
+    )
+    assert patch_rm.status_code == 200, patch_rm.text
+    assert len(patch_rm.json()["entries"]) == 2
+
+    # KCS xác nhận lại REWORK -> Gửi trình -> KSCL duyệt -> GĐKT phê duyệt cuối
+    assert (
+        client.post(
+            "/api/piecework/entries/kcs-verify",
+            headers=kscl_headers,
+            json={"entry_ids": [e_rework["id"]], "verified": True},
+        ).status_code
+        == 200
+    )
+    resub_b = client.post(
+        f"/api/piecework/sheets/{sheet_id}/submit",
+        headers=ht_headers,
+        json={},
+    )
+    assert resub_b.status_code == 200
+    assert resub_b.json()["status"] == "PENDING_KSCL"
+    assert resub_b.json()["kscl_verified_by"] is None
+
+    assert (
+        client.post(
+            f"/api/piecework/sheets/{sheet_id}/kscl-review?decision=approve",
+            headers=kscl_headers,
+            json={"actor_name": "Trưởng KSCL"},
+        ).status_code
+        == 200
+    )
+    gd_ok = client.post(
+        f"/api/piecework/sheets/{sheet_id}/director-decision?decision=approve",
+        headers=gdkt_headers,
+        json={"actor_name": "GĐKT VICO", "note": "Đồng ý duyệt sau chỉnh sửa"},
+    )
+    assert gd_ok.status_code == 200
+    assert gd_ok.json()["status"] == "APPROVED"
+
+    # Kiểm tra lịch sử chỉnh sửa & phê duyệt của phiếu (bao gồm cô lập phân xưởng)
+    gcck_headers = login_headers(client, "gcck@vico.vn")
+    assert (
+        client.get(
+            f"/api/piecework/sheets/{sheet_id}/history",
+            headers=gcck_headers,
+        ).status_code
+        == 403
+    )
+
+    hist_resp = client.get(
+        f"/api/piecework/sheets/{sheet_id}/history",
+        headers=kscl_headers,
+    )
+    assert hist_resp.status_code == 200, hist_resp.text
+    hist = hist_resp.json()
+    actions = {h["action"] for h in hist}
+    for expected in (
+        "CREATE",
+        "SUBMIT_TO_KSCL",
+        "KSCL_RETURN",
+        "UPDATE",
+        "UPDATE_SHEET_ENTRY",
+        "KCS_VERIFY_ENTRIES",
+        "TECH_DIRECTOR_RETURN",
+        "TECH_DIRECTOR_APPROVE",
+    ):
+        assert expected in actions, f"Missing {expected} in {actions}"
+
+    weight_edit_log = next(
+        h
+        for h in hist
+        if h["action"] == "UPDATE_SHEET_ENTRY"
+        and "weight_kg" in (h.get("after_json") or {}).get("changes", {})
+    )
+    assert weight_edit_log["after_json"]["changes"]["weight_kg"] == {
+        "from": 200.0,
+        "to": 185.0,
+    }
+    assert weight_edit_log["after_json"]["reset_kcs"] is True

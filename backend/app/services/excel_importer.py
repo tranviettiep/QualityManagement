@@ -146,7 +146,12 @@ def build_sample_monthly_excel_bytes(form_code: str = "BM.KTCN.04.03") -> bytes:
 def preview_monthly_excel_import(
     db: Session, *, workshop: WorkshopUnit, file_bytes: bytes
 ) -> dict[str, Any]:
-    wb = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True)
+    if not file_bytes:
+        raise ValueError("Tệp Excel trống.")
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True)
+    except Exception as exc:
+        raise ValueError("Không đọc được tệp Excel (.xlsx) — tệp bị hỏng hoặc sai định dạng.") from exc
     prod_lookup = _build_product_lookup(db)
     def_lookup = _build_defect_lookup(db)
 

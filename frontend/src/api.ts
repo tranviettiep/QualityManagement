@@ -1,6 +1,6 @@
 function resolveApiBase(): string {
   const raw =
-    (import.meta.env.VITE_API_BASE_URL as string | undefined)
+    (import.meta.env?.VITE_API_BASE_URL as string | undefined)
       ?.trim()
       .replace(/\/$/, '') || '';
 
@@ -24,6 +24,81 @@ export const API_BASE = resolveApiBase();
 
 const TOKEN_STORAGE_KEY = 'vico_qms_token';
 export const REPORTER_STORAGE_PREFIX = 'vico_qms_reporter_';
+
+const AUTH_LOGIN_EXEMPT_PATHS = [
+  '/api/auth/login',
+  '/api/auth/google-login',
+  '/api/auth/dev-login',
+] as const;
+
+export function shouldDispatchAuthExpired(path: string, status: number): boolean {
+  if (status !== 401) return false;
+  const cleanPath = path.split('?')[0];
+  return !AUTH_LOGIN_EXEMPT_PATHS.some(
+    (p) => cleanPath === p || cleanPath.endsWith(p),
+  );
+}
+
+async function throwResponseError(path: string, res: Response): Promise<never> {
+  if (shouldDispatchAuthExpired(path, res.status) && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('vico:auth-expired'));
+  }
+  let errMsg = `HTTP ${res.status}`;
+  let errCode: string | undefined;
+  try {
+    const errBody = (await res.json()) as {
+      detail?: string | ValidationIssue[];
+      code?: string;
+    };
+    errCode = errBody.code;
+    if (Array.isArray(errBody.detail)) {
+      errMsg = describeValidationIssues(errBody.detail) || errMsg;
+      errCode = errBody.detail.find((d) => GUIDE_CODE_PATTERN.test(d.type || ''))?.type;
+    } else if (errBody.detail) {
+      errMsg = errBody.detail;
+    }
+  } catch {
+    // ignore json parse error
+  }
+  if (errCode) rememberGuideError(errMsg, errCode);
+  throw new Error(errMsg);
+}
+
+interface ValidationIssue {
+  type?: string;
+  msg?: string;
+}
+
+// Mã lỗi do máy chủ đặt (backend/app/errors.py) viết HOA_GẠCH_DƯỚI, khác loại lỗi sẵn có của Pydantic
+const GUIDE_CODE_PATTERN = /^[A-Z][A-Z0-9_]+$/;
+
+/** Lỗi kiểm tra dữ liệu (422) trả về dạng danh sách: ghép thành câu đọc được. */
+export function describeValidationIssues(issues: ValidationIssue[]): string {
+  const messages = issues.map((d) => (d.msg || '').replace(/^Value error, /, '')).filter(Boolean);
+  return [...new Set(messages)].join(' ');
+}
+
+const recentGuideErrors = new Map<string, string>();
+
+export function rememberGuideError(message: string, code: string): void {
+  recentGuideErrors.delete(message);
+  recentGuideErrors.set(message, code);
+  if (recentGuideErrors.size > 20) {
+    recentGuideErrors.delete(recentGuideErrors.keys().next().value as string);
+  }
+}
+
+/**
+ * Mã lỗi của một thông báo đang hiện. Các màn hình chỉ truyền tay nhau câu thông báo, nên tra lại
+ * đúng câu máy chủ vừa gửi kèm mã (có thể được màn hình ghép thêm chữ ở đầu).
+ */
+export function findGuideErrorCode(message: string | null | undefined): string | null {
+  if (!message) return null;
+  for (const [known, code] of [...recentGuideErrors].reverse()) {
+    if (message.includes(known)) return code;
+  }
+  return null;
+}
 
 export function getSavedToken(): string | null {
   return localStorage.getItem(TOKEN_STORAGE_KEY);
@@ -56,14 +131,7 @@ export async function apiFetch<T>(
   });
 
   if (!res.ok) {
-    let errMsg = `HTTP ${res.status}`;
-    try {
-      const errBody = (await res.json()) as { detail?: string };
-      if (errBody.detail) errMsg = errBody.detail;
-    } catch {
-      // ignore json parse error
-    }
-    throw new Error(errMsg);
+    await throwResponseError(path, res);
   }
 
   if (res.status === 204) {
@@ -92,14 +160,7 @@ export async function apiUploadFiles<T>(
     body: form,
   });
   if (!res.ok) {
-    let errMsg = `HTTP ${res.status}`;
-    try {
-      const errBody = (await res.json()) as { detail?: string };
-      if (errBody.detail) errMsg = errBody.detail;
-    } catch {
-      // ignore
-    }
-    throw new Error(errMsg);
+    await throwResponseError(path, res);
   }
   return (await res.json()) as T;
 }
@@ -112,7 +173,7 @@ export async function apiFetchBlob(path: string): Promise<Blob> {
   }
   const res = await fetch(`${API_BASE}${path}`, { headers });
   if (!res.ok) {
-    throw new Error(`HTTP ${res.status}`);
+    await throwResponseError(path, res);
   }
   return await res.blob();
 }
@@ -133,14 +194,7 @@ export async function apiPostFormData<T>(
     body: formData,
   });
   if (!res.ok) {
-    let errMsg = `HTTP ${res.status}`;
-    try {
-      const errBody = (await res.json()) as { detail?: string };
-      if (errBody.detail) errMsg = errBody.detail;
-    } catch {
-      // ignore
-    }
-    throw new Error(errMsg);
+    await throwResponseError(path, res);
   }
   return (await res.json()) as T;
 }

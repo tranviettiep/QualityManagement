@@ -1,6 +1,8 @@
 from datetime import date, datetime
-from typing import Any
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Any, Literal
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.errors import VACUUM_PRESSURE_RANGE, guided_validation_error
 
 
 # ==============================================================================
@@ -29,6 +31,27 @@ class AuthConfigOut(BaseModel):
 class ChangePasswordRequest(BaseModel):
     current_password: str | None = None
     new_password: str
+
+
+class ForgotPasswordRequestIn(BaseModel):
+    email: str
+
+
+class ForgotPasswordRequestOut(BaseModel):
+    message: str
+    cooldown_seconds: int
+    expires_in_minutes: int
+    delivery_mode: Literal["smtp", "console"]
+
+
+class ForgotPasswordConfirmIn(BaseModel):
+    email: str
+    otp_code: str
+    new_password: str
+
+
+class ForgotPasswordConfirmOut(BaseModel):
+    message: str
 
 
 class AdminResetPasswordRequest(BaseModel):
@@ -64,6 +87,10 @@ class UserOut(BaseModel):
     has_password: bool = False
     must_change_password: bool = False
     password_updated_at: datetime | None = None
+
+
+class ChangePasswordOut(UserOut):
+    access_token: str
 
 
 class AuthSessionOut(BaseModel):
@@ -586,6 +613,12 @@ class BM0403ReportUpdate(BaseModel):
     lines: list[ReportLineIn]
 
 
+class AlbumLinkOut(BaseModel):
+    album_share_token: str
+    album_expires_at: datetime
+    album_photo_key: str
+
+
 class UnlockReportRequest(BaseModel):
     hours: int = 24
     reason: str | None = None
@@ -667,6 +700,8 @@ class BM0403ReportOut(BaseModel):
     submitted_at: datetime
     unlocked_until: datetime | None
     album_share_token: str
+    album_expires_at: datetime
+    album_photo_key: str = ""
     notes: str | None
     created_by: str | None
     created_at: datetime
@@ -687,6 +722,23 @@ class PourGroupIn(BaseModel):
     pour_weight_kg: float | None = None
     pour_time_s: float | None = None
     pour_start_at: str | None = None
+
+    @field_validator("vacuum_actual_min_kgcm2", "vacuum_actual_max_kgcm2")
+    @classmethod
+    def _validate_vacuum_bounds(cls, v: float | None) -> float | None:
+        if v is not None and abs(v) > 1.033:
+            raise guided_validation_error(
+                VACUUM_PRESSURE_RANGE,
+                "Áp suất chân không không thể vượt quá giới hạn vật lý 1,033 kg/cm².",
+            )
+        return v
+
+    @field_validator("pour_time_s")
+    @classmethod
+    def _validate_pour_time_positive(cls, v: float | None) -> float | None:
+        if v is not None and v <= 0:
+            raise ValueError("Thời gian rót (pour_time_s) phải lớn hơn 0 giây.")
+        return v
 
 
 class PourGroupOut(BaseModel):
@@ -754,6 +806,23 @@ class BM0402LineIn(BaseModel):
     pump_code: int | None = None
     lfc_flask_id: int | None = None
     lfc_line_key: str | None = None
+
+    @field_validator("vacuum_actual_min_kgcm2", "vacuum_actual_max_kgcm2")
+    @classmethod
+    def _validate_line_vacuum_bounds(cls, v: float | None) -> float | None:
+        if v is not None and abs(v) > 1.033:
+            raise guided_validation_error(
+                VACUUM_PRESSURE_RANGE,
+                "Áp suất chân không không thể vượt quá giới hạn vật lý 1,033 kg/cm².",
+            )
+        return v
+
+    @field_validator("pour_time_s")
+    @classmethod
+    def _validate_line_pour_time_positive(cls, v: float | None) -> float | None:
+        if v is not None and v <= 0:
+            raise ValueError("Thời gian rót (pour_time_s) phải lớn hơn 0 giây.")
+        return v
 
 
 class BM0402ReportCreate(BaseModel):
@@ -832,6 +901,8 @@ class BM0402ReportOut(BaseModel):
     submitted_at: datetime
     unlocked_until: datetime | None
     album_share_token: str
+    album_expires_at: datetime
+    album_photo_key: str = ""
     notes: str | None
     created_by: str | None
     created_at: datetime
@@ -1097,9 +1168,18 @@ class KnowledgeEntryOut(BaseModel):
 
 
 class PressurePointIn(BaseModel):
-    second_mark: int
+    second_mark: int = Field(ge=0, le=90)
     vacuum_load_kgcm2: float
     event_label: str | None = None
+
+    @field_validator("vacuum_load_kgcm2")
+    @classmethod
+    def _validate_point_vacuum(cls, v: float) -> float:
+        if abs(v) > 1.033:
+            raise guided_validation_error(
+                VACUUM_PRESSURE_RANGE, "Áp suất điểm đo không thể vượt quá 1,033 kg/cm²."
+            )
+        return v
 
 
 class PressurePointOut(BaseModel):
@@ -1443,11 +1523,11 @@ class PieceworkEntryIn(BaseModel):
     cause_text: str = ""
     handover_destination: str = ""
     piece_serial_code: str | None = None
-    weight_kg: float | None = None
-    stage_completion_pct: float | None = None
-    unit_price_vnd: float | None = None
-    quantity: int = 1
-    rework_hours: float | None = None
+    weight_kg: float | None = Field(default=None, gt=0)
+    stage_completion_pct: float | None = Field(default=None, gt=0, le=100)
+    unit_price_vnd: float | None = Field(default=None, ge=0)
+    quantity: int = Field(default=1, ge=1)
+    rework_hours: float | None = Field(default=None, gt=0)
     workshop_preparer_name: str | None = None
     note: str | None = None
 
@@ -1463,11 +1543,11 @@ class PieceworkEntryUpdate(BaseModel):
     cause_text: str | None = None
     handover_destination: str | None = None
     piece_serial_code: str | None = None
-    weight_kg: float | None = None
-    stage_completion_pct: float | None = None
-    unit_price_vnd: float | None = None
-    quantity: int | None = None
-    rework_hours: float | None = None
+    weight_kg: float | None = Field(default=None, gt=0)
+    stage_completion_pct: float | None = Field(default=None, gt=0, le=100)
+    unit_price_vnd: float | None = Field(default=None, ge=0)
+    quantity: int | None = Field(default=None, ge=1)
+    rework_hours: float | None = Field(default=None, gt=0)
     workshop_preparer_name: str | None = None
     note: str | None = None
 
@@ -1593,6 +1673,28 @@ class PieceworkClaimSheetOut(BaseModel):
         default_factory=PieceworkClaimSheetSummaryStats
     )
     entries: list[PieceworkEntryOut] = Field(default_factory=list)
+
+
+class PieceworkBatchReviewIn(BaseModel):
+    sheet_ids: list[int] = Field(min_length=1, max_length=100)
+    decision: Literal["approve", "return"]
+    actor_name: str | None = None
+    note: str | None = None
+
+
+class PieceworkBatchReviewOut(BaseModel):
+    updated_count: int
+    sheets: list[PieceworkClaimSheetOut]
+
+
+class PieceworkSheetHistoryItemOut(BaseModel):
+    id: int
+    action: str
+    actor_email: str | None = None
+    actor_name: str | None = None
+    before_json: dict[str, Any] | None = None
+    after_json: dict[str, Any] | None = None
+    created_at: datetime
 
 
 # ==============================================================================
@@ -1973,7 +2075,7 @@ class LfcFlaskCreateIn(BaseModel):
     flask_no: int = Field(ge=1, le=9999)
     flask_label: str | None = None
     pump_code: int = Field(default=1, ge=1, le=9999)
-    parallel_flasks: int = Field(default=1, ge=1, le=20)
+    parallel_flasks: int = Field(default=1, ge=1, le=200)
     heat_code: str | None = None
     notes: str | None = None
     mark_ready: bool = True
@@ -1984,7 +2086,7 @@ class LfcFlaskUpdateIn(BaseModel):
     flask_no: int | None = Field(default=None, ge=1, le=9999)
     flask_label: str | None = None
     pump_code: int | None = Field(default=None, ge=1, le=9999)
-    parallel_flasks: int | None = Field(default=None, ge=1, le=20)
+    parallel_flasks: int | None = Field(default=None, ge=1, le=200)
     heat_code: str | None = None
     notes: str | None = None
     clusters: list[LfcClusterAssignIn] | None = Field(default=None, max_length=10)
@@ -2010,7 +2112,7 @@ class LfcFlaskStatusIn(BaseModel):
 
 class LfcClusterPourStartIn(BaseModel):
     pump_code: int = Field(default=1, ge=1, le=9999)
-    parallel_flasks: int = Field(default=1, ge=1, le=20)
+    parallel_flasks: int = Field(default=1, ge=1, le=200)
     heat_code: str | None = None
     pour_temp_c: float | None = None
     started_at: datetime | None = None
@@ -2126,3 +2228,4 @@ class LfcOfflineBatchSyncOut(BaseModel):
     processed: int
     skipped_duplicates: int
     errors: list[str] = Field(default_factory=list)
+    failed_event_ids: list[str] = Field(default_factory=list)

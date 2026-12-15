@@ -20,90 +20,103 @@ FRONTEND_URL = os.environ.get("QA_FRONTEND_ORIGIN", "http://localhost:4173")
 
 EXPECTED_VISIBLE_TABS: dict[str, list[str]] = {
     "PHAN_XUONG": [
+        "Họp CN & Hồ sơ KPH",
         "Báo cáo Ca sản xuất",
-        "Tổng hợp đánh giá chất lượng",
-        "Sổ hàng hủy bù công đoạn",
-        "Phiếu tổng hợp trình duyệt",
-        "KPH và HĐKP",
+        "Sổ Báo cáo Chất lượng",
+        "Khoán & Hàng hủy/Lỗi",
     ],
     "PHONG_KSCL": [
         "Dashboard Điều hành",
-        "Tổng hợp đánh giá chất lượng",
-        "Tổng hợp báo cáo công nghệ đúc",
-        "Phiếu tổng hợp trình duyệt",
-        "KPH và HĐKP",
+        "Họp CN & Hồ sơ KPH",
+        "Kho Tri thức & AI",
+        "Vận hành Bãi rót LFC",
+        "Sổ Báo cáo Chất lượng",
+        "Khoán & Hàng hủy/Lỗi",
         "Danh mục Chuẩn NCCN",
     ],
     "QT_DU_LIEU_NCCN": [
         "Dashboard Điều hành",
-        "Tổng hợp đánh giá chất lượng",
-        "Tổng hợp báo cáo công nghệ đúc",
-        "Kho Tri Thức Công Nghệ",
+        "Họp CN & Hồ sơ KPH",
+        "Kho Tri thức & AI",
+        "Vận hành Bãi rót LFC",
+        "Sổ Báo cáo Chất lượng",
+        "Khoán & Hàng hủy/Lỗi",
+        "Dự án Cải tiến",
         "Danh mục Chuẩn NCCN",
     ],
     "KY_SU_NCCN": [
         "Dashboard Điều hành",
-        "KPH và HĐKP",
-        "Dự Án & Chương Trình Cải Tiến",
-        "Kho Tri Thức Công Nghệ",
+        "Họp CN & Hồ sơ KPH",
+        "Kho Tri thức & AI",
+        "Vận hành Bãi rót LFC",
+        "Sổ Báo cáo Chất lượng",
+        "Khoán & Hàng hủy/Lỗi",
+        "Dự án Cải tiến",
         "Danh mục Chuẩn NCCN",
     ],
     "GIAM_DOC_KY_THUAT": [
         "Dashboard Điều hành",
-        "Phiếu tổng hợp trình duyệt",
-        "KPH và HĐKP",
-        "Dự Án & Chương Trình Cải Tiến",
-        "Kho Tri Thức Công Nghệ",
+        "Họp CN & Hồ sơ KPH",
+        "Kho Tri thức & AI",
+        "Vận hành Bãi rót LFC",
+        "Sổ Báo cáo Chất lượng",
+        "Khoán & Hàng hủy/Lỗi",
+        "Dự án Cải tiến",
         "Danh mục Chuẩn NCCN",
     ],
     "BAN_GIAM_DOC": [
         "Dashboard Điều hành",
-        "Tổng hợp đánh giá chất lượng",
-        "Phiếu tổng hợp trình duyệt",
-        "Dự Án & Chương Trình Cải Tiến",
-        "Kho Tri Thức Công Nghệ",
+        "Họp CN & Hồ sơ KPH",
+        "Kho Tri thức & AI",
+        "Vận hành Bãi rót LFC",
+        "Sổ Báo cáo Chất lượng",
+        "Khoán & Hàng hủy/Lỗi",
+        "Dự án Cải tiến",
+        "Danh mục Chuẩn NCCN",
     ],
     "ADMIN": [
         "Dashboard Điều hành",
+        "Họp CN & Hồ sơ KPH",
+        "Kho Tri thức & AI",
+        "Vận hành Bãi rót LFC",
         "Báo cáo Ca sản xuất",
-        "Tổng hợp đánh giá chất lượng",
-        "Phiếu tổng hợp trình duyệt",
-        "KPH và HĐKP",
-        "Dự Án & Chương Trình Cải Tiến",
-        "Kho Tri Thức Công Nghệ",
+        "Sổ Báo cáo Chất lượng",
+        "Khoán & Hàng hủy/Lỗi",
+        "Dự án Cải tiến",
         "Danh mục Chuẩn NCCN",
-        "Phân quyền & Nhật ký",
+        "Quản trị Hệ thống",
     ],
 }
 
 EXPECTED_HIDDEN_TABS: dict[str, list[str]] = {
     "PHAN_XUONG": [
         "Dashboard Điều hành",
-        "Dự Án & Chương Trình Cải Tiến",
-        "Kho Tri Thức Công Nghệ",
+        "Kho Tri thức & AI",
+        "Vận hành Bãi rót LFC",
+        "Dự án Cải tiến",
         "Danh mục Chuẩn NCCN",
-        "Phân quyền & Nhật ký",
+        "Quản trị Hệ thống",
     ],
     "PHONG_KSCL": [
         "Báo cáo Ca sản xuất",
-        "Dự Án & Chương Trình Cải Tiến",
-        "Phân quyền & Nhật ký",
+        "Dự án Cải tiến",
+        "Quản trị Hệ thống",
     ],
     "QT_DU_LIEU_NCCN": [
         "Báo cáo Ca sản xuất",
-        "Phân quyền & Nhật ký",
+        "Quản trị Hệ thống",
     ],
     "KY_SU_NCCN": [
         "Báo cáo Ca sản xuất",
-        "Phân quyền & Nhật ký",
+        "Quản trị Hệ thống",
     ],
     "GIAM_DOC_KY_THUAT": [
         "Báo cáo Ca sản xuất",
-        "Phân quyền & Nhật ký",
+        "Quản trị Hệ thống",
     ],
     "BAN_GIAM_DOC": [
         "Báo cáo Ca sản xuất",
-        "Phân quyền & Nhật ký",
+        "Quản trị Hệ thống",
     ],
     "ADMIN": [],
 }
@@ -396,7 +409,8 @@ def test_e2e_7roles_happy_path_lifecycle(
     page_gdkt = ctx_gdkt.new_page()
     try:
         page_gdkt.goto(FRONTEND_URL, wait_until="networkidle")
-        page_gdkt.locator("aside button", has_text="Phiếu tổng hợp trình duyệt").click()
+        page_gdkt.locator("aside button", has_text="Khoán & Hàng hủy/Lỗi").click()
+        page_gdkt.locator("button").filter(has_text="Phiếu tổng hợp trình duyệt").first.click()
         page_gdkt.get_by_text(sheet_code).first.wait_for(state="visible", timeout=10000)
         assert page_gdkt.get_by_text(sheet_code).first.is_visible()
     finally:
@@ -436,9 +450,9 @@ def test_e2e_7roles_happy_path_lifecycle(
     page_admin = ctx_admin.new_page()
     try:
         page_admin.goto(FRONTEND_URL, wait_until="networkidle")
-        page_admin.locator("aside button", has_text="Phân quyền & Nhật ký").click()
-        page_admin.get_by_text("Ma trận Phân quyền").first.wait_for(state="visible", timeout=10000)
-        assert page_admin.get_by_text("Ma trận Phân quyền").first.is_visible()
+        page_admin.locator("aside button", has_text="Quản trị Hệ thống").click()
+        page_admin.get_by_text("Phân quyền & Tài khoản").first.wait_for(state="visible", timeout=10000)
+        assert page_admin.get_by_text("Phân quyền & Tài khoản").first.is_visible()
     finally:
         ctx_admin.close()
 
