@@ -43,6 +43,7 @@ import {
 import { ShiftMoveControl } from './ShiftMoveControl';
 import { ReportContextNotice } from './ReportContextNotice';
 import { reportContextKey, useReportContextGuard } from '../hooks/useReportContextGuard';
+import { useSingleFlight } from '../hooks/useSingleFlight';
 import { ConfirmReasonModal } from './ui/ConfirmReasonModal';
 import { useToast } from './ui/ToastProvider';
 import { VacuumCurveModal } from './VacuumCurveModal';
@@ -577,7 +578,11 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
     };
   };
 
-  const handleSave = async () => {
+  // Nút Lưu và Ctrl+S dùng chung một lần lưu: đang lưu thì lần gọi sau chờ kết quả, không lưu chồng lên
+  const runSingleSave = useSingleFlight<void>();
+  const handleSave = (): Promise<void> => runSingleSave(doSave);
+
+  const doSave = async () => {
     if (!shiftInfo || !selectedWorkshop || isLocked) return;
     if (!reporterName.trim()) {
       const msg = 'Vui lòng nhập Tên Người lập báo cáo ở khung phía trên.';

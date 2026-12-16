@@ -191,7 +191,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({
       <div
         aria-live="polite"
         aria-label="Thông báo hệ thống"
-        className="vico-no-print fixed bottom-20 md:bottom-5 right-3 sm:right-5 z-[95] flex flex-col gap-2 w-[calc(100vw-1.5rem)] max-w-sm pointer-events-none"
+        className="vico-no-print fixed top-[calc(3.75rem+env(safe-area-inset-top))] right-3 sm:right-5 z-[95] flex flex-col gap-2 w-[calc(100vw-1.5rem)] max-w-sm pointer-events-none"
       >
         {items.map((item) => {
           const style = VARIANT_STYLES[item.variant];

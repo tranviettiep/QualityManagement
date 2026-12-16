@@ -21,6 +21,7 @@ import {
 import { BM0402CastingWorkspace } from './BM0402CastingWorkspace';
 import { useToast } from './ui/ToastProvider';
 import { BM0403ReportWorkspace } from './BM0403ReportWorkspace';
+import { fixedReportWorkshop } from '../utils/workshopScope';
 
 export interface EditingReportTarget {
   formCode: 'BM.KTCN.04.03' | 'BM.KTCN.04.02';
@@ -55,9 +56,11 @@ export const WorkshopPortalPage: React.FC<Props> = ({
   onClearInitialContext,
 }) => {
   const [workshops, setWorkshops] = useState<WorkshopUnitItem[]>([]);
+  // Chỉ tài khoản xưởng có lập báo cáo ngày mới bị khóa cố định vào xưởng mình (KCS thì không)
+  const fixedWorkshop = fixedReportWorkshop(session.user);
   const [selectedWorkshopCode, setSelectedWorkshopCode] = useState<string>(
     editingTarget?.workshopCode ||
-      session.user.workshop_unit?.code ||
+      fixedWorkshop?.code ||
       initialContext?.workshopCode ||
       'PX_HOAN_THIEN',
   );
@@ -116,8 +119,8 @@ export const WorkshopPortalPage: React.FC<Props> = ({
     setWorkshops(activeReportWorkshops);
     setActiveProducts(prodList);
 
-    if (session.user.workshop_unit?.code) {
-      setSelectedWorkshopCode(session.user.workshop_unit.code);
+    if (fixedWorkshop?.code) {
+      setSelectedWorkshopCode(fixedWorkshop.code);
     } else if (editingTarget?.workshopCode) {
       setSelectedWorkshopCode(editingTarget.workshopCode);
     } else if (initialContext?.workshopCode) {
@@ -135,7 +138,7 @@ export const WorkshopPortalPage: React.FC<Props> = ({
   }, [session.user.id]);
 
   useEffect(() => {
-    if (editingTarget?.workshopCode && !session.user.workshop_unit?.code) {
+    if (editingTarget?.workshopCode && !fixedWorkshop?.code) {
       setSelectedWorkshopCode(editingTarget.workshopCode);
     }
   }, [editingTarget?.reportId, editingTarget?.workshopCode]);
@@ -215,7 +218,7 @@ export const WorkshopPortalPage: React.FC<Props> = ({
   };
 
   const selectedWs = workshops.find((w) => w.code === selectedWorkshopCode);
-  const isFixedWorkshopAccount = Boolean(session.user.workshop_unit);
+  const isFixedWorkshopAccount = Boolean(fixedWorkshop);
 
   // Ca của phân xưởng đang chọn; nếu xưởng chưa khai báo ca riêng thì dùng ca chung
   const wsShifts = allShifts.filter((s) => s.is_active && s.workshop_unit_id === selectedWs?.id);
@@ -281,10 +284,10 @@ export const WorkshopPortalPage: React.FC<Props> = ({
           <h1 className="text-[20px] sm:text-[22px] leading-7 font-bold tracking-[-0.015em] text-[#101828] whitespace-normal break-words">
             Báo cáo Ca sản xuất
           </h1>
-          {isFixedWorkshopAccount && session.user.workshop_unit?.name && (
+          {fixedWorkshop?.name && (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-[#F2F4F7] text-[#344054] border border-[#EAECF0] whitespace-normal break-words">
               <Factory className="w-3.5 h-3.5 text-[#667085] shrink-0" />
-              {session.user.workshop_unit.name}
+              {fixedWorkshop.name}
             </span>
           )}
           <div ref={setHeaderBadgeEl} className="flex flex-wrap items-center gap-2" />

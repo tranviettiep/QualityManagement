@@ -30,6 +30,7 @@ from app.security import get_current_user, get_optional_user, has_permission, re
 from app.services.required_text import MIN_REASON_LENGTH, require_text
 from app.services.image_upload import read_images
 from app.services.audit import record_audit_log
+from app.services.db_locks import lock_daily_report
 from app.services.bm0403_image_exporter import render_bm0403_report_png
 from app.errors import (
     DEFECT_QTY_EXCEEDS,
@@ -457,8 +458,26 @@ def update_bm0403_report(
     actor: Annotated[User, Depends(require_permission("reports.create_edit_own_24h"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> BM0403ReportOut:
+    # Khóa TRƯỚC khi đọc: lần lưu đến sau phải chờ lần trước xong và thấy đúng các dòng mới nhất
+    lock_daily_report(db, report_id)
     report = _load_report_full(db, report_id)
     is_override = enforce_report_edit_permission(db, user=actor, report=report)
+
+    # Nội dung gửi lên mang mã dòng lỗi đã bị thay bởi lần lưu khác (nút khác / máy khác):
+    # từ chối rõ ràng, tuyệt đối không âm thầm dựng lại và làm mất ảnh đã gắn.
+    live_row_ids = {row.id for ln in report.lines for row in ln.defect_rows}
+    if any(
+        r.id is not None and r.id not in live_row_ids
+        for ln_in in payload.lines
+        for r in ln_in.defect_rows
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Báo cáo vừa được cập nhật bởi một thao tác khác (nút khác hoặc máy khác). "
+                "Vui lòng tải lại báo cáo rồi sửa tiếp — nội dung và ảnh đã lưu vẫn được giữ nguyên."
+            ),
+        )
 
     before_snap = _snapshot_report_for_audit(report)
 
@@ -542,6 +561,9 @@ async def upload_photos_to_defect_row(
     db: Annotated[Session, Depends(get_db)],
     drive_adapter: Annotated[DriveAdapter, Depends(get_drive_adapter)],
 ) -> list[Attachment]:
+    # Đọc file trước khi chạm DB: sau đoạn này mọi bước đều đồng bộ (không còn 'await'),
+    # nên giữ khóa báo cáo không thể làm kẹt vòng lặp sự kiện.
+    images = await read_images(files, "zalo_photo.jpg")
     defect_row = db.scalar(
         select(ReportDefectRow)
         .options(
@@ -561,6 +583,15 @@ async def upload_photos_to_defect_row(
 
     report = defect_row.report_line.daily_report
     enforce_report_edit_permission(db, user=actor, report=report)
+
+    # Xếp hàng sau lần lưu đang chạy; rồi kiểm tra lại dòng lỗi còn tồn tại (lần lưu đó có thể vừa
+    # dựng lại dòng) -> báo rõ thay vì gắn ảnh vào dòng đã xóa
+    lock_daily_report(db, report.id)
+    if db.scalar(select(ReportDefectRow.id).where(ReportDefectRow.id == defect_row_id)) is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Không tìm thấy dòng lỗi con: báo cáo vừa được cập nhật. Vui lòng tải lại báo cáo.",
+        )
 
     prod = defect_row.report_line.product
     needs_tree = not prod.drive_folder_ref or (
@@ -610,7 +641,7 @@ async def upload_photos_to_defect_row(
     seq_no = next_photo_sequence_for_prefix(existing_stored_names, name_prefix)
 
     saved_attachments: list[Attachment] = []
-    for image in await read_images(files, "zalo_photo.jpg"):
+    for image in images:
         raw_bytes, mime, orig_name = image.content, image.mime_type, image.filename
         clean_filename = build_defect_photo_filename(
             report_date=report.report_date,
@@ -695,6 +726,11 @@ def delete_defect_photo_attachment(
         raise HTTPException(status_code=404, detail="Không tìm thấy dòng báo cáo chứa ảnh.")
     report = parent_line.daily_report
     enforce_report_edit_permission(db, user=actor, report=report)
+
+    # Bấm xóa 2 lần / xóa lúc đang lưu: xếp hàng, ảnh đã xóa rồi thì coi như xong (không báo lỗi 500)
+    lock_daily_report(db, report.id)
+    if db.scalar(select(Attachment.id).where(Attachment.id == attachment_id)) is None:
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     adapter_for_stored_file(att.drive_backend, drive_adapter).delete_defect_photo(att.drive_file_ref)
 

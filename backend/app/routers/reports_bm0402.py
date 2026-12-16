@@ -46,6 +46,7 @@ from app.errors import REPORT_SHIFT_EXISTS, GuidedHTTPException
 from app.services.required_text import MIN_REASON_LENGTH, require_text
 from app.services.image_upload import read_images
 from app.services.audit import record_audit_log
+from app.services.db_locks import lock_daily_report
 from app.services.bm0402_image_exporter import render_bm0402_report_png
 from app.services.bm0402_service import (
     compute_bm0402_summary_stats,
@@ -476,8 +477,21 @@ def update_bm0402_report(
     actor: Annotated[User, Depends(require_permission("reports.create_edit_own_24h"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> BM0402ReportOut:
+    # Khóa TRƯỚC khi đọc: các lần lưu / tải ảnh của cùng 1 báo cáo chạy lần lượt (xem lock_daily_report)
+    lock_daily_report(db, report_id)
     report = _load_bm0402_full(db, report_id)
     is_override = enforce_report_edit_permission(db, user=actor, report=report)
+
+    # Mã dòng đúc đã bị thay bởi lần lưu khác -> từ chối rõ ràng, không âm thầm làm mất ảnh / số liệu LFC
+    live_line_ids = {ln.id for ln in report.lines}
+    if any(l_in.id is not None and l_in.id not in live_line_ids for l_in in payload.lines):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Báo cáo vừa được cập nhật bởi một thao tác khác (nút khác hoặc máy khác). "
+                "Vui lòng tải lại báo cáo rồi sửa tiếp — nội dung và ảnh đã lưu vẫn được giữ nguyên."
+            ),
+        )
 
     preserved: dict[int, list[Attachment]] = {}
     preserved_lfc: dict[int, dict[str, Any]] = {}
@@ -648,6 +662,8 @@ async def upload_photos_to_bm0402_line(
     db: Annotated[Session, Depends(get_db)],
     drive_adapter: Annotated[DriveAdapter, Depends(get_drive_adapter)],
 ) -> list[Attachment]:
+    # Đọc file trước khi chạm DB: sau đoạn này không còn 'await' nên giữ khóa không làm kẹt vòng lặp
+    images = await read_images(files, "duc1_photo.jpg")
     line = db.scalar(
         select(ReportLine)
         .options(
@@ -660,6 +676,13 @@ async def upload_photos_to_bm0402_line(
         raise HTTPException(status_code=404, detail="Không tìm thấy dòng đúc.")
     report = line.daily_report
     enforce_report_edit_permission(db, user=actor, report=report)
+
+    lock_daily_report(db, report.id)
+    if db.scalar(select(ReportLine.id).where(ReportLine.id == line_id)) is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Không tìm thấy dòng đúc: báo cáo vừa được cập nhật. Vui lòng tải lại báo cáo.",
+        )
 
     prod = line.product
     needs_tree = not prod.drive_folder_ref or (
@@ -704,7 +727,7 @@ async def upload_photos_to_bm0402_line(
     seq_no = next_photo_sequence_for_prefix(existing_stored_names, name_prefix)
 
     saved: list[Attachment] = []
-    for image in await read_images(files, "duc1_photo.jpg"):
+    for image in images:
         raw, mime, orig = image.content, image.mime_type, image.filename
         clean_filename = build_defect_photo_filename(
             report_date=report.report_date,
