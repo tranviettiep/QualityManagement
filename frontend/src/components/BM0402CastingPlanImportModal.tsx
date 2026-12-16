@@ -3,11 +3,13 @@ import {
   AlertTriangle,
   CheckCircle2,
   ClipboardList,
+  Download,
   FileSpreadsheet,
   Upload,
   X,
 } from 'lucide-react';
 import { apiFetch, apiPostFormData } from '../api';
+import { downloadCastingPlanTemplate } from '../utils/download';
 import {
   CastingPlanData,
   CastingPlanPreview,
@@ -162,6 +164,15 @@ export const BM0402CastingPlanImportModal: React.FC<Props> = ({
       setErrorMsg((err as Error).message);
     } finally {
       setUploading(false);
+    }
+  };
+
+  const handleDownloadTemplate = async () => {
+    setErrorMsg(null);
+    try {
+      await downloadCastingPlanTemplate();
+    } catch (err) {
+      setErrorMsg((err as Error).message || 'Không thể tải file mẫu Kế hoạch đúc.');
     }
   };
 
@@ -466,6 +477,15 @@ export const BM0402CastingPlanImportModal: React.FC<Props> = ({
                     className="hidden"
                     onChange={handleFileChange}
                   />
+                  <button
+                    type="button"
+                    onClick={handleDownloadTemplate}
+                    title="Tải file Excel mẫu Kế hoạch đúc BM.KHVT.01.11 để điền rồi nạp lên"
+                    className="min-h-[44px] sm:min-h-0 sm:h-9 w-full sm:w-auto justify-center px-3 rounded-lg border border-[#D0D5DD] bg-white hover:bg-[#F9FAFB] text-[#344054] text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5 text-emerald-600" />
+                    Tải file mẫu
+                  </button>
                   <button
                     type="button"
                     disabled={uploading}

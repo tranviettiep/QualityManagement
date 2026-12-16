@@ -7,6 +7,7 @@ import {
   Database,
   Download,
   ExternalLink,
+  FileSpreadsheet,
   Flame,
   FlaskConical,
   GitCompare,
@@ -26,6 +27,7 @@ import {
 import { apiFetch, apiFetchBlob, apiPostFormData } from '../api';
 import { ConfirmReasonModal } from './ui/ConfirmReasonModal';
 import { useEscapeKey } from '../hooks/useEscapeKey';
+import { downloadAuthedFile } from '../utils/download';
 import { useToast } from './ui/ToastProvider';
 import {
   MaterialChemRow,
@@ -639,6 +641,17 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
       URL.revokeObjectURL(url);
     } catch (err) {
       toast.error((err as Error).message);
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleDownloadTemplate = async () => {
+    setBusyAction(true);
+    try {
+      await downloadAuthedFile('/api/materials/template.xlsx', 'Mau_Import_Mac_Vat_Lieu_VICO.xlsx');
+    } catch (err) {
+      toast.error((err as Error).message || 'Không thể tải file mẫu.');
     } finally {
       setBusyAction(false);
     }
@@ -1557,6 +1570,16 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
                   className="hidden"
                   onChange={(e) => handleImportExcelFile(e.target.files?.[0] || null)}
                 />
+                <button
+                  type="button"
+                  disabled={busyAction}
+                  onClick={handleDownloadTemplate}
+                  title="Tải file Excel mẫu để điền Mác vật liệu nội bộ rồi Import"
+                  className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-700 font-semibold transition"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+                  Tải file mẫu
+                </button>
                 <button
                   type="button"
                   disabled={busyAction}

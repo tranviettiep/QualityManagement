@@ -66,8 +66,8 @@ test('BM0403ReportWorkspace: Vòng 2 layout, Photo Tray, keyboard nav, ConfirmRe
   assert.match(src, /vico-btn-secondary/);
   assert.equal(/\balert\s*\(/.test(src), false, 'BM0403 must not call window.alert');
 
-  // 1040px container & preserved Photo Tray / Zalo album / 14-col modal
-  assert.match(src, /max-w-\[1040px\]/);
+  // Bố cục full-width (không còn khung 1040px) & giữ nguyên Photo Tray / Zalo album / modal 14 cột
+  assert.doesNotMatch(src, /max-w-\[1040px\]/);
   assert.match(src, /targetRowUid/);
   assert.match(src, /Mở Album Zalo/);
   assert.match(src, /trayItems\.length === 0/);

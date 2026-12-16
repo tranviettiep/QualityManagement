@@ -11,6 +11,7 @@ from fastapi import (
     Form,
     HTTPException,
     Query,
+    Response,
     UploadFile,
     status,
 )
@@ -51,9 +52,11 @@ from app.services.bm0402_service import (
     evaluate_bm0402_spec_violations,
 )
 from app.services.casting_plan_importer import (
+    build_casting_plan_template_bytes,
     commit_casting_plan,
     preview_casting_plan_excel,
 )
+from app.services.import_templates import xlsx_response
 from app.services.lfc_ops_service import (
     bulk_assign_lfc_flasks,
     create_lfc_flask,
@@ -151,6 +154,20 @@ def commit_casting_plan_endpoint(
     )
     db.commit()
     return serialize_casting_plan(db, _load_plan_full(db, plan.id))
+
+
+# Phải khai báo TRƯỚC "/plans/{plan_id}" để "template.xlsx" không bị hiểu là plan_id
+@router.get("/plans/template.xlsx")
+def download_casting_plan_template(
+    actor: Annotated[User, Depends(require_permission("lfc_ops.operate"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> Response:
+    # Cùng phạm vi với preview/commit: tài khoản phân xưởng khác Đúc 1 bị chặn 403
+    resolve_duc1_workshop(db, actor)
+    return xlsx_response(
+        build_casting_plan_template_bytes(),
+        "Mau_Ke_Hoach_Duc_BM_KHVT_01_11.xlsx",
+    )
 
 
 @router.get("/plans", response_model=list[CastingPlanOut])

@@ -3,6 +3,7 @@ import {
   ArrowLeftRight,
   ArrowRight,
   CheckCircle2,
+  Download,
   FileSpreadsheet,
   Flame,
   Plus,
@@ -14,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch, apiPostFormData } from '../api';
+import { downloadCastingPlanTemplate } from '../utils/download';
 import {
   AuthSession,
   CastingPlanData,
@@ -321,6 +323,14 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
       toast.error((err as Error).message);
     } finally {
       setUploadingPreview(false);
+    }
+  };
+
+  const handleDownloadTemplate = async () => {
+    try {
+      await downloadCastingPlanTemplate();
+    } catch (err) {
+      toast.error((err as Error).message || 'Không thể tải file mẫu Kế hoạch đúc.');
     }
   };
 
@@ -879,9 +889,19 @@ export const LfcPlanAndPackingPage: React.FC<Props> = ({
               </h2>
               <p className="text-xs mt-0.5" style={{ color: 'var(--vico-text-muted)' }}>
                 Tự động tách dòng LFC / Alphaset, đọc khối lượng/chùm và mẻ nấu từ file Excel.
+                Chưa có file đúng mẫu? Bấm <b>Tải file mẫu</b>, điền theo sheet «Hướng dẫn» rồi nạp lên.
               </p>
             </div>
-            <div className="w-full sm:w-auto">
+            <div className="w-full sm:w-auto flex flex-col sm:flex-row gap-2">
+              <button
+                type="button"
+                onClick={handleDownloadTemplate}
+                title="Tải file Excel mẫu Kế hoạch đúc BM.KHVT.01.11"
+                className="min-h-[44px] md:min-h-0 md:h-9 w-full sm:w-auto px-3 rounded-lg vico-btn-secondary text-[13px] font-semibold inline-flex items-center justify-center gap-1.5"
+              >
+                <Download className="w-4 h-4 text-emerald-600" />
+                Tải file mẫu
+              </button>
               <input
                 ref={fileInputRef}
                 type="file"

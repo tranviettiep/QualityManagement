@@ -1249,7 +1249,7 @@
    "id": "4.1",
    "chapter": 4,
    "title": "Import Kế hoạch Đúc & Xếp số thùng Bơm 1 / Bơm 2 (LFC)",
-   "updated_at": "2026-12-14",
+   "updated_at": "2026-12-15",
    "screens": [
     "lfc_plan_packing"
    ],
@@ -1263,7 +1263,8 @@
    "keywords": "kế hoạch đúc xếp thùng hòm khuôn",
    "quick": [
     "Chọn đúng **Ngày** và **Ca**.",
-    "Bấm **Import KH Đúc (Excel)**, chọn file rồi **Xác nhận nạp Kế hoạch**.",
+    "Bấm **Import KH Đúc (Excel)**; chưa có file đúng mẫu thì bấm **Tải file mẫu** và điền theo sheet «Hướng dẫn».",
+    "Bấm **Chọn file KH Duc.xlsx**, kiểm tra bản xem trước rồi **Xác nhận nạp Kế hoạch**.",
     "Nhập số thùng vào ô **BƠM 1** hoặc **BƠM 2** (ví dụ 1-8).",
     "Bấm **+ Bơm 1** hoặc **+ Bơm 2**."
    ],
@@ -1290,6 +1291,10 @@
      "caption": "Hình 4.1: Màn hình Kế hoạch và Xếp thùng LFC của PX Đúc 1",
      "width": 1440,
      "height": 900
+    },
+    {
+     "type": "step",
+     "text": "Nếu chưa có file đúng mẫu, bấm **Tải file mẫu** ngay trong khung nạp file. File mẫu BM.KHVT.01.11 có sẵn 12 cột ở dòng 4 và sheet **«Hướng dẫn»** giải thích từng cột. Điền kế hoạch từ **dòng 5**, sửa dòng 2 thành ngày thật dạng «Ngày 16 tháng 12 năm 2026» để hệ thống tự nhận ngày kế hoạch."
     },
     {
      "type": "step",
@@ -1328,6 +1333,18 @@
        "Có",
        "Ngày và ca sản xuất cần xếp thùng.",
        "2026-12-14 · DUC1_CA_DEM"
+      ],
+      [
+       "Cột «Kế hoạch» (file Excel)",
+       "Có",
+       "Số chùm x số cái/chùm. Có chữ h = khuôn Alfaset, không có chữ h = LFC.",
+       "24x4 (LFC) · 3hx1 (Alfaset)"
+      ],
+      [
+       "Cột «Tên sản phẩm» (file Excel)",
+       "Có",
+       "Tên/mã SP như danh mục. Xuống dòng trong ô (Alt+Enter) để ghi dải S/N; bắt đầu bằng «Mẫu thử» = dòng mẫu thử.",
+       "ISHIZUE 457-1150 ⏎ S/N: 261201-261208"
       ],
       [
        "Số thùng Bơm 1 / Bơm 2",
@@ -1516,7 +1533,7 @@
     },
     {
      "type": "step",
-     "text": "Có thể nạp nhanh sản phẩm bằng **Import KH đúc (Alfaset/LFC)**, bấm **Đồng bộ ThingsBoard** (②) để kéo số liệu 1 Hz từ hệ thống đo, hoặc bấm **Thêm thùng rót chung** nếu nhiều mã hàng rót chung 1 thùng."
+     "text": "Có thể nạp nhanh sản phẩm bằng **Import KH đúc (Alfaset/LFC)** (trong hộp thoại có nút **Tải file mẫu** BM.KHVT.01.11 nếu chưa có file đúng mẫu), bấm **Đồng bộ ThingsBoard** (②) để kéo số liệu 1 Hz từ hệ thống đo, hoặc bấm **Thêm thùng rót chung** nếu nhiều mã hàng rót chung 1 thùng."
     },
     {
      "type": "step",
@@ -2805,7 +2822,7 @@
     },
     {
      "type": "step",
-     "text": "Để Import/Export Excel danh mục sản phẩm hoặc ẩn/hiện cột, bấm nút **Công cụ dữ liệu** (②). Để tạm ngưng sản phẩm không còn sản xuất (thay cho xóa), bấm trực tiếp vào nhãn **Đang SX / Tạm ngưng** ở cột cuối."
+     "text": "Để Import/Export Excel danh mục sản phẩm hoặc ẩn/hiện cột, bấm nút **Công cụ dữ liệu** (②). Muốn nạp hàng loạt sản phẩm mới: chọn **Tải file mẫu nhập**, điền từ dòng 2 theo sheet «Hướng dẫn» (để trống Mã SP để hệ thống tự sinh; Mã KH, Nhóm SP, Họ SP tra ở các sheet tra cứu kèm theo) rồi chọn **Import Excel**. Để tạm ngưng sản phẩm không còn sản xuất (thay cho xóa), bấm trực tiếp vào nhãn **Đang SX / Tạm ngưng** ở cột cuối."
     },
     {
      "type": "heading",
@@ -2939,7 +2956,7 @@
    "id": "6.3",
    "chapter": 6,
    "title": "Quản trị Vật liệu & Mác thép (Nội bộ, Quốc tế, Google Sheet & Quang phổ)",
-   "updated_at": "2026-12-14",
+   "updated_at": "2026-12-15",
    "screens": [
     "nccn_hub"
    ],
@@ -2985,6 +3002,10 @@
     {
      "type": "step",
      "text": "Để lấy dữ liệu mới nhất từ Google Sheet chuẩn của Phòng NCCN, bấm **Đồng bộ Sheet** (①) và xác nhận. Với mác chuẩn quốc tế, bấm **Nhân bản** để tạo bản sao nội bộ VICO rồi mới chỉnh sửa giới hạn lò."
+    },
+    {
+     "type": "step",
+     "text": "Để nạp hàng loạt mác nội bộ bằng Excel, bấm **Tải file mẫu**, điền mỗi mác 1 dòng ở sheet «Danh mục Mác vật liệu» (thành phần hóa học/cơ tính ghi gọn dạng chữ, hoặc khai báo chi tiết ở 2 sheet «Chi tiết Hóa học» và «Chi tiết Cơ tính») rồi bấm **Import Excel**. Mác trùng tên với mác nội bộ đã có sẽ được cập nhật."
     },
     {
      "type": "heading",
@@ -3036,7 +3057,7 @@
    "id": "6.4",
    "chapter": 6,
    "title": "Quản trị Khách hàng, Họ/Nhóm SP, Nhà máy/Xưởng/Ca & Loại lỗi chung",
-   "updated_at": "2026-12-14",
+   "updated_at": "2026-12-15",
    "screens": [
     "nccn_hub"
    ],
@@ -3048,7 +3069,7 @@
    "keywords": "khách hàng xưởng ca loại lỗi nhóm",
    "quick": [
     "Chọn tab danh mục cần sửa.",
-    "Bấm **+ Thêm ...** hoặc **Import Excel**.",
+    "Bấm **+ Thêm ...**, hoặc **Tải file mẫu** → điền → **Import Excel** để nạp nhiều dòng.",
     "Kiểm tra mã trước khi lưu."
    ],
    "blocks": [
@@ -3066,7 +3087,11 @@
     },
     {
      "type": "step",
-     "text": "Chọn tab danh mục tương ứng cần quản trị. Với mỗi danh mục có thể bấm **+ Thêm ...** để tạo mới từng dòng hoặc dùng thanh **Import Excel** / **Export Excel**."
+     "text": "Chọn tab danh mục tương ứng cần quản trị. Với mỗi danh mục có thể bấm **+ Thêm ...** để tạo mới từng dòng hoặc dùng thanh **Tải file mẫu** / **Import Excel** / **Export Excel**."
+    },
+    {
+     "type": "step",
+     "text": "Để nạp nhiều dòng cùng lúc: bấm **Tải file mẫu** của đúng danh mục, điền từ **dòng 2** của sheet đầu tiên (giữ nguyên dòng tiêu đề), xem sheet **«Hướng dẫn»** để biết cột nào bắt buộc và cách ghi; các mã liên quan (Mã Nhà máy, Mã Phân xưởng, Mã Họ SP) tra ở sheet tra cứu kèm theo. Sau đó bấm **Import Excel** và chọn file vừa điền."
     },
     {
      "type": "image",
@@ -3124,7 +3149,8 @@
      "type": "note",
      "title": "Lưu ý / Lỗi thường gặp và cách khắc phục",
      "items": [
-      "Hệ thống **chặn xóa** (báo lỗi xung đột) nếu Nhà máy đã có phân xưởng, Phân xưởng/Ca đã có báo cáo, Khách hàng/Nhóm/Họ SP đã có sản phẩm hoặc Loại lỗi đã phát sinh trên báo cáo."
+      "Hệ thống **chặn xóa** (báo lỗi xung đột) nếu Nhà máy đã có phân xưởng, Phân xưởng/Ca đã có báo cáo, Khách hàng/Nhóm/Họ SP đã có sản phẩm hoặc Loại lỗi đã phát sinh trên báo cáo.",
+      "Import Excel danh mục **nạp thẳng, không có bước xem trước**: mã đã có thì cập nhật, mã chưa có thì thêm mới. Chỉ cần **1 dòng sai là cả file không được nạp** — hệ thống báo số dòng lỗi để sửa rồi nạp lại."
      ]
     }
    ]

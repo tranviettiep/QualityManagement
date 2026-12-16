@@ -71,6 +71,36 @@ def get_product_workspace_bundle_endpoint(
     return _workspace_bundle(db, actor, product_id, drive_adapter)
 
 
+def _ensure_product_drive_tree_if_missing(
+    db: Session,
+    prod: Product,
+    drive_adapter: DriveAdapter,
+) -> None:
+    """Create missing standard Drive folder tree or missing required subfolders."""
+    has_valid_ref = bool(prod.drive_folder_ref) and (
+        drive_adapter.backend_name != "google_drive"
+        or bool(extract_google_drive_id(prod.drive_folder_ref))
+    )
+    needs_tree = not has_valid_ref
+    if has_valid_ref:
+        inspected = drive_adapter.inspect_product_folder(prod.drive_folder_ref or "")
+        if inspected.get("exists") and inspected.get("missing_required_subfolders"):
+            needs_tree = True
+    if needs_tree:
+        cust_folder = (
+            f"{prod.customer.code} - {prod.customer.name}" if prod.customer else "VICO"
+        )
+        prod_folder = f"{prod.code} - {prod.name}"
+        tree = drive_adapter.ensure_product_folder_tree(
+            customer_folder_name=cust_folder,
+            product_folder_name=prod_folder,
+            existing_folder_ref=prod.drive_folder_ref if has_valid_ref else None,
+        )
+        prod.drive_folder_ref = tree.folder_ref
+        prod.drive_subfolders_json = tree.subfolders
+        db.flush()
+
+
 @router.post("/products/{product_id}/sync-drive")
 def sync_product_drive_folder_endpoint(
     product_id: int,
@@ -86,23 +116,7 @@ def sync_product_drive_folder_endpoint(
     if prod is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy sản phẩm.")
 
-    needs_tree = not prod.drive_folder_ref or (
-        drive_adapter.backend_name == "google_drive"
-        and not extract_google_drive_id(prod.drive_folder_ref)
-    )
-    if needs_tree:
-        cust_folder = (
-            f"{prod.customer.code} - {prod.customer.name}" if prod.customer else "VICO"
-        )
-        prod_folder = f"{prod.code} - {prod.name}"
-        tree = drive_adapter.ensure_product_folder_tree(
-            customer_folder_name=cust_folder,
-            product_folder_name=prod_folder,
-            existing_folder_ref=prod.drive_folder_ref,
-        )
-        prod.drive_folder_ref = tree.folder_ref
-        prod.drive_subfolders_json = tree.subfolders
-        db.flush()
+    _ensure_product_drive_tree_if_missing(db, prod, drive_adapter)
 
     sync_res = sync_drive_hdcn_to_kb(
         db,
@@ -147,23 +161,7 @@ async def upload_product_dossier_drive_photos(
     if prod is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy sản phẩm.")
 
-    needs_tree = not prod.drive_folder_ref or (
-        drive_adapter.backend_name == "google_drive"
-        and not extract_google_drive_id(prod.drive_folder_ref)
-    )
-    if needs_tree:
-        cust_folder = (
-            f"{prod.customer.code} - {prod.customer.name}" if prod.customer else "VICO"
-        )
-        prod_folder = f"{prod.code} - {prod.name}"
-        tree = drive_adapter.ensure_product_folder_tree(
-            customer_folder_name=cust_folder,
-            product_folder_name=prod_folder,
-            existing_folder_ref=prod.drive_folder_ref,
-        )
-        prod.drive_folder_ref = tree.folder_ref
-        prod.drive_subfolders_json = tree.subfolders
-        db.flush()
+    _ensure_product_drive_tree_if_missing(db, prod, drive_adapter)
 
     batch_name = (
         batch_label.strip()

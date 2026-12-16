@@ -292,19 +292,19 @@ def test_export_and_import_products_excel_with_unit_weight(client_and_sandbox):
 
     wb = openpyxl.load_workbook(io.BytesIO(export_resp.content))
     assert "Danh mục Sản phẩm" in wb.sheetnames
-    assert "Mã Khách hàng & Nhóm SP" in wb.sheetnames
+    assert "Mã KH, Nhóm SP & Họ SP" in wb.sheetnames
     ws = wb["Danh mục Sản phẩm"]
+    headers = [ws.cell(row=1, column=c).value for c in range(1, ws.max_column + 1)]
+    col_weight = headers.index("Đơn trọng (kg)") + 1
+    col_drive = headers.index("Đường dẫn Folder Google Drive *") + 1
 
     # 2. Cập nhật Đơn trọng cho IS.WW01 và thêm 1 dòng sản phẩm mới (để trống Mã SP để tự sinh)
     updated_existing = False
     for row_idx in range(2, ws.max_row + 1):
         if ws.cell(row=row_idx, column=1).value == "IS.WW01":
-            ws.cell(row=row_idx, column=7).value = "52,5"  # hỗ trợ cả dấu phẩy thập phân
-            ws.cell(row=row_idx, column=8).value = "Win-Win/Sản phẩm/IS.WW01"
+            ws.cell(row=row_idx, column=col_weight).value = "52,5"  # hỗ trợ cả dấu phẩy thập phân
+            ws.cell(row=row_idx, column=col_drive).value = "Win-Win/Sản phẩm/IS.WW01"
             updated_existing = True
-        elif not ws.cell(row=row_idx, column=8).value:
-            # Đảm bảo các sản phẩm sẵn có không bị lỗi nếu cần giữ nguyên
-            pass
     assert updated_existing is True
 
     ws.append(
@@ -313,6 +313,7 @@ def test_export_and_import_products_excel_with_unit_weight(client_and_sandbox):
             "WW",
             "Win-Win",
             "IS",
+            "",  # Họ SP để trống = tự chọn họ mặc định
             "ISHIZUE 500-900",
             "SCW480",
             68.25,
@@ -417,7 +418,7 @@ def test_all_catalogs_crud_and_excel_roundtrip_plus_manual_defect_location(clien
     roundtrip_excel(
         "/api/catalog/product-groups/export.xlsx",
         "/api/catalog/product-groups/import-excel",
-        ["ZX", "Nhóm thử nghiệm ZX", "Mô tả ZX"],
+        ["ZX", "Nhóm thử nghiệm ZX", "", "Mô tả ZX"],  # cột 3 = Mã Họ SP mặc định (để trống)
     )
     grps = {g["code"]: g for g in client.get("/api/catalog/product-groups", headers=nccn_headers).json()}
     assert "ZX" in grps
