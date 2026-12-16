@@ -45,6 +45,7 @@ import { copyTextToClipboard } from '../utils/clipboard';
 import { ShiftMoveControl } from './ShiftMoveControl';
 import { ReportContextNotice } from './ReportContextNotice';
 import { reportContextKey, useReportContextGuard } from '../hooks/useReportContextGuard';
+import { useSingleFlight } from '../hooks/useSingleFlight';
 import { ConfirmReasonModal } from './ui/ConfirmReasonModal';
 import { useToast } from './ui/ToastProvider';
 
@@ -597,7 +598,13 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
   };
 
   // Lưu báo cáo (Create hoặc Update trong 24h) + tự động tải lên các ảnh chờ gắn trên từng dòng lỗi
-  const saveReportInternal = async (): Promise<BM0403ReportItem | null> => {
+  // Nút Cập nhật, Ctrl+S và nút Xuất ảnh Zalo dùng CHUNG một lần lưu: đang lưu thì các lần gọi sau
+  // chờ kết quả của lần đó, không bắt đầu lần lưu chồng lên (nếu chồng sẽ nhân đôi dòng / mất ảnh).
+  const runSingleSave = useSingleFlight<BM0403ReportItem | null>();
+  const saveReportInternal = (): Promise<BM0403ReportItem | null> =>
+    runSingleSave(doSaveReport);
+
+  const doSaveReport = async (): Promise<BM0403ReportItem | null> => {
     if (!isEditable) return null;
     const savingKey = contextGuard.currentKey();
     const effectiveReporter = reporterName.trim();
@@ -1747,10 +1754,12 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={openExportModal}
-                    className="vico-btn-secondary min-h-[44px] lg:min-h-0 lg:h-9 text-[13px] font-medium px-3.5 rounded-lg flex items-center gap-1.5"
+                    disabled={saving}
+                    title={saving ? 'Đang lưu báo cáo, vui lòng đợi xong rồi xuất ảnh' : undefined}
+                    className="vico-btn-secondary min-h-[44px] lg:min-h-0 lg:h-9 text-[13px] font-medium px-3.5 rounded-lg flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait"
                   >
                     <Camera className="w-4 h-4" aria-hidden="true" />
-                    <span>Xuất ảnh gửi Zalo</span>
+                    <span>{saving ? 'Đang lưu…' : 'Xuất ảnh gửi Zalo'}</span>
                   </button>
                 )}
 

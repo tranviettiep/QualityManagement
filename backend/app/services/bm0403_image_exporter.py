@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import io
 from pathlib import Path
-import textwrap
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -45,60 +44,174 @@ def _compose_excel_note(
     return ""
 
 
-def render_bm0403_report_png(report: DailyReport) -> bytes:
-    """
-    Xuất ảnh bảng báo cáo ngày chuẩn mẫu Excel BM.KTCN.04.03 của VICO (đúng 14 cột):
-    1.TT | 2.Tên Sản Phẩm | 3.Khách Hàng | 4.Mác Thép | 5.Số lượng Đánh giá |
-    Đạt: 6.Số lượng, 7.% | Xử lý: 8.Số lượng, 9.%, 10.Tình trạng lỗi |
-    Hỏng: 11.Số lượng, 12.%, 13.Tình trạng hỏng | 14.Ghi chú
-    """
-    col_widths = [
-        42,   # 1. TT
-        185,  # 2. Tên Sản Phẩm
-        110,  # 3. Khách Hàng
-        105,  # 4. Mác Thép
-        78,   # 5. SL Đánh giá
-        62,   # 6. Đạt - SL
-        56,   # 7. Đạt - %
-        62,   # 8. Xử lý - SL
-        56,   # 9. Xử lý - %
-        220,  # 10. Tình trạng lỗi
-        62,   # 11. Hỏng - SL
-        56,   # 12. Hỏng - %
-        195,  # 13. Tình trạng hỏng
-        185,  # 14. Ghi chú
-    ]
-    margin = 16
-    table_w = sum(col_widths)
-    img_w = table_w + margin * 2
+CELL_PAD_X = 8
+CELL_PAD_Y = 8
+_MIN_SUB_ROW_H = 36
 
-    font_company = _load_font(20, bold=True)
-    font_title = _load_font(24, bold=True)
-    font_logo = _load_font(38, bold=True)
-    font_meta = _load_font(14, bold=False)
-    font_sub_b = _load_font(16, bold=True)
-    font_th = _load_font(14, bold=True)
-    font_td = _load_font(14, bold=False)
-    font_td_b = _load_font(14, bold=True)
+# Độ rộng tối thiểu từng cột (px). Cột "Số lượng"/"Đánh giá" được tự nới thêm theo chữ thật (xem _fit_header_widths)
+_BASE_COL_WIDTHS = [
+    42,   # 1. TT
+    185,  # 2. Tên Sản Phẩm
+    110,  # 3. Khách Hàng
+    140,  # 4. Mác Thép (hay dài: "SCW410 (C0.14÷0.16 Si0.55÷0.70)")
+    78,   # 5. SL Đánh giá
+    62,   # 6. Đạt - SL
+    56,   # 7. Đạt - %
+    62,   # 8. Xử lý - SL
+    56,   # 9. Xử lý - %
+    220,  # 10. Tình trạng lỗi
+    62,   # 11. Hỏng - SL
+    56,   # 12. Hỏng - %
+    195,  # 13. Tình trạng hỏng
+    185,  # 14. Ghi chú
+]
 
-    # Tiền xử lý chiều cao từng dòng dữ liệu
+_HEADER_TITLES = {
+    0: "TT",
+    1: "Tên Sản Phẩm",
+    2: "Khách Hàng",
+    3: "Mác Thép",
+    4: "Số lượng\nĐánh giá",
+    5: "Số lượng",
+    6: "%",
+    7: "Số lượng",
+    8: "%",
+    9: "Tình trạng lỗi",
+    10: "Số lượng",
+    11: "%",
+    12: "Tình trạng hỏng",
+    13: "Ghi chú",
+}
+
+
+def _line_height(font: ImageFont.FreeTypeFont | ImageFont.ImageFont) -> int:
+    try:
+        ascent, descent = font.getmetrics()  # type: ignore[union-attr]
+        return int(ascent + descent) + 2
+    except Exception:
+        return 18
+
+
+def _wrap_px(
+    draw: ImageDraw.ImageDraw,
+    text: str | None,
+    font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+    max_w: float,
+) -> list[str]:
+    """Ngắt dòng theo ĐỘ RỘNG THỰC của chữ với font đang dùng (không đếm ký tự): không dòng nào vượt max_w."""
+    lines: list[str] = []
+    for para in (text or "").splitlines() or [""]:
+        words = para.split()
+        if not words:
+            lines.append("")
+            continue
+        cur = ""
+        for word in words:
+            cand = f"{cur} {word}" if cur else word
+            if draw.textlength(cand, font=font) <= max_w:
+                cur = cand
+                continue
+            if cur:
+                lines.append(cur)
+                cur = ""
+            if draw.textlength(word, font=font) <= max_w:
+                cur = word
+                continue
+            # Từ dài hơn cả ô: bẻ theo ký tự
+            chunk = ""
+            for ch in word:
+                if chunk and draw.textlength(chunk + ch, font=font) > max_w:
+                    lines.append(chunk)
+                    chunk = ch
+                else:
+                    chunk += ch
+            cur = chunk
+        lines.append(cur)
+    return lines or [""]
+
+
+def _fit_header_widths(
+    base_widths: list[int],
+    titles: dict[int, str],
+    draw: ImageDraw.ImageDraw,
+    font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+) -> list[int]:
+    """Nới cột nào có tiêu đề rộng hơn ô (VD 'Số lượng' in đậm trên font Linux rộng hơn Times New Roman)."""
+    widths = list(base_widths)
+    for ci, title in titles.items():
+        if ci >= len(widths):
+            continue
+        need = max(draw.textlength(part, font=font) for part in title.splitlines() or [""])
+        widths[ci] = max(widths[ci], int(need + 2 * CELL_PAD_X + 1))
+    return widths
+
+
+def _draw_block(
+    draw: ImageDraw.ImageDraw,
+    lines: list[str],
+    font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+    fill: tuple[int, int, int],
+    *,
+    x: float,
+    y_center: float,
+    line_h: int,
+    center: bool = False,
+) -> None:
+    """Vẽ khối chữ nhiều dòng, căn giữa theo chiều dọc quanh y_center (từng dòng đặt đúng vị trí)."""
+    top = y_center - (len(lines) * line_h) / 2
+    for i, text in enumerate(lines):
+        cy = top + i * line_h + line_h / 2
+        draw.text((x, cy), text, font=font, fill=fill, anchor="mm" if center else "lm")
+
+
+def compute_bm0403_layout(report: DailyReport) -> dict:
+    """Tính cột & chiều cao từng dòng sao cho MỌI ô (kể cả Tên SP / Khách hàng / Mác thép) chứa vừa chữ."""
+    fonts = {
+        "company": _load_font(20, bold=True),
+        "title": _load_font(24, bold=True),
+        "logo": _load_font(38, bold=True),
+        "meta": _load_font(14, bold=False),
+        "sub_b": _load_font(16, bold=True),
+        "th": _load_font(14, bold=True),
+        "td": _load_font(14, bold=False),
+        "td_b": _load_font(14, bold=True),
+    }
+    scratch = ImageDraw.Draw(Image.new("RGB", (4, 4)))
+    col_widths = _fit_header_widths(_BASE_COL_WIDTHS, _HEADER_TITLES, scratch, fonts["th"])
+
+    def inner(ci: int) -> int:
+        return col_widths[ci] - 2 * CELL_PAD_X
+
+    lh_td = _line_height(fonts["td"])
+    lh_b = _line_height(fonts["td_b"])
+
     prepared_lines = []
     for line in report.lines:
+        prod_name = line.product.name if line.product else ""
+        cust_name = (
+            line.product.customer.name if (line.product and line.product.customer) else ""
+        )
+        steel_grade = line.product.steel_grade if line.product else ""
+        prod_lines = _wrap_px(scratch, prod_name, fonts["td_b"], inner(1))
+        cust_lines = _wrap_px(scratch, cust_name, fonts["td"], inner(2))
+        steel_lines = _wrap_px(scratch, steel_grade, fonts["td"], inner(3))
+        merged_need = (
+            max(len(prod_lines) * lh_b, len(cust_lines) * lh_td, len(steel_lines) * lh_td)
+            + 2 * CELL_PAD_Y
+        )
+
         sub_items = []
         rows = line.defect_rows if line.defect_rows else []
         for idx, r in enumerate(rows):
             rework_name = r.rework_defect_type.name if r.rework_defect_type else ""
             scrap_name = r.scrap_defect_type.name if r.scrap_defect_type else ""
-            note_text = _compose_excel_note(
-                r.note,
-                line.note if idx == 0 else None,
-            )
+            note_text = _compose_excel_note(r.note, line.note if idx == 0 else None)
 
-            rw_lines = textwrap.wrap(rework_name, width=26) or [""]
-            sc_lines = textwrap.wrap(scrap_name, width=22) or [""]
-            nt_lines = textwrap.wrap(note_text, width=22) or [""]
+            rw_lines = _wrap_px(scratch, rework_name, fonts["td"], inner(9))
+            sc_lines = _wrap_px(scratch, scrap_name, fonts["td"], inner(12))
+            nt_lines = _wrap_px(scratch, note_text, fonts["td"], inner(13))
             max_lines = max(len(rw_lines), len(sc_lines), len(nt_lines), 1)
-            row_h = max(36, 14 + max_lines * 18)
+            row_h = max(_MIN_SUB_ROW_H, max_lines * lh_td + 2 * CELL_PAD_Y)
 
             sub_items.append(
                 {
@@ -117,20 +230,60 @@ def render_bm0403_report_png(report: DailyReport) -> bytes:
                     "height": row_h,
                 }
             )
+
+        # Các ô gộp dọc (Tên SP / Khách / Mác thép) cao hơn tổng các dòng con -> kéo dòng con cuối cao thêm
+        if sub_items:
+            gap = merged_need - sum(x["height"] for x in sub_items)
+            if gap > 0:
+                sub_items[-1]["height"] += gap
+            total_h = sum(x["height"] for x in sub_items)
+        else:
+            total_h = max(38, merged_need)
+
         prepared_lines.append(
             {
                 "tt": str(line.line_no),
-                "prod_name": line.product.name if line.product else "",
-                "cust_name": (
-                    line.product.customer.name
-                    if (line.product and line.product.customer)
-                    else ""
-                ),
-                "steel_grade": line.product.steel_grade if line.product else "",
+                "prod_lines": prod_lines,
+                "cust_lines": cust_lines,
+                "steel_lines": steel_lines,
                 "sub_items": sub_items,
-                "total_h": sum(x["height"] for x in sub_items) or 38,
+                "total_h": total_h,
             }
         )
+
+    return {
+        "fonts": fonts,
+        "col_widths": col_widths,
+        "prepared_lines": prepared_lines,
+        "lh_td": lh_td,
+        "lh_b": lh_b,
+    }
+
+
+def render_bm0403_report_png(report: DailyReport) -> bytes:
+    """
+    Xuất ảnh bảng báo cáo ngày chuẩn mẫu Excel BM.KTCN.04.03 của VICO (đúng 14 cột):
+    1.TT | 2.Tên Sản Phẩm | 3.Khách Hàng | 4.Mác Thép | 5.Số lượng Đánh giá |
+    Đạt: 6.Số lượng, 7.% | Xử lý: 8.Số lượng, 9.%, 10.Tình trạng lỗi |
+    Hỏng: 11.Số lượng, 12.%, 13.Tình trạng hỏng | 14.Ghi chú
+    """
+    layout = compute_bm0403_layout(report)
+    col_widths = layout["col_widths"]
+    prepared_lines = layout["prepared_lines"]
+    lh_td = layout["lh_td"]
+    lh_b = layout["lh_b"]
+    margin = 16
+    table_w = sum(col_widths)
+    img_w = table_w + margin * 2
+
+    font_company = layout["fonts"]["company"]
+    font_title = layout["fonts"]["title"]
+    font_logo = layout["fonts"]["logo"]
+    font_meta = layout["fonts"]["meta"]
+    font_sub_b = layout["fonts"]["sub_b"]
+    font_th = layout["fonts"]["th"]
+    font_td = layout["fonts"]["td"]
+    font_td_b = layout["fonts"]["td_b"]
 
     top_header_h = 92
     sub_header_h = 38
@@ -249,14 +402,7 @@ def render_bm0403_report_png(report: DailyReport) -> bytes:
     # Đường ngang chia tầng 2 cho Đạt (5..7), Xử lý (7..10), Hỏng (10..13)
     draw.line([col_x[5], yh2, col_x[13], yh2], fill=BLACK, width=1)
 
-    rowspan_titles = {
-        0: "TT",
-        1: "Tên Sản Phẩm",
-        2: "Khách Hàng",
-        3: "Mác Thép",
-        4: "Số lượng\nĐánh giá",
-        13: "Ghi chú",
-    }
+    rowspan_titles = {ci: _HEADER_TITLES[ci] for ci in (0, 1, 2, 3, 4, 13)}
     for ci, title in rowspan_titles.items():
         cx = (col_x[ci] + col_x[ci + 1]) // 2
         cy = (yh1 + yb_start) // 2
@@ -268,16 +414,7 @@ def render_bm0403_report_png(report: DailyReport) -> bytes:
     draw.text(((col_x[10] + col_x[13]) // 2, (yh1 + yh2) // 2), "Hỏng", font=font_th, fill=BLACK, anchor="mm")
 
     # Tiêu đề con tầng 2
-    sub_col_titles = {
-        5: "Số lượng",
-        6: "%",
-        7: "Số lượng",
-        8: "%",
-        9: "Tình trạng lỗi",
-        10: "Số lượng",
-        11: "%",
-        12: "Tình trạng hỏng",
-    }
+    sub_col_titles = {ci: _HEADER_TITLES[ci] for ci in range(5, 13)}
     for ci, title in sub_col_titles.items():
         cx = (col_x[ci] + col_x[ci + 1]) // 2
         cy = (yh2 + yb_start) // 2
@@ -289,14 +426,12 @@ def render_bm0403_report_png(report: DailyReport) -> bytes:
         line_top = curr_y
         line_bot = curr_y + pl["total_h"]
 
-        # Cột gộp dọc: TT, Tên SP, Khách Hàng, Mác Thép
-        draw.text(((col_x[0] + col_x[1]) // 2, (line_top + line_bot) // 2), pl["tt"], font=font_td, fill=BLACK, anchor="mm")
-        prod_wrapped = "\n".join(textwrap.wrap(pl["prod_name"], width=22))
-        draw.multiline_text((col_x[1] + 8, (line_top + line_bot) // 2), prod_wrapped, font=font_td_b, fill=BLACK, anchor="lm")
-        cust_wrapped = "\n".join(textwrap.wrap(pl["cust_name"], width=13))
-        draw.multiline_text(((col_x[2] + col_x[3]) // 2, (line_top + line_bot) // 2), cust_wrapped, font=font_td, fill=BLACK, anchor="mm", align="center")
-        steel_wrapped = "\n".join(textwrap.wrap(pl["steel_grade"], width=12))
-        draw.multiline_text(((col_x[3] + col_x[4]) // 2, (line_top + line_bot) // 2), steel_wrapped, font=font_td, fill=BLACK, anchor="mm", align="center")
+        # Cột gộp dọc: TT, Tên SP, Khách Hàng, Mác Thép (chữ đã ngắt dòng theo độ rộng thật của ô)
+        mid_y = (line_top + line_bot) / 2
+        draw.text(((col_x[0] + col_x[1]) // 2, mid_y), pl["tt"], font=font_td, fill=BLACK, anchor="mm")
+        _draw_block(draw, pl["prod_lines"], font_td_b, BLACK, x=col_x[1] + CELL_PAD_X, y_center=mid_y, line_h=lh_b)
+        _draw_block(draw, pl["cust_lines"], font_td, BLACK, x=(col_x[2] + col_x[3]) / 2, y_center=mid_y, line_h=lh_td, center=True)
+        _draw_block(draw, pl["steel_lines"], font_td, BLACK, x=(col_x[3] + col_x[4]) / 2, y_center=mid_y, line_h=lh_td, center=True)
 
         for s_idx, sub in enumerate(pl["sub_items"]):
             ry1 = curr_y
@@ -312,30 +447,23 @@ def render_bm0403_report_png(report: DailyReport) -> bytes:
 
             draw.text(((col_x[7] + col_x[8]) // 2, rcy), sub["rework_qty"], font=font_td, fill=BLACK, anchor="mm")
             draw.text(((col_x[8] + col_x[9]) // 2, rcy), sub["rework_pct"], font=font_td, fill=BLACK, anchor="mm")
-            draw.multiline_text(
-                (col_x[9] + 8, rcy),
-                "\n".join(sub["rework_lines"]),
-                font=font_td,
-                fill=RED_TEXT if sub["rework_highlight"] else BLACK,
-                anchor="lm",
+            _draw_block(
+                draw, sub["rework_lines"], font_td,
+                RED_TEXT if sub["rework_highlight"] else BLACK,
+                x=col_x[9] + CELL_PAD_X, y_center=rcy, line_h=lh_td,
             )
 
             draw.text(((col_x[10] + col_x[11]) // 2, rcy), sub["scrap_qty"], font=font_td_b if sub["scrap_highlight"] else font_td, fill=RED_TEXT if sub["scrap_highlight"] else BLACK, anchor="mm")
             draw.text(((col_x[11] + col_x[12]) // 2, rcy), sub["scrap_pct"], font=font_td_b if sub["scrap_highlight"] else font_td, fill=RED_TEXT if sub["scrap_highlight"] else BLACK, anchor="mm")
-            draw.multiline_text(
-                (col_x[12] + 8, rcy),
-                "\n".join(sub["scrap_lines"]),
-                font=font_td,
-                fill=RED_TEXT if sub["scrap_highlight"] else BLACK,
-                anchor="lm",
+            _draw_block(
+                draw, sub["scrap_lines"], font_td,
+                RED_TEXT if sub["scrap_highlight"] else BLACK,
+                x=col_x[12] + CELL_PAD_X, y_center=rcy, line_h=lh_td,
             )
 
-            draw.multiline_text(
-                (col_x[13] + 8, rcy),
-                "\n".join(sub["note_lines"]),
-                font=font_td,
-                fill=BLACK,
-                anchor="lm",
+            _draw_block(
+                draw, sub["note_lines"], font_td, BLACK,
+                x=col_x[13] + CELL_PAD_X, y_center=rcy, line_h=lh_td,
             )
 
             curr_y = ry2
