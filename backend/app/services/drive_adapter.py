@@ -3,6 +3,8 @@ from __future__ import annotations
 import difflib
 import io
 import re
+import threading
+import time
 import unicodedata
 import uuid
 from abc import ABC, abstractmethod
@@ -355,6 +357,10 @@ def drive_access_denied_reason(exc: GoogleHttpError) -> str | None:
 
 class DriveAdapter(ABC):
     backend_name: str
+
+    def for_worker_thread(self) -> "DriveAdapter":
+        """Bản adapter dùng an toàn trong luồng phụ (ThreadPool). Mặc định dùng lại chính nó."""
+        return self
 
     @abstractmethod
     def resolve_manual_folder_ref(self, raw_input: str) -> dict[str, Any]:
@@ -919,6 +925,134 @@ class LocalSandboxDriveAdapter(DriveAdapter):
         return data, fname, (mime_type or "application/octet-stream")
 
 
+# ------------------------------------------------------------------------------
+# Tăng tốc Google Drive (đo thực tế: mỗi lần gọi API ~0,3-0,6 s; dựng kết nối + xin token ~0,5-1 s)
+# 1. Credentials dùng chung toàn tiến trình -> không xin token OAuth lại cho mỗi request.
+# 2. Service Drive riêng cho từng luồng (httplib2 KHÔNG an toàn khi dùng chung giữa các luồng),
+#    nhưng được giữ lại giữa các request chạy trên cùng luồng của threadpool.
+# 3. Nhớ tạm ID thư mục con (cha + tên -> ID) 10 phút: tải ảnh lỗi không phải tìm lại
+#    "Ảnh lỗi" / thư mục đợt cho từng ảnh; khóa theo từng thư mục để 2 request song song
+#    trong cùng tiến trình không tạo trùng thư mục.
+# ------------------------------------------------------------------------------
+_CREDS_LOCK = threading.Lock()
+_CREDS_CACHE: dict[tuple[str, str], Any] = {}
+_THREAD_LOCAL = threading.local()
+
+FOLDER_ID_CACHE_TTL_SEC = 600.0
+_FOLDER_CACHE_LOCK = threading.Lock()
+_FOLDER_ID_CACHE: dict[tuple[str, str], tuple[float, str]] = {}
+_FOLDER_KEY_LOCKS: dict[tuple[str, str], threading.Lock] = {}
+
+
+def _load_shared_credentials(service_account_file: str, oauth_token_file: str) -> Any:
+    key = (service_account_file, oauth_token_file)
+    with _CREDS_LOCK:
+        creds = _CREDS_CACHE.get(key)
+        if creds is not None:
+            return creds
+        scopes = ["https://www.googleapis.com/auth/drive"]
+        if service_account_file:
+            from google.oauth2 import service_account
+
+            creds = service_account.Credentials.from_service_account_file(
+                service_account_file, scopes=scopes
+            )
+        elif oauth_token_file:
+            from google.oauth2.credentials import Credentials
+
+            creds = Credentials.from_authorized_user_file(oauth_token_file, scopes=scopes)
+        else:
+            raise ValueError(
+                "Cần cấu hình GOOGLE_SERVICE_ACCOUNT_FILE hoặc GOOGLE_OAUTH_TOKEN_FILE cho Google Drive API."
+            )
+        _CREDS_CACHE[key] = creds
+        return creds
+
+
+def _thread_drive_service(service_account_file: str, oauth_token_file: str) -> Any:
+    services: dict[tuple[str, str], Any] | None = getattr(_THREAD_LOCAL, "services", None)
+    if services is None:
+        services = {}
+        _THREAD_LOCAL.services = services
+    key = (service_account_file, oauth_token_file)
+    svc = services.get(key)
+    if svc is None:
+        from googleapiclient.discovery import build
+
+        svc = build(
+            "drive",
+            "v3",
+            credentials=_load_shared_credentials(service_account_file, oauth_token_file),
+            cache_discovery=False,
+        )
+        services[key] = svc
+    return svc
+
+
+def _folder_cache_get(key: tuple[str, str]) -> str | None:
+    with _FOLDER_CACHE_LOCK:
+        hit = _FOLDER_ID_CACHE.get(key)
+        if hit is None:
+            return None
+        expires_at, folder_id = hit
+        if expires_at < time.monotonic():
+            _FOLDER_ID_CACHE.pop(key, None)
+            return None
+        return folder_id
+
+
+def _folder_cache_put(key: tuple[str, str], folder_id: str) -> None:
+    with _FOLDER_CACHE_LOCK:
+        _FOLDER_ID_CACHE[key] = (time.monotonic() + FOLDER_ID_CACHE_TTL_SEC, folder_id)
+
+
+def _folder_key_lock(key: tuple[str, str]) -> threading.Lock:
+    with _FOLDER_CACHE_LOCK:
+        lock = _FOLDER_KEY_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _FOLDER_KEY_LOCKS[key] = lock
+        return lock
+
+
+def clear_drive_folder_cache() -> None:
+    with _FOLDER_CACHE_LOCK:
+        _FOLDER_ID_CACHE.clear()
+
+
+# Nhớ tạm số ảnh lỗi trên Drive theo folder sản phẩm (dùng cho danh sách Hồ sơ KT SP).
+# Tự quên khi tải ảnh lên / xóa ảnh qua hệ thống; ảnh thêm thẳng trên Drive hiện sau tối đa 5 phút.
+PHOTO_COUNT_TTL_SEC = 300.0
+_PHOTO_COUNT_LOCK = threading.Lock()
+_PHOTO_COUNT_CACHE: dict[str, tuple[float, int]] = {}
+
+
+def photo_count_cache_get(folder_ref: str) -> int | None:
+    with _PHOTO_COUNT_LOCK:
+        hit = _PHOTO_COUNT_CACHE.get(folder_ref)
+        if hit is None:
+            return None
+        expires_at, count = hit
+        if expires_at < time.monotonic():
+            _PHOTO_COUNT_CACHE.pop(folder_ref, None)
+            return None
+        return count
+
+
+def photo_count_cache_put(folder_ref: str, count: int) -> None:
+    with _PHOTO_COUNT_LOCK:
+        _PHOTO_COUNT_CACHE[folder_ref] = (time.monotonic() + PHOTO_COUNT_TTL_SEC, count)
+
+
+def invalidate_photo_count(folder_ref: str | None) -> None:
+    """Quên số ảnh đã nhớ của 1 folder (None = quên tất cả)."""
+    with _PHOTO_COUNT_LOCK:
+        if folder_ref is None:
+            _PHOTO_COUNT_CACHE.clear()
+        else:
+            _PHOTO_COUNT_CACHE.pop(folder_ref, None)
+
+
 class GoogleDriveApiAdapter(DriveAdapter):
     """
     Adapter kết nối Google Drive API v3 thật (hỗ trợ cả My Drive cá nhân & Shared Drive VICO).
@@ -945,32 +1079,31 @@ class GoogleDriveApiAdapter(DriveAdapter):
         self._service = None
 
     def _get_service(self):
-        if self._service is not None:
-            return self._service
+        # Không giữ service trên đối tượng adapter: luôn lấy service của luồng đang chạy,
+        # để một adapter có lỡ bị dùng ở luồng khác cũng không chia sẻ httplib2 giữa các luồng.
+        return _thread_drive_service(self.service_account_file, self.oauth_token_file)
 
-        from googleapiclient.discovery import build
-
-        scopes = ["https://www.googleapis.com/auth/drive"]
-        creds = None
-        if self.service_account_file:
-            from google.oauth2 import service_account
-
-            creds = service_account.Credentials.from_service_account_file(
-                self.service_account_file, scopes=scopes
-            )
-        elif self.oauth_token_file:
-            from google.oauth2.credentials import Credentials
-
-            creds = Credentials.from_authorized_user_file(self.oauth_token_file, scopes=scopes)
-        else:
-            raise ValueError(
-                "Cần cấu hình GOOGLE_SERVICE_ACCOUNT_FILE hoặc GOOGLE_OAUTH_TOKEN_FILE cho Google Drive API."
-            )
-
-        self._service = build("drive", "v3", credentials=creds, cache_discovery=False)
-        return self._service
+    def for_worker_thread(self) -> DriveAdapter:
+        return GoogleDriveApiAdapter(
+            root_folder_id=self.root_folder_id,
+            service_account_file=self.service_account_file,
+            oauth_token_file=self.oauth_token_file,
+        )
 
     def _find_or_create_child_folder(self, parent_id: str, name: str) -> str:
+        key = (parent_id, name)
+        cached = _folder_cache_get(key)
+        if cached:
+            return cached
+        with _folder_key_lock(key):
+            cached = _folder_cache_get(key)
+            if cached:
+                return cached
+            folder_id = self._find_or_create_child_folder_uncached(parent_id, name)
+            _folder_cache_put(key, folder_id)
+            return folder_id
+
+    def _find_or_create_child_folder_uncached(self, parent_id: str, name: str) -> str:
         svc = self._get_service()
         safe_name = name.replace("'", "\\'")
         query = (
@@ -1425,26 +1558,38 @@ class GoogleDriveApiAdapter(DriveAdapter):
         if not clean_id:
             raise ValueError("Chưa có ID thư mục sản phẩm hợp lệ trên Google Drive.")
         svc = self._get_service()
-        anh_loi_id = self._find_or_create_child_folder(clean_id, "Ảnh lỗi")
-        batch_id = self._find_or_create_child_folder(
-            anh_loi_id, sanitize_folder_segment(batch_folder_name)
-        )
         if preferred_filename:
             stored_name = sanitize_folder_segment(preferred_filename)
         else:
             safe_orig = sanitize_folder_segment(original_filename)
             stored_name = f"{uuid.uuid4().hex[:8]}_{safe_orig}"
-        media = MediaIoBaseUpload(io.BytesIO(content), mimetype=mime_type, resumable=False)
-        created = (
-            svc.files()
-            .create(
-                body={"name": stored_name, "parents": [batch_id]},
-                media_body=media,
-                fields="id, webViewLink, size",
-                supportsAllDrives=True,
+
+        def _upload() -> dict[str, Any]:
+            anh_loi_id = self._find_or_create_child_folder(clean_id, "Ảnh lỗi")
+            batch_id = self._find_or_create_child_folder(
+                anh_loi_id, sanitize_folder_segment(batch_folder_name)
             )
-            .execute()
-        )
+            media = MediaIoBaseUpload(io.BytesIO(content), mimetype=mime_type, resumable=False)
+            return (
+                svc.files()
+                .create(
+                    body={"name": stored_name, "parents": [batch_id]},
+                    media_body=media,
+                    fields="id, webViewLink, size",
+                    supportsAllDrives=True,
+                )
+                .execute()
+            )
+
+        try:
+            created = _upload()
+        except GoogleHttpError as exc:
+            # Thư mục đã nhớ tạm có thể vừa bị xóa trên Drive -> quên cache, tìm/tạo lại 1 lần
+            if getattr(getattr(exc, "resp", None), "status", None) != 404:
+                raise
+            clear_drive_folder_cache()
+            created = _upload()
+        invalidate_photo_count(product_folder_ref)
         return StoredPhotoInfo(
             backend=self.backend_name,
             stored_filename=stored_name,
@@ -1462,6 +1607,7 @@ class GoogleDriveApiAdapter(DriveAdapter):
         svc.files().update(
             fileId=drive_file_ref, body={"trashed": True}, supportsAllDrives=True
         ).execute()
+        invalidate_photo_count(None)
 
     def save_quality_report_pdf(
         self,

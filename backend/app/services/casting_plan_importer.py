@@ -6,6 +6,7 @@ import re
 from typing import Any
 
 import openpyxl
+from openpyxl.styles import Alignment, Font
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -18,6 +19,37 @@ from app.models import (
 from app.schemas import CastingPlanCommitIn
 from app.services.code_generator import strip_vietnamese_accents
 from app.services.excel_importer import _build_product_lookup, _norm_key
+from app.services.import_templates import (
+    GUIDE_SHEET_NAME,
+    OPTIONAL,
+    REQUIRED,
+    ColumnGuide,
+    DataSheetSpec,
+    add_guide_sheet,
+    set_column_widths,
+    style_header_row,
+    workbook_to_bytes,
+)
+
+# Bố cục chuẩn biểu mẫu BM.KHVT.01.11 (khớp bộ đọc _detect_header_row_and_cols bên dưới)
+CASTING_PLAN_SHEET_TITLE = "Ke Hoach Duc"
+CASTING_PLAN_HEADER_ROW = 4
+CASTING_PLAN_HEADERS = [
+    "TT",
+    "Tên sản phẩm",
+    "Khách hàng",
+    "Mác thép",
+    "Kg/cái",
+    "Kg/chùm",
+    "SL cần",
+    "Kế hoạch",
+    "Khối lượng",
+    "Số lượng",
+    "Mẻ nấu",
+    "Ghi chú",
+]
+CASTING_PLAN_WIDTHS = [6, 32, 14, 14, 10, 10, 10, 12, 12, 10, 16, 28]
+_TEMPLATE_LAST_ROW = 300
 
 _PLAN_EXPR_RE = re.compile(r"^\s*(\d+)\s*([hH])?\s*[xX\*×]\s*(\d+)\s*$")
 _VN_DATE_RE = re.compile(
@@ -203,9 +235,10 @@ def preview_casting_plan_excel(
         wb = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True)
     except Exception as exc:
         raise ValueError("Không đọc được tệp Excel (.xlsx) — tệp bị hỏng hoặc sai định dạng.") from exc
-    sheet_names = list(wb.sheetnames)
+    # Bỏ qua sheet "Hướng dẫn" của file mẫu để không lọt vào danh sách "Sheet ngày"
+    sheet_names = [n for n in wb.sheetnames if n != GUIDE_SHEET_NAME]
     if not sheet_names:
-        raise ValueError("File Excel không có sheet nào.")
+        raise ValueError("File Excel không có sheet kế hoạch nào.")
 
     chosen_sheet = (
         sheet_name if (sheet_name and sheet_name in sheet_names) else sheet_names[0]
@@ -398,3 +431,114 @@ def commit_casting_plan(
 
     db.flush()
     return plan
+
+
+_CASTING_PLAN_COLUMNS = [
+    ColumnGuide(OPTIONAL, "Số thứ tự dòng. Để trống = hệ thống tự đánh số.", "1"),
+    ColumnGuide(
+        REQUIRED,
+        "Tên hoặc mã sản phẩm như trong danh mục (hoặc tên gọi khác đã lưu). Dòng để trống tên sẽ bị bỏ qua. "
+        "Muốn ghi dải số S/N: xuống dòng TRONG Ô (Alt+Enter) rồi ghi S/N ở dòng thứ 2. "
+        "Dòng bắt đầu bằng «Mẫu thử» là mẫu thử cơ tính, không cần khớp danh mục sản phẩm.",
+        "ALKTOP 1130H",
+    ),
+    ColumnGuide(OPTIONAL, "Khách hàng. Được phép gộp ô cho nhiều dòng liền nhau.", "WW"),
+    ColumnGuide(OPTIONAL, "Mác thép. Được phép gộp ô cho nhiều dòng liền nhau.", "SCW480"),
+    ColumnGuide(OPTIONAL, "Khối lượng 1 cái (kg), nhập số.", "18.5"),
+    ColumnGuide(OPTIONAL, "Khối lượng 1 chùm (kg), nhập số — dùng khi xếp thùng LFC.", "74"),
+    ColumnGuide(OPTIONAL, "Số lượng sản phẩm cần đúc (cái), nhập số nguyên.", "96"),
+    ColumnGuide(
+        REQUIRED,
+        "Cú pháp «số chùm x số cái/chùm». CÓ chữ h (VD 3hx1) = khuôn Alfaset; KHÔNG có chữ h (VD 24x4) = LFC. "
+        "Dùng được x, X, * hoặc ×. Chỉ ghi 1 số (VD 12) = 12 chùm × 1 cái. Để trống = 1 chùm × 1 cái.",
+        "24x4",
+    ),
+    ColumnGuide(
+        OPTIONAL,
+        "Khối lượng thép của mẻ / nhóm rót (kg). Được phép gộp ô cho các dòng chung mẻ.",
+        "1776",
+    ),
+    ColumnGuide(OPTIONAL, "Số lượng thực tế (ghi sau khi đúc, khi lập kế hoạch có thể để trống).", "96"),
+    ColumnGuide(OPTIONAL, "Số / mã mẻ nấu. Được phép gộp ô cho các dòng chung mẻ.", "Mẻ 261209-01"),
+    ColumnGuide(OPTIONAL, "Ghi chú tự do.", "Đúc LFC chùm 4 cái"),
+]
+
+
+def build_casting_plan_template_bytes() -> bytes:
+    """File mẫu Kế hoạch đúc BM.KHVT.01.11: đúng bố cục bộ đọc import, chưa có dòng dữ liệu."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = CASTING_PLAN_SHEET_TITLE
+
+    ws.cell(row=1, column=1, value="CÔNG TY TNHH THẮNG LỢI - KẾ HOẠCH ĐÚC (BM.KHVT.01.11)").font = Font(
+        bold=True, size=13
+    )
+    ws.cell(
+        row=2,
+        column=1,
+        value="Đơn vị thực hiện: PX Đúc 1    Ngày …… tháng …… năm ……",
+    ).font = Font(italic=True)
+
+    for col_idx, header in enumerate(CASTING_PLAN_HEADERS, start=1):
+        ws.cell(row=CASTING_PLAN_HEADER_ROW, column=col_idx, value=header)
+    style_header_row(ws, len(CASTING_PLAN_HEADERS), row=CASTING_PLAN_HEADER_ROW)
+    set_column_widths(ws, CASTING_PLAN_WIDTHS)
+    ws.freeze_panes = ws.cell(row=CASTING_PLAN_HEADER_ROW + 1, column=1)
+
+    plan_col = CASTING_PLAN_HEADERS.index("Kế hoạch") + 1
+    heat_col = CASTING_PLAN_HEADERS.index("Mẻ nấu") + 1
+    product_col = CASTING_PLAN_HEADERS.index("Tên sản phẩm") + 1
+    for row in range(CASTING_PLAN_HEADER_ROW + 1, _TEMPLATE_LAST_ROW + 1):
+        # Định dạng Text để Excel không tự đổi "24x4" / "3hx1" / mã mẻ nấu
+        ws.cell(row=row, column=plan_col).number_format = "@"
+        ws.cell(row=row, column=heat_col).number_format = "@"
+        ws.cell(row=row, column=product_col).alignment = Alignment(wrap_text=True, vertical="top")
+
+    add_guide_sheet(
+        wb,
+        title="Kế hoạch đúc BM.KHVT.01.11 (Vận hành Bãi rót LFC)",
+        notes=[
+            f"Điền kế hoạch vào sheet «{CASTING_PLAN_SHEET_TITLE}» từ DÒNG {CASTING_PLAN_HEADER_ROW + 1}. "
+            f"Giữ nguyên dòng tiêu đề cột ở dòng {CASTING_PLAN_HEADER_ROW}.",
+            "Sửa dòng 2 thành ngày thật, đúng dạng «Ngày 16 tháng 12 năm 2026» để hệ thống tự nhận ngày kế hoạch "
+            "(nếu không, bạn chọn ngày trên màn hình xem trước).",
+            "Có thể thêm nhiều sheet (mỗi sheet 1 ngày, cùng bố cục); khi nạp sẽ chọn sheet ở ô «Sheet ngày».",
+            "Khi gặp dòng có chữ «Tổng khối lượng» ở cột TT hoặc Tên sản phẩm, hệ thống dừng đọc — các dòng "
+            "tổng/ký tên phía dưới không bị nạp nhầm.",
+            "Kế hoạch đúc có bước XEM TRƯỚC: hệ thống tách sẵn dòng LFC / Alfaset và báo các tên sản phẩm chưa khớp "
+            "danh mục để bạn ghép trước khi bấm xác nhận nạp. Chỉ nhận file .xlsx / .xlsm.",
+        ],
+        sections=[
+            DataSheetSpec(
+                title=CASTING_PLAN_SHEET_TITLE,
+                headers=CASTING_PLAN_HEADERS,
+                widths=CASTING_PLAN_WIDTHS,
+                columns=_CASTING_PLAN_COLUMNS,
+            )
+        ],
+        examples=[
+            (
+                "Ví dụ cách ghi và cách hệ thống hiểu",
+                ["Ô bạn ghi", "Cột", "Hệ thống hiểu là", "Ghi chú"],
+                [
+                    ["24x4", "Kế hoạch", "LFC — 24 chùm × 4 cái/chùm = 96 cái", "Không có chữ h → LFC"],
+                    ["8x1", "Kế hoạch", "LFC — 8 chùm × 1 cái = 8 cái", ""],
+                    ["3hx1", "Kế hoạch", "Alfaset — 3 khuôn × 1 cái = 3 cái", "Có chữ h → Alfaset"],
+                    ["12", "Kế hoạch", "LFC — 12 chùm × 1 cái = 12 cái", "Chỉ ghi 1 số"],
+                    [
+                        "ISHIZUE 457-1150\nS/N: 261201-261208",
+                        "Tên sản phẩm",
+                        "Sản phẩm ISHIZUE 457-1150, dải số S/N: 261201-261208",
+                        "Xuống dòng trong ô bằng Alt+Enter",
+                    ],
+                    [
+                        "Mẫu thử: SCW480 kéo uốn",
+                        "Tên sản phẩm",
+                        "Dòng mẫu thử cơ tính, không cần khớp danh mục sản phẩm",
+                        "Bắt đầu bằng «Mẫu thử»",
+                    ],
+                ],
+            )
+        ],
+    )
+    return workbook_to_bytes(wb)

@@ -112,70 +112,168 @@ export function saveToken(token: string | null): void {
   }
 }
 
+// ==============================================================================
+// Hoạt động mạng toàn cục + CHỐNG GỬI TRÙNG cho mọi nút trong app
+// - Yêu cầu giống hệt (cùng phương thức + đường dẫn + nội dung) mà yêu cầu trước CHƯA xong
+//   -> dùng chung kết quả, không gửi lại lên máy chủ (bấm liên tục 1 nút chỉ tạo 1 bản ghi).
+// - Đếm số yêu cầu đang chạy để hiện thanh tiến trình / "Đang xử lý" (GlobalActivityIndicator).
+// ==============================================================================
+export interface ApiActivity {
+  /** Số yêu cầu đang chạy (mọi loại). */
+  pending: number;
+  /** Số yêu cầu ghi dữ liệu (POST/PUT/PATCH/DELETE) đang chạy. */
+  mutating: number;
+}
+
+const apiActivity: ApiActivity = { pending: 0, mutating: 0 };
+const apiActivityListeners = new Set<(a: ApiActivity) => void>();
+const inFlightRequests = new Map<string, Promise<unknown>>();
+
+export function subscribeApiActivity(listener: (a: ApiActivity) => void): () => void {
+  apiActivityListeners.add(listener);
+  listener({ ...apiActivity });
+  return () => {
+    apiActivityListeners.delete(listener);
+  };
+}
+
+function emitApiActivity(): void {
+  const snapshot = { ...apiActivity };
+  apiActivityListeners.forEach((fn) => fn(snapshot));
+}
+
+function formDataKey(fd: FormData): string {
+  const parts: string[] = [];
+  fd.forEach((value, name) => {
+    if (typeof value === 'string') {
+      parts.push(`${name}=${value}`);
+    } else {
+      const f = value as File;
+      parts.push(`${name}=file:${f.name}:${f.size}:${f.lastModified ?? 0}`);
+    }
+  });
+  return parts.join('&');
+}
+
+/** Khóa nhận diện 2 yêu cầu giống hệt nhau; null = không gộp (nội dung không so sánh được). */
+export function requestDedupeKey(
+  method: string,
+  path: string,
+  body?: BodyInit | null,
+): string | null {
+  let bodyKey: string;
+  if (body === undefined || body === null) {
+    bodyKey = '';
+  } else if (typeof body === 'string') {
+    bodyKey = body;
+  } else if (typeof FormData !== 'undefined' && body instanceof FormData) {
+    bodyKey = formDataKey(body);
+  } else {
+    return null;
+  }
+  return `${method.toUpperCase()} ${path} ${bodyKey}`;
+}
+
+/** Chạy 1 yêu cầu có theo dõi; nếu yêu cầu giống hệt đang chạy thì trả về chính lời hứa đó. */
+export function runTrackedRequest<T>(
+  key: string | null,
+  method: string,
+  run: () => Promise<T>,
+): Promise<T> {
+  if (key) {
+    const existing = inFlightRequests.get(key);
+    if (existing) return existing as Promise<T>;
+  }
+  const isMutating = method.toUpperCase() !== 'GET';
+  apiActivity.pending += 1;
+  if (isMutating) apiActivity.mutating += 1;
+  emitApiActivity();
+
+  const promise = (async () => {
+    try {
+      return await run();
+    } finally {
+      apiActivity.pending -= 1;
+      if (isMutating) apiActivity.mutating -= 1;
+      if (key) inFlightRequests.delete(key);
+      emitApiActivity();
+    }
+  })();
+  if (key) inFlightRequests.set(key, promise);
+  return promise;
+}
+
 export async function apiFetch<T>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
-  const token = getSavedToken();
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...(options.headers as Record<string, string> | undefined),
-  };
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
+  const method = (options.method || 'GET').toUpperCase();
+  return runTrackedRequest(requestDedupeKey(method, path, options.body), method, async () => {
+    const token = getSavedToken();
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...(options.headers as Record<string, string> | undefined),
+    };
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
+    const res = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers,
+    });
+
+    if (!res.ok) {
+      await throwResponseError(path, res);
+    }
+
+    if (res.status === 204) {
+      return undefined as T;
+    }
+
+    return (await res.json()) as T;
   });
-
-  if (!res.ok) {
-    await throwResponseError(path, res);
-  }
-
-  if (res.status === 204) {
-    return undefined as T;
-  }
-
-  return (await res.json()) as T;
 }
 
 export async function apiUploadFiles<T>(
   path: string,
   files: File[],
 ): Promise<T> {
-  const token = getSavedToken();
   const form = new FormData();
   for (const f of files) {
     form.append('files', f, f.name);
   }
-  const headers: Record<string, string> = {};
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-  const res = await fetch(`${API_BASE}${path}`, {
-    method: 'POST',
-    headers,
-    body: form,
+  return runTrackedRequest(requestDedupeKey('POST', path, form), 'POST', async () => {
+    const token = getSavedToken();
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    const res = await fetch(`${API_BASE}${path}`, {
+      method: 'POST',
+      headers,
+      body: form,
+    });
+    if (!res.ok) {
+      await throwResponseError(path, res);
+    }
+    return (await res.json()) as T;
   });
-  if (!res.ok) {
-    await throwResponseError(path, res);
-  }
-  return (await res.json()) as T;
 }
 
 export async function apiFetchBlob(path: string): Promise<Blob> {
-  const token = getSavedToken();
-  const headers: Record<string, string> = {};
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-  const res = await fetch(`${API_BASE}${path}`, { headers });
-  if (!res.ok) {
-    await throwResponseError(path, res);
-  }
-  return await res.blob();
+  return runTrackedRequest(requestDedupeKey('GET', path), 'GET', async () => {
+    const token = getSavedToken();
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    const res = await fetch(`${API_BASE}${path}`, { headers });
+    if (!res.ok) {
+      await throwResponseError(path, res);
+    }
+    return await res.blob();
+  });
 }
 
 export async function apiPostFormData<T>(
@@ -183,20 +281,22 @@ export async function apiPostFormData<T>(
   formData: FormData,
   method: 'POST' | 'PUT' = 'POST',
 ): Promise<T> {
-  const token = getSavedToken();
-  const headers: Record<string, string> = {};
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-  const res = await fetch(`${API_BASE}${path}`, {
-    method,
-    headers,
-    body: formData,
+  return runTrackedRequest(requestDedupeKey(method, path, formData), method, async () => {
+    const token = getSavedToken();
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    const res = await fetch(`${API_BASE}${path}`, {
+      method,
+      headers,
+      body: formData,
+    });
+    if (!res.ok) {
+      await throwResponseError(path, res);
+    }
+    return (await res.json()) as T;
   });
-  if (!res.ok) {
-    await throwResponseError(path, res);
-  }
-  return (await res.json()) as T;
 }
 
 export async function apiPutFormData<T>(

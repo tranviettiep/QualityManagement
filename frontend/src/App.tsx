@@ -28,6 +28,7 @@ import {
 import { GuideDrawer } from './components/guide/GuideDrawer';
 import { PwaInstallModal } from './components/PwaInstallModal';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
+import { GlobalActivityIndicator } from './components/ui/GlobalActivityIndicator';
 import { ToastProvider, useToast } from './components/ui/ToastProvider';
 import type { EditingReportTarget } from './components/WorkshopPortalPage';
 import { usePwaInstall } from './pwa';
@@ -1177,6 +1178,7 @@ export default function App() {
 
   return (
     <ToastProvider>
+      <GlobalActivityIndicator />
       <AppShell />
     </ToastProvider>
   );

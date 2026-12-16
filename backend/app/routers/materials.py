@@ -16,6 +16,14 @@ from app.models import User
 from app.security import get_current_user, require_permission
 from app.services.audit import record_audit_log
 from app.services.code_generator import strip_vietnamese_accents
+from app.services.import_templates import (
+    OPTIONAL,
+    REQUIRED,
+    ColumnGuide,
+    DataSheetSpec,
+    build_template_workbook,
+    xlsx_response,
+)
 from app.services.materials_service import (
     compare_materials_by_keys,
     delete_internal_material_by_vk,
@@ -30,6 +38,53 @@ from app.services.materials_service import (
 )
 
 router = APIRouter(prefix="/api/materials", tags=["materials"])
+
+# Bố cục Excel Mác vật liệu — dùng chung cho Export, Import và File mẫu (một nguồn duy nhất)
+_MAT_MAIN_SHEET = "Danh mục Mác vật liệu"
+_MAT_CHEM_SHEET = "Chi tiết Hóa học"
+_MAT_MECH_SHEET = "Chi tiết Cơ tính"
+_MAT_MAIN_HEADERS = [
+    "VK_KEY",
+    "Tên Mác Vật Liệu *",
+    "Mã Nội Bộ",
+    "Bộ Tiêu Chuẩn",
+    "Mã Nhóm (1-10)",
+    "Nhóm Vật Liệu",
+    "Phân Nhóm NCCN",
+    "Thành Phần Hóa Học",
+    "Cơ Tính",
+    "Chế Độ Nhiệt Luyện",
+    "Dạng Phôi / Khuôn Đúc",
+    "Ứng Dụng",
+    "Ghi Chú Nấu Luyện & Đúc",
+    "Số Mã SP QMS",
+]
+_MAT_MAIN_WIDTHS = [12, 24, 15, 15, 14, 28, 32, 42, 34, 26, 24, 30, 36, 14]
+_MAT_CHEM_HEADERS = [
+    "VK_KEY",
+    "Tên Mác Vật Liệu",
+    "Nguyên Tố",
+    "Min Chuẩn (%)",
+    "Max Chuẩn (%)",
+    "Xấp Xỉ (%)",
+    "Min Nội Bộ Lò Nấu (%)",
+    "Max Nội Bộ Lò Nấu (%)",
+    "Ghi Chú",
+]
+_MAT_CHEM_WIDTHS = [12, 24, 12, 14, 14, 14, 20, 20, 24]
+_MAT_MECH_HEADERS = [
+    "VK_KEY",
+    "Tên Mác Vật Liệu",
+    "Quy Cách Mẫu",
+    "Re Min (MPa)",
+    "Re Max (MPa)",
+    "Rm Min (MPa)",
+    "Rm Max (MPa)",
+    "A Min (%)",
+    "KV Min (J)",
+    "Độ Cứng",
+]
+_MAT_MECH_WIDTHS = [12, 24, 20, 14, 14, 14, 14, 12, 12, 18]
 
 
 class ChemItemIn(BaseModel):
@@ -205,52 +260,16 @@ def export_materials_excel(
 
     wb = openpyxl.Workbook()
     ws_main = wb.active
-    ws_main.title = "Danh mục Mác vật liệu"
-    ws_chem = wb.create_sheet("Chi tiết Hóa học")
-    ws_mech = wb.create_sheet("Chi tiết Cơ tính")
+    ws_main.title = _MAT_MAIN_SHEET
+    ws_chem = wb.create_sheet(_MAT_CHEM_SHEET)
+    ws_mech = wb.create_sheet(_MAT_MECH_SHEET)
 
     header_fill = PatternFill(start_color="EEF2FF", end_color="EEF2FF", fill_type="solid")
     header_font = Font(bold=True)
 
-    main_headers = [
-        "VK_KEY",
-        "Tên Mác Vật Liệu *",
-        "Mã Nội Bộ",
-        "Bộ Tiêu Chuẩn",
-        "Mã Nhóm (1-10)",
-        "Nhóm Vật Liệu",
-        "Phân Nhóm NCCN",
-        "Thành Phần Hóa Học",
-        "Cơ Tính",
-        "Chế Độ Nhiệt Luyện",
-        "Dạng Phôi / Khuôn Đúc",
-        "Ứng Dụng",
-        "Ghi Chú Nấu Luyện & Đúc",
-        "Số Mã SP QMS",
-    ]
-    chem_headers = [
-        "VK_KEY",
-        "Tên Mác Vật Liệu",
-        "Nguyên Tố",
-        "Min Chuẩn (%)",
-        "Max Chuẩn (%)",
-        "Xấp Xỉ (%)",
-        "Min Nội Bộ Lò Nấu (%)",
-        "Max Nội Bộ Lò Nấu (%)",
-        "Ghi Chú",
-    ]
-    mech_headers = [
-        "VK_KEY",
-        "Tên Mác Vật Liệu",
-        "Quy Cách Mẫu",
-        "Re Min (MPa)",
-        "Re Max (MPa)",
-        "Rm Min (MPa)",
-        "Rm Max (MPa)",
-        "A Min (%)",
-        "KV Min (J)",
-        "Độ Cứng",
-    ]
+    main_headers = _MAT_MAIN_HEADERS
+    chem_headers = _MAT_CHEM_HEADERS
+    mech_headers = _MAT_MECH_HEADERS
 
     main_rows: list[list[Any]] = []
     chem_rows: list[list[Any]] = []
@@ -318,9 +337,9 @@ def export_materials_excel(
         for idx, w in enumerate(widths, start=1):
             ws.column_dimensions[openpyxl.utils.get_column_letter(idx)].width = w
 
-    _fill_sheet(ws_main, main_headers, main_rows, [12, 24, 15, 15, 14, 28, 32, 42, 34, 26, 24, 30, 36, 14])
-    _fill_sheet(ws_chem, chem_headers, chem_rows, [12, 24, 12, 14, 14, 14, 20, 20, 24])
-    _fill_sheet(ws_mech, mech_headers, mech_rows, [12, 24, 20, 14, 14, 14, 14, 12, 12, 18])
+    _fill_sheet(ws_main, main_headers, main_rows, _MAT_MAIN_WIDTHS)
+    _fill_sheet(ws_chem, chem_headers, chem_rows, _MAT_CHEM_WIDTHS)
+    _fill_sheet(ws_mech, mech_headers, mech_rows, _MAT_MECH_WIDTHS)
 
     buf = io.BytesIO()
     wb.save(buf)
@@ -331,6 +350,128 @@ def export_materials_excel(
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f'attachment; filename="{fname}"'},
     )
+
+
+@router.get("/template.xlsx")
+def download_materials_template(
+    _: Annotated[User, Depends(require_permission("catalog.manage"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> Response:
+    meta = get_materials_metadata(db)
+    vk_col = ColumnGuide(
+        OPTIONAL,
+        "Khóa nội bộ của mác (chỉ có ở file Export). Thêm mác mới thì để TRỐNG; giữ nguyên khi sửa từ file Export.",
+        "(để trống)",
+    )
+    detail_name_col = ColumnGuide(
+        REQUIRED,
+        "Tên mác — phải viết GIỐNG HỆT cột «Tên Mác Vật Liệu» ở sheet chính (không phân biệt hoa/thường). "
+        "Mỗi dòng là 1 chỉ tiêu.",
+        "GS-42CrMo4",
+    )
+    main_spec = DataSheetSpec(
+        title=_MAT_MAIN_SHEET,
+        headers=_MAT_MAIN_HEADERS,
+        widths=_MAT_MAIN_WIDTHS,
+        columns=[
+            vk_col,
+            ColumnGuide(
+                REQUIRED,
+                "Tên mác vật liệu. Trùng tên (không phân biệt hoa/thường) với mác nội bộ đã có = cập nhật mác đó. "
+                "Dòng để trống tên sẽ bị bỏ qua.",
+                "GS-42CrMo4",
+            ),
+            ColumnGuide(OPTIONAL, "Mã nội bộ VICO của mác.", "VICO-42CRMO4"),
+            ColumnGuide(OPTIONAL, "Bộ tiêu chuẩn của mác. Để trống = NOI_BO (nội bộ VICO).", "NOI_BO"),
+            ColumnGuide(
+                OPTIONAL,
+                "Mã nhóm vật liệu, số nguyên 1–10 (xem sheet «Mã nhóm vật liệu»). Để trống = 6 (mác mới) "
+                "hoặc giữ nguyên (mác đã có).",
+                "6",
+            ),
+            ColumnGuide(OPTIONAL, "Tên nhóm vật liệu — chỉ để đọc, hệ thống tự điền theo Mã nhóm, không cần nhập.", ""),
+            ColumnGuide(
+                OPTIONAL,
+                "Phân nhóm theo NCCN. Để trống = «Mác nội bộ VICO» (mác mới) hoặc giữ nguyên (mác đã có).",
+                "Thép hợp kim thấp",
+            ),
+            ColumnGuide(
+                OPTIONAL,
+                "Thành phần hóa học dạng chữ: Nguyên tố: min-max, cách nhau bằng dấu chấm phẩy (dùng ≤ / ≥ cho "
+                "giới hạn 1 phía). Chỉ dùng khi KHÔNG khai báo ở sheet «Chi tiết Hóa học».",
+                "C: 0.38-0.45; Si: ≤0.6; Mn: 0.6-0.9; Cr: 0.9-1.2; Mo: 0.15-0.3",
+            ),
+            ColumnGuide(
+                OPTIONAL,
+                "Cơ tính dạng chữ. Chỉ dùng khi KHÔNG khai báo ở sheet «Chi tiết Cơ tính».",
+                "Rm ≥ 700 MPa; Độ cứng: 210-250 HB",
+            ),
+            ColumnGuide(OPTIONAL, "Chế độ nhiệt luyện.", "Tôi 860°C + Ram 600°C"),
+            ColumnGuide(OPTIONAL, "Dạng phôi / khuôn đúc.", "Đúc khuôn cát LFC"),
+            ColumnGuide(OPTIONAL, "Ứng dụng điển hình.", "Bánh răng, trục chịu tải"),
+            ColumnGuide(OPTIONAL, "Ghi chú nấu luyện & đúc.", "Nhiệt độ rót 1560-1590°C"),
+            ColumnGuide(OPTIONAL, "Số mã SP đang dùng mác này — chỉ để đọc, hệ thống tự tính, không cần nhập.", ""),
+        ],
+        text_columns=(2,),
+    )
+    chem_spec = DataSheetSpec(
+        title=_MAT_CHEM_SHEET,
+        headers=_MAT_CHEM_HEADERS,
+        widths=_MAT_CHEM_WIDTHS,
+        columns=[
+            vk_col,
+            detail_name_col,
+            ColumnGuide(REQUIRED, "Ký hiệu nguyên tố hóa học.", "Cr"),
+            ColumnGuide(OPTIONAL, "Giới hạn dưới theo tiêu chuẩn (%). Số, dấu phẩy hoặc chấm đều được.", "0.9"),
+            ColumnGuide(OPTIONAL, "Giới hạn trên theo tiêu chuẩn (%).", "1.2"),
+            ColumnGuide(OPTIONAL, "Giá trị xấp xỉ (%) khi tiêu chuẩn chỉ ghi 1 giá trị.", ""),
+            ColumnGuide(OPTIONAL, "Giới hạn dưới nội bộ khi nấu luyện (%), thường hẹp hơn tiêu chuẩn.", "0.95"),
+            ColumnGuide(OPTIONAL, "Giới hạn trên nội bộ khi nấu luyện (%).", "1.15"),
+            ColumnGuide(OPTIONAL, "Ghi chú cho nguyên tố.", ""),
+        ],
+        note="Không bắt buộc. Khai báo chi tiết từng nguyên tố; nếu có thì hệ thống dùng sheet này thay cho cột "
+        "«Thành Phần Hóa Học» ở sheet chính.",
+    )
+    mech_spec = DataSheetSpec(
+        title=_MAT_MECH_SHEET,
+        headers=_MAT_MECH_HEADERS,
+        widths=_MAT_MECH_WIDTHS,
+        columns=[
+            vk_col,
+            detail_name_col,
+            ColumnGuide(OPTIONAL, "Quy cách / kích thước mẫu thử.", "Mẫu đúc kèm ≤ 100 mm"),
+            ColumnGuide(OPTIONAL, "Giới hạn chảy Re tối thiểu (MPa).", "500"),
+            ColumnGuide(OPTIONAL, "Giới hạn chảy Re tối đa (MPa).", ""),
+            ColumnGuide(OPTIONAL, "Giới hạn bền kéo Rm tối thiểu (MPa).", "700"),
+            ColumnGuide(OPTIONAL, "Giới hạn bền kéo Rm tối đa (MPa).", "850"),
+            ColumnGuide(OPTIONAL, "Độ giãn dài A tối thiểu (%).", "12"),
+            ColumnGuide(OPTIONAL, "Năng lượng va đập KV tối thiểu (J).", "27"),
+            ColumnGuide(OPTIONAL, "Độ cứng (ghi kèm đơn vị).", "210-250 HB"),
+        ],
+        note="Không bắt buộc. Khai báo chi tiết cơ tính; nếu có thì hệ thống dùng sheet này thay cho cột "
+        "«Cơ Tính» ở sheet chính.",
+    )
+    content = build_template_workbook(
+        title="Danh mục Mác vật liệu nội bộ VICO",
+        notes=[
+            "Chỉ nạp/cập nhật được Mác NỘI BỘ VICO. Mác theo tiêu chuẩn quốc tế là dữ liệu tham chiếu, không nhập qua Excel.",
+            "Điền mỗi mác 1 dòng ở sheet «Danh mục Mác vật liệu» từ DÒNG 2. Không đổi tên sheet, không đổi tên/thứ tự cột ở dòng 1.",
+            "Hai sheet «Chi tiết Hóa học» và «Chi tiết Cơ tính» là tùy chọn — dùng khi cần khai báo chi tiết từng "
+            "nguyên tố / chỉ tiêu; nếu không thì ghi gọn dạng chữ ở sheet chính.",
+            "Danh mục này được nạp THẲNG vào hệ thống, không có bước xem trước — hãy kiểm tra kỹ rồi mới nạp. "
+            "Chỉ nhận file .xlsx.",
+        ],
+        sheets=[main_spec, chem_spec, mech_spec],
+        reference_sheets=[
+            (
+                "Mã nhóm vật liệu",
+                ["Mã nhóm", "Tên nhóm vật liệu"],
+                [[g["grp_code"], g["grp_desc_vi"]] for g in meta.get("steel_groups", [])],
+                [12, 46],
+            )
+        ],
+    )
+    return xlsx_response(content, "Mau_Import_Mac_Vat_Lieu_VICO.xlsx")
 
 
 @router.post("/import-excel")
@@ -347,7 +488,7 @@ async def import_materials_excel(
     except Exception as exc:
         raise HTTPException(status_code=400, detail="Không đọc được tệp Excel (.xlsx).") from exc
 
-    ws_main = wb["Danh mục Mác vật liệu"] if "Danh mục Mác vật liệu" in wb.sheetnames else wb.active
+    ws_main = wb[_MAT_MAIN_SHEET] if _MAT_MAIN_SHEET in wb.sheetnames else wb.active
     main_all = list(ws_main.iter_rows(values_only=True))
     if len(main_all) < 2:
         raise HTTPException(status_code=400, detail="Tệp Excel chưa có dòng dữ liệu.")
@@ -368,8 +509,8 @@ async def import_materials_excel(
 
     # Đọc tùy chọn sheet Chi tiết Hóa học và Chi tiết Cơ tính nếu có
     chem_by_mat_upper: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    if "Chi tiết Hóa học" in wb.sheetnames:
-        c_rows = list(wb["Chi tiết Hóa học"].iter_rows(values_only=True))
+    if _MAT_CHEM_SHEET in wb.sheetnames:
+        c_rows = list(wb[_MAT_CHEM_SHEET].iter_rows(values_only=True))
         if len(c_rows) >= 2:
             ch_hdr = [strip_vietnamese_accents(str(h or "")).lower().strip() for h in c_rows[0]]
             idx_m = _find_col(ch_hdr, "ten mac", "mac vat lieu", default=1)
@@ -397,8 +538,8 @@ async def import_materials_excel(
                     )
 
     mech_by_mat_upper: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    if "Chi tiết Cơ tính" in wb.sheetnames:
-        m_rows = list(wb["Chi tiết Cơ tính"].iter_rows(values_only=True))
+    if _MAT_MECH_SHEET in wb.sheetnames:
+        m_rows = list(wb[_MAT_MECH_SHEET].iter_rows(values_only=True))
         if len(m_rows) >= 2:
             mh_hdr = [strip_vietnamese_accents(str(h or "")).lower().strip() for h in m_rows[0]]
             idx_m = _find_col(mh_hdr, "ten mac", "mac vat lieu", default=1)

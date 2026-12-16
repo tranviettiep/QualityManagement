@@ -64,18 +64,23 @@ def test_materials_meta_search_detail_and_qms_link(client_and_sandbox):
 
 def test_spectrometer_matcher(client_and_sandbox):
     client, _ = client_and_sandbox
-    headers = login_headers(client, "duc1@vico.vn")
+    # Đối sánh quang phổ cần quyền catalog.view (PHAN_XUONG không có sau 0022_permission_hardening)
+    headers = login_headers(client, "kscl@vico.vn")
+    payload = {
+        "elements": {"C": 0.22, "Si": 0.45, "Mn": 0.78, "P": 0.02, "S": 0.015},
+        "tolerance_pct": 15.0,
+        "grp_code": 6,
+        "limit": 20,
+    }
 
-    resp = client.post(
+    denied = client.post(
         "/api/materials/spectrometer-match",
-        json={
-            "elements": {"C": 0.22, "Si": 0.45, "Mn": 0.78, "P": 0.02, "S": 0.015},
-            "tolerance_pct": 15.0,
-            "grp_code": 6,
-            "limit": 20,
-        },
-        headers=headers,
+        json=payload,
+        headers=login_headers(client, "duc1@vico.vn"),
     )
+    assert denied.status_code == 403
+
+    resp = client.post("/api/materials/spectrometer-match", json=payload, headers=headers)
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["total_evaluated"] > 100

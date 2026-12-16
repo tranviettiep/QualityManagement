@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
+import pytest
 
 from app.services import lfc_ops_service, thingsboard_service, vacuum_service
 from tests.conftest import login_headers
@@ -138,8 +140,11 @@ def test_vacuum_ingest_auth_and_idempotency(client_and_sandbox) -> None:
 def test_import_real_kh_duc_excel_and_classify(client_and_sandbox) -> None:
     client, _ = client_and_sandbox
     duc1_hdr = login_headers(client, "duc1@vico.vn")
-    xlsx_path = Path(r"F:\Projects\AnalogRecoder\KH Duc.xlsx")
-    assert xlsx_path.exists(), f"Missing sample file: {xlsx_path}"
+    # File KH Duc.xlsx thật nằm ngoài repo: chỉ đường dẫn qua biến môi trường KH_DUC_XLSX nếu ở máy khác.
+    # Bố cục form đã được kiểm tra độc lập bằng file mẫu trong tests/test_import_templates.py.
+    xlsx_path = Path(os.getenv("KH_DUC_XLSX", r"F:\Projects\AnalogRecoder\KH Duc.xlsx"))
+    if not xlsx_path.exists():
+        pytest.skip(f"Không có file KH Duc.xlsx thật để kiểm thử: {xlsx_path}")
 
     with xlsx_path.open("rb") as f:
         resp = client.post(

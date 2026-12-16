@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 import urllib.parse
 
@@ -24,6 +25,8 @@ from app.services.drive_adapter import (
     DriveAdapter,
     RAG_FORBIDDEN_SUBFOLDERS,
     get_drive_adapter,
+    photo_count_cache_get,
+    photo_count_cache_put,
 )
 from app.services.kb_service import (
     find_similar_products_with_knowledge,
@@ -41,6 +44,50 @@ ALLOWED_KB_SOURCE_TYPES: tuple[str, ...] = (
     "HISTORICAL_SUMMARY",
     "EXCEL_MONTHLY_SUMMARY",
 )
+
+
+DRIVE_COUNT_MAX_WORKERS = 8
+
+
+def count_drive_photos_for_folders(
+    adapter: DriveAdapter, folder_refs: list[str]
+) -> dict[str, int]:
+    """
+    Đếm ảnh lỗi trên Drive cho nhiều folder sản phẩm.
+    Google Drive: gọi SONG SONG (mỗi luồng 1 kết nối riêng) + nhớ tạm 5 phút — trước đây gọi lần lượt
+    ~77 lượt x 0,3 s ≈ 24 s mỗi lần mở trang Danh mục / Hồ sơ KT SP.
+    Folder lỗi / không truy cập được tính 0 ảnh (và cũng được nhớ tạm để không gọi lại liên tục).
+    """
+    unique_refs = list(dict.fromkeys(r for r in folder_refs if r))
+    use_cache = adapter.backend_name == "google_drive"
+    counts: dict[str, int] = {}
+    pending: list[str] = []
+    for ref in unique_refs:
+        cached = photo_count_cache_get(ref) if use_cache else None
+        if cached is None:
+            pending.append(ref)
+        else:
+            counts[ref] = cached
+
+    def _count_one(ref: str) -> tuple[str, int]:
+        worker = adapter.for_worker_thread()
+        try:
+            return ref, len(worker.list_defect_photos_in_drive(ref))
+        except Exception:
+            return ref, 0
+
+    if not pending:
+        return counts
+    if use_cache and len(pending) > 1:
+        with ThreadPoolExecutor(max_workers=min(DRIVE_COUNT_MAX_WORKERS, len(pending))) as pool:
+            results = list(pool.map(_count_one, pending))
+    else:
+        results = [_count_one(ref) for ref in pending]
+    for ref, n in results:
+        counts[ref] = n
+        if use_cache:
+            photo_count_cache_put(ref, n)
+    return counts
 
 
 def list_active_product_chat_summaries(
@@ -70,6 +117,9 @@ def list_active_product_chat_summaries(
     )
 
     all_kaizens = list(db.scalars(select(KaizenProject)).all())
+    photo_counts = count_drive_photos_for_folders(
+        adapter, [p.drive_folder_ref for p in products if p.drive_folder_ref]
+    )
     out: list[dict[str, Any]] = []
     for p in products:
         eval_lines = list(
@@ -133,14 +183,7 @@ def list_active_product_chat_summaries(
             if not l.is_100_pass
         )
 
-        drive_photo_count = 0
-        if p.drive_folder_ref:
-            try:
-                drive_photo_count = len(
-                    adapter.list_defect_photos_in_drive(p.drive_folder_ref)
-                )
-            except Exception:
-                drive_photo_count = 0
+        drive_photo_count = photo_counts.get(p.drive_folder_ref or "", 0)
 
         out.append(
             {

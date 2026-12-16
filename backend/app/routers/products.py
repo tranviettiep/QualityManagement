@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, Up
 import openpyxl
 from openpyxl.styles import Font, PatternFill
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.database import get_db
@@ -45,9 +46,34 @@ from app.services.code_generator import (
     resolve_effective_group_code,
     strip_vietnamese_accents,
 )
+from app.services.db_locks import LOCK_PRODUCT_CODE, lock_code_sequence
 from app.services.drive_adapter import DriveAdapter, get_drive_adapter
+from app.services.import_templates import (
+    CONDITIONAL,
+    OPTIONAL,
+    ColumnGuide,
+    DataSheetSpec,
+    build_template_workbook,
+    xlsx_response,
+)
 
 router = APIRouter(prefix="/api/products", tags=["products"])
+
+# Bố cục cột Excel Sản phẩm — dùng chung cho Export và File mẫu Import (một nguồn duy nhất)
+_PRODUCT_SHEET_TITLE = "Danh mục Sản phẩm"
+_PRODUCT_HEADERS = [
+    "Mã SP (Để trống = Tự sinh)",
+    "Mã Khách hàng *",
+    "Tên Khách hàng",
+    "Mã Nhóm SP *",
+    "Họ Sản phẩm",
+    "Tên Sản phẩm *",
+    "Mác thép *",
+    "Đơn trọng (kg)",
+    "Đường dẫn Folder Google Drive *",
+    "Trạng thái SX",
+]
+_PRODUCT_WIDTHS = [24, 16, 28, 15, 24, 32, 18, 16, 48, 16]
 
 
 def _load_product_full(db: Session, product_id: int) -> Product:
@@ -115,6 +141,34 @@ def _resolve_group_and_sequences(
             resolved_aa = part_seq
 
     return effective_group, resolved_zz, resolved_aa
+
+
+def _normalize_product_name(name: str) -> str:
+    return " ".join((name or "").split()).casefold()
+
+
+def _ensure_no_duplicate_product_name(
+    db: Session, *, customer: Customer, name: str, exclude_product_id: int | None = None
+) -> None:
+    """Chặn tạo 2 sản phẩm ĐÃ DUYỆT cùng khách hàng, cùng tên (không phân biệt hoa/thường, khoảng trắng)."""
+    target = _normalize_product_name(name)
+    if not target:
+        return
+    same_customer = db.scalars(
+        select(Product).where(
+            Product.customer_id == customer.id,
+            Product.approval_status == "APPROVED",
+        )
+    ).all()
+    for existing in same_customer:
+        if existing.id != exclude_product_id and _normalize_product_name(existing.name) == target:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Khách hàng '{customer.code}' đã có sản phẩm '{existing.name}' "
+                    f"(mã {existing.code}). Không tạo trùng — hãy kiểm tra lại danh mục."
+                ),
+            )
 
 
 def _resolve_default_family_id(
@@ -262,10 +316,19 @@ def create_product(
     db: Annotated[Session, Depends(get_db)],
     drive_adapter: Annotated[DriveAdapter, Depends(get_drive_adapter)],
 ) -> Product:
+    if is_confidential_name(payload.existing_drive_folder_ref or ""):
+        raise HTTPException(status_code=400, detail="Không được phép gắn thư mục Hợp đồng / Báo giá bảo mật.")
+
+    # Xếp hàng mọi yêu cầu sinh Mã SP (khóa tự nhả khi commit/rollback): bấm nút liên tục hay
+    # 2 người tạo cùng lúc sẽ chạy lần lượt -> không còn trùng mã (lỗi 500) và không tạo
+    # thêm cây thư mục Drive rác cho các yêu cầu bị từ chối.
+    lock_code_sequence(db, LOCK_PRODUCT_CODE)
+
     grp = db.get(ProductGroup, payload.product_group_id)
     cust = db.get(Customer, payload.customer_id)
     if grp is None or cust is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy Nhóm SP hoặc Khách hàng.")
+    _ensure_no_duplicate_product_name(db, customer=cust, name=payload.name)
 
     eff_group, zz, aa = _resolve_group_and_sequences(
         db,
@@ -301,26 +364,16 @@ def create_product(
             detail=f"Mã sản phẩm '{p_code}' đã tồn tại trong danh mục chuẩn.",
         )
 
-    if is_confidential_name(payload.existing_drive_folder_ref or ""):
-        raise HTTPException(status_code=400, detail="Không được phép gắn thư mục Hợp đồng / Báo giá bảo mật.")
     folder_ref = payload.existing_drive_folder_ref
     subfolders_json = None
     manual_raw = (payload.manual_drive_folder_url or "").strip()
     if manual_raw:
+        # Chỉ đọc kiểm tra link (không tạo gì trên Drive) nên làm trước khi lưu
         try:
             resolved = drive_adapter.resolve_manual_folder_ref(manual_raw)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         folder_ref = resolved["folder_ref"]
-        subfolders_json = None
-    elif payload.create_drive_folders:
-        tree = drive_adapter.ensure_product_folder_tree(
-            customer_folder_name=cust.drive_folder_name or f"{cust.code} - {cust.name}",
-            product_folder_name=f"{p_code} - {payload.name.strip()}",
-            existing_folder_ref=payload.existing_drive_folder_ref,
-        )
-        folder_ref = tree.folder_ref
-        subfolders_json = tree.subfolders
 
     resolved_fam_id = _resolve_default_family_id(
         db,
@@ -364,7 +417,24 @@ def create_product(
         created_by=actor.email,
     )
     db.add(prod)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Mã sản phẩm '{p_code}' vừa được tạo bởi thao tác khác. Vui lòng tải lại danh mục.",
+        ) from exc
+
+    # Chỉ tạo cây thư mục Drive SAU KHI đã giữ chỗ được mã SP -> yêu cầu trùng không để lại folder rác
+    if payload.create_drive_folders:
+        tree = drive_adapter.ensure_product_folder_tree(
+            customer_folder_name=cust.drive_folder_name or f"{cust.code} - {cust.name}",
+            product_folder_name=f"{p_code} - {payload.name.strip()}",
+            existing_folder_ref=folder_ref,
+        )
+        prod.drive_folder_ref = tree.folder_ref
+        prod.drive_subfolders_json = tree.subfolders
 
     db.add(
         ProductTechVersion(
@@ -714,6 +784,8 @@ def approve_proposed_product(
     db: Annotated[Session, Depends(get_db)],
     drive_adapter: Annotated[DriveAdapter, Depends(get_drive_adapter)],
 ) -> Product:
+    # Khóa trước khi đọc đề xuất: bấm "Duyệt" 2 lần thì lần sau thấy đề xuất đã được duyệt
+    lock_code_sequence(db, LOCK_PRODUCT_CODE)
     prod = db.get(Product, product_id)
     if prod is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy đề xuất sản phẩm.")
@@ -726,6 +798,12 @@ def approve_proposed_product(
     cust = db.get(Customer, payload.customer_id)
     if grp is None or cust is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy Nhóm SP hoặc Khách hàng.")
+    _ensure_no_duplicate_product_name(
+        db,
+        customer=cust,
+        name=(payload.name or "").strip() or prod.name,
+        exclude_product_id=prod.id,
+    )
 
     eff_group, zz, aa = _resolve_group_and_sequences(
         db,
@@ -847,20 +925,9 @@ def export_products_excel(
 
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.title = "Danh mục Sản phẩm"
+    ws.title = _PRODUCT_SHEET_TITLE
 
-    headers = [
-        "Mã SP (Để trống = Tự sinh)",
-        "Mã Khách hàng *",
-        "Tên Khách hàng",
-        "Mã Nhóm SP *",
-        "Họ Sản phẩm",
-        "Tên Sản phẩm *",
-        "Mác thép *",
-        "Đơn trọng (kg)",
-        "Đường dẫn Folder Google Drive *",
-        "Trạng thái SX",
-    ]
+    headers = _PRODUCT_HEADERS
     ws.append(headers)
     header_fill = PatternFill(start_color="EEF2FF", end_color="EEF2FF", fill_type="solid")
     header_font = Font(bold=True)
@@ -885,8 +952,7 @@ def export_products_excel(
             ]
         )
 
-    widths = [24, 16, 28, 15, 24, 32, 18, 16, 48, 16]
-    for idx, w in enumerate(widths, start=1):
+    for idx, w in enumerate(_PRODUCT_WIDTHS, start=1):
         ws.column_dimensions[openpyxl.utils.get_column_letter(idx)].width = w
 
     # Sheet 2: Tra cứu nhanh Mã Khách hàng, Nhóm SP & Họ SP hợp lệ khi nhập Excel
@@ -946,6 +1012,118 @@ def export_products_excel(
     )
 
 
+@router.get("/template.xlsx")
+def download_products_template(
+    _: Annotated[User, Depends(require_permission("catalog.manage"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> Response:
+    custs = list(db.scalars(select(Customer).order_by(Customer.code)).all())
+    grps = list(db.scalars(select(ProductGroup).order_by(ProductGroup.code)).all())
+    fams = list(
+        db.scalars(
+            select(ProductFamily).order_by(ProductFamily.sequence_order, ProductFamily.id)
+        ).all()
+    )
+    spec = DataSheetSpec(
+        title=_PRODUCT_SHEET_TITLE,
+        headers=_PRODUCT_HEADERS,
+        widths=_PRODUCT_WIDTHS,
+        columns=[
+            ColumnGuide(
+                OPTIONAL,
+                "Để TRỐNG khi thêm sản phẩm mới → hệ thống tự sinh mã chuẩn theo Nhóm SP + Khách hàng. "
+                "Điền mã đã có (VD IS.WW01) → cập nhật sản phẩm đó thay vì tạo mới. "
+                "Chỉ điền mã chưa có khi bạn chắc chắn muốn tạo sản phẩm với đúng mã đó.",
+                "(để trống)",
+            ),
+            ColumnGuide(
+                CONDITIONAL,
+                "Mã khách hàng đã có trong danh mục (xem sheet «Mã Khách hàng»). Bắt buộc khi THÊM MỚI sản phẩm "
+                "(nếu để trống, hệ thống thử tìm theo Tên Khách hàng ở cột kế bên).",
+                "WW",
+            ),
+            ColumnGuide(
+                OPTIONAL,
+                "Tên khách hàng — chỉ dùng để tìm khách khi Mã Khách hàng không khớp; không dùng để đổi tên khách.",
+                "Win-Win",
+            ),
+            ColumnGuide(
+                CONDITIONAL,
+                "Mã nhóm sản phẩm đã có (xem sheet «Mã Nhóm SP»). Bắt buộc khi THÊM MỚI sản phẩm.",
+                "IS",
+            ),
+            ColumnGuide(
+                OPTIONAL,
+                "Mã hoặc tên Họ sản phẩm đã có (xem sheet «Mã Họ SP»). Để trống = hệ thống tự chọn họ mặc định "
+                "theo khách hàng / nhóm.",
+                "TAM_LOT",
+            ),
+            ColumnGuide(
+                CONDITIONAL,
+                "Tên sản phẩm. Bắt buộc khi THÊM MỚI; khi cập nhật sản phẩm đã có, để trống = giữ nguyên tên cũ.",
+                "ISHIZUE 500-900",
+            ),
+            ColumnGuide(
+                CONDITIONAL,
+                "Mác thép đúc của sản phẩm. Bắt buộc khi THÊM MỚI; khi cập nhật, để trống = giữ nguyên.",
+                "SCW480",
+            ),
+            ColumnGuide(
+                OPTIONAL,
+                "Đơn trọng 1 sản phẩm, đơn vị kg (số, dùng được cả dấu phẩy 52,5 hoặc dấu chấm 52.5). "
+                "LƯU Ý: khi cập nhật sản phẩm đã có, để trống ô này sẽ XÓA đơn trọng hiện tại.",
+                "68.25",
+            ),
+            ColumnGuide(
+                CONDITIONAL,
+                "Đường dẫn (URL) thư mục Google Drive hồ sơ kỹ thuật của sản phẩm, mở thư mục rồi copy từ thanh "
+                "địa chỉ. Bắt buộc khi THÊM MỚI; khi cập nhật, để trống = giữ nguyên. "
+                "Không được gắn thư mục Hợp đồng / Báo giá bảo mật.",
+                "https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOp",
+            ),
+            ColumnGuide(
+                OPTIONAL,
+                "Đang SX hoặc Tạm ngưng. Thêm mới để trống = Đang SX; khi cập nhật để trống = giữ nguyên.",
+                "Đang SX",
+            ),
+        ],
+        dropdowns={9: ["Đang SX", "Tạm ngưng"]},
+    )
+    content = build_template_workbook(
+        title=_PRODUCT_SHEET_TITLE,
+        notes=[
+            "Điền dữ liệu từ DÒNG 2 của sheet đầu tiên. Không đổi tên, không xóa, không đổi thứ tự các cột ở dòng 1.",
+            "Danh mục này được nạp THẲNG vào hệ thống, không có bước xem trước — hãy kiểm tra kỹ rồi mới nạp.",
+            "Mã khách hàng, mã nhóm SP, họ SP phải ĐÃ CÓ trong hệ thống — tra ở các sheet «Mã Khách hàng», "
+            "«Mã Nhóm SP», «Mã Họ SP» (lấy từ dữ liệu thật). Nếu thiếu, hãy tạo ở danh mục tương ứng trước.",
+            "Chỉ cần 1 dòng sai thì cả file không được nạp; hệ thống báo rõ số dòng lỗi để bạn sửa rồi nạp lại.",
+            "Cột có dấu * là bắt buộc khi THÊM MỚI sản phẩm. Chỉ nhận file .xlsx.",
+        ],
+        sheets=[spec],
+        reference_sheets=[
+            (
+                "Mã Khách hàng",
+                ["Mã Khách hàng", "Tên Khách hàng"],
+                [[c.code, c.name] for c in custs],
+                [16, 36],
+            ),
+            (
+                "Mã Nhóm SP",
+                ["Mã Nhóm SP", "Tên Nhóm SP"],
+                [[g.code, g.name] for g in grps],
+                [14, 36],
+            ),
+            (
+                "Mã Họ SP",
+                ["Mã Họ SP", "Tên Họ sản phẩm"],
+                [[f.code, f.name] for f in fams],
+                [26, 34],
+            ),
+        ],
+    )
+    return xlsx_response(content, "Mau_Import_San_Pham_VICO.xlsx")
+
+
 @router.post("/import-excel")
 async def import_products_excel(
     file: Annotated[UploadFile, File(...)],
@@ -956,6 +1134,8 @@ async def import_products_excel(
     raw_bytes = await file.read()
     if not raw_bytes:
         raise HTTPException(status_code=400, detail="Tệp Excel trống.")
+    # Import tự sinh Mã SP -> dùng chung hàng đợi với Tạo mới / Duyệt đề xuất
+    lock_code_sequence(db, LOCK_PRODUCT_CODE)
 
     try:
         wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), data_only=True)

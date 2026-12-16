@@ -10,6 +10,7 @@ import {
   Columns3,
   Download,
   ExternalLink,
+  FileSpreadsheet,
   FolderGit2,
   FolderSearch,
   Layers,
@@ -47,6 +48,7 @@ import {
   WorkshopUnitItem,
 } from '../types';
 import { useEscapeKey } from '../hooks/useEscapeKey';
+import { downloadAuthedFile } from '../utils/download';
 import { ExcelHistoricalImporterPanel } from './ExcelHistoricalImporterPanel';
 import { MaterialCatalogPanel } from './MaterialCatalogPanel';
 import { ProductDossierView } from './ProductDossierView';
@@ -134,6 +136,21 @@ const CatalogExcelBar: React.FC<CatalogExcelBarProps> = ({
     }
   };
 
+  // File mẫu Import: cùng cột với Export, chưa có dữ liệu, kèm sheet "Hướng dẫn"
+  const handleDownloadTemplate = async () => {
+    setBusy(true);
+    try {
+      await downloadAuthedFile(
+        importPath.replace(/import-excel$/, 'template.xlsx'),
+        `Mau_Import_${filenamePrefix.replace(/^Danh_Muc_/, '')}.xlsx`,
+      );
+    } catch (err) {
+      toast.error((err as Error).message || 'Không thể tải file mẫu.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleImport = async (file: File | null) => {
     if (!file) return;
     setBusy(true);
@@ -166,6 +183,16 @@ const CatalogExcelBar: React.FC<CatalogExcelBarProps> = ({
             className="hidden"
             onChange={(e) => handleImport(e.target.files?.[0] || null)}
           />
+          <button
+            type="button"
+            disabled={busy}
+            onClick={handleDownloadTemplate}
+            title={`Tải file Excel mẫu để điền ${catalogLabel} rồi Import`}
+            className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-700 font-semibold transition"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+            Tải file mẫu
+          </button>
           <button
             type="button"
             disabled={busy}
@@ -257,6 +284,8 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
 
   const [products, setProducts] = useState<ProductItem[]>([]);
   const [dossierSummaries, setDossierSummaries] = useState<ProductChatSummaryItem[]>([]);
+  const [loadingDossierSummaries, setLoadingDossierSummaries] = useState(false);
+  const [creatingProduct, runCreateProduct] = useBusyAction();
   const [customers, setCustomers] = useState<CustomerItem[]>([]);
   const [families, setFamilies] = useState<ProductFamilyItem[]>([]);
   const [groups, setGroups] = useState<ProductGroupItem[]>([]);
@@ -430,10 +459,25 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
   const [editDefDesc, setEditDefDesc] = useState('');
   const [editDefCompound, setEditDefCompound] = useState(false);
 
+  // Số liệu Hồ sơ KT SP (đếm ảnh trên Google Drive) chậm hơn hẳn các danh mục khác:
+  // tải riêng ở nền để danh sách hiện ngay, không bắt cả trang đứng chờ Drive.
+  const loadDossierSummaries = async () => {
+    if (!canViewDossier) return;
+    setLoadingDossierSummaries(true);
+    try {
+      setDossierSummaries(await apiFetch<ProductChatSummaryItem[]>('/api/ai-chat/products'));
+    } catch {
+      // Giữ số liệu cũ nếu Drive tạm lỗi
+    } finally {
+      setLoadingDossierSummaries(false);
+    }
+  };
+
   const loadAll = async () => {
     setRefreshing(true);
+    void loadDossierSummaries();
     try {
-      const [p, c, pf, g, f, w, s, dt, summaries, matMeta] = await Promise.all([
+      const [p, c, pf, g, f, w, s, dt, matMeta] = await Promise.all([
         apiFetch<ProductItem[]>('/api/products'),
         apiFetch<CustomerItem[]>('/api/catalog/customers'),
         apiFetch<ProductFamilyItem[]>('/api/catalog/product-families'),
@@ -442,9 +486,6 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
         apiFetch<WorkshopUnitItem[]>('/api/catalog/workshops'),
         apiFetch<ShiftItem[]>('/api/catalog/shifts'),
         apiFetch<DefectTypeItem[]>('/api/catalog/defect-types'),
-        canViewDossier
-          ? apiFetch<ProductChatSummaryItem[]>('/api/ai-chat/products').catch(() => [])
-          : Promise.resolve([]),
         apiFetch<MaterialMetaResponse>('/api/materials/meta').catch(() => null),
       ]);
       setProducts(p);
@@ -455,7 +496,6 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
       setWorkshops(w);
       setShifts(s);
       setDefectTypes(dt);
-      setDossierSummaries(summaries);
       if (matMeta) setMaterialMeta(matMeta);
       if (!custId && c.length > 0) setCustId(c[0].id);
       if (!grpId && g.length > 0) {
@@ -545,6 +585,18 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
     }
   };
 
+  const handleProductDownloadTemplate = async () => {
+    setProdToolsBusy(true);
+    try {
+      await downloadAuthedFile('/api/products/template.xlsx', 'Mau_Import_San_Pham_VICO.xlsx');
+      setShowProdColMenu(false);
+    } catch (err) {
+      toast.error((err as Error).message || 'Không thể tải file mẫu.');
+    } finally {
+      setProdToolsBusy(false);
+    }
+  };
+
   const handleProductImportExcel = async (file: File | null) => {
     if (!file) return;
     setProdToolsBusy(true);
@@ -580,13 +632,14 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
     setEditActive(prod.is_active_production);
   };
 
-  const handleCreateProduct = async (e: React.FormEvent) => {
+  const handleCreateProduct = (e: React.FormEvent) => {
     e.preventDefault();
+    // Khóa nút trong lúc máy chủ sinh mã & tạo cây thư mục Drive (vài giây): bấm tiếp bị bỏ qua
+    void runCreateProduct(createProduct);
+  };
+
+  const createProduct = async () => {
     const trimmedManualDrive = manualDriveUrl.trim();
-    if (!trimmedManualDrive) {
-      toast.warning('Vui lòng nhập đường dẫn Folder Sản phẩm trên Google Drive.');
-      return;
-    }
     try {
       const created = await apiFetch<ProductItem>('/api/products', {
         method: 'POST',
@@ -597,12 +650,14 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
           product_family_id: prodFamId || null,
           steel_grade: steelGrade,
           weight_per_piece_kg: unitWeight.trim() ? Number(unitWeight) : null,
-          manual_drive_folder_url: trimmedManualDrive,
-          create_drive_folders: false,
+          manual_drive_folder_url: trimmedManualDrive || null,
+          create_drive_folders: true,
         }),
       });
       notifySuccess(
-        `Đã tạo Mã SP chuẩn "${created.code}" & gắn đường dẫn Folder Sản phẩm trên Google Drive!`,
+        trimmedManualDrive
+          ? `Đã tạo Mã SP chuẩn "${created.code}" & tạo đủ 4 thư mục con trong folder Drive đã gắn!`
+          : `Đã tạo Mã SP chuẩn "${created.code}" & tự động tạo cây thư mục chuẩn trên Google Drive!`,
       );
       setProdName('');
       setUnitWeight('');
@@ -618,10 +673,6 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
     e.preventDefault();
     if (!editingProd) return;
     const trimmedDrive = editDriveUrl.trim();
-    if (!trimmedDrive) {
-      toast.warning('Vui lòng nhập đường dẫn Folder Sản phẩm trên Google Drive.');
-      return;
-    }
     setSavingEdit(true);
     try {
       const updated = await apiFetch<ProductItem>(`/api/products/${editingProd.id}`, {
@@ -1859,13 +1910,12 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                   <div className="bg-indigo-50/50 border border-indigo-200/80 rounded-lg p-3 space-y-1.5">
                     <label className="font-semibold text-slate-800 flex items-center gap-1.5">
                       <Link2 className="w-3.5 h-3.5 text-[#4F46E5]" />
-                      Đường dẫn Folder Sản phẩm trên Google Drive *
+                      Đường dẫn Folder Sản phẩm trên Google Drive (tùy chọn)
                     </label>
                     <input
-                      required
                       value={manualDriveUrl}
                       onChange={(e) => setManualDriveUrl(e.target.value)}
-                      placeholder="Bắt buộc: Dán link https://drive.google.com/drive/folders/... của sản phẩm trên Google Drive"
+                      placeholder="Để trống để tự tạo cây 4 thư mục chuẩn trên Drive, hoặc dán link https://drive.google.com/drive/folders/..."
                       className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono text-xs"
                     />
                     <div className="text-[11px] text-slate-500">
@@ -1884,9 +1934,14 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                     </button>
                     <button
                       type="submit"
-                      className="min-h-[44px] md:min-h-0 bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold px-4 py-1.5 rounded-lg"
+                      disabled={creatingProduct}
+                      aria-busy={creatingProduct}
+                      className="min-h-[44px] md:min-h-0 bg-[#4F46E5] hover:bg-[#4338CA] disabled:opacity-70 disabled:cursor-wait text-white font-semibold px-4 py-1.5 rounded-lg inline-flex items-center gap-1.5"
                     >
-                      Tạo Mã SP &amp; Gắn Folder Drive
+                      {creatingProduct && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                      {creatingProduct
+                        ? 'Đang tạo mã & thư mục Drive… (vài giây)'
+                        : 'Tạo Mã SP & Gắn Folder Drive'}
                     </button>
                   </div>
                 </form>
@@ -2061,6 +2116,17 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                             >
                               Thao tác Excel
                             </div>
+                            {canManage && (
+                              <button
+                                type="button"
+                                disabled={prodToolsBusy}
+                                onClick={handleProductDownloadTemplate}
+                                className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold flex items-center gap-2"
+                              >
+                                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                                <span>Tải file mẫu nhập</span>
+                              </button>
+                            )}
                             {canManage && (
                               <button
                                 type="button"
@@ -2442,7 +2508,9 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                                       {sum.casting_group_count} đúc · {sum.drive_photo_count} ảnh
                                     </span>
                                   ) : (
-                                    <span className="text-slate-400">—</span>
+                                    <span className="text-slate-400">
+                                      {loadingDossierSummaries ? 'Đang đếm…' : '—'}
+                                    </span>
                                   )}
                                 </td>
                               )}
@@ -2661,13 +2729,12 @@ export const NccnDataHubPage: React.FC<NccnDataHubPageProps> = ({
                   <div className="bg-indigo-50/50 border border-indigo-200 rounded-lg p-3 space-y-1.5">
                     <label className="font-semibold text-slate-800 flex items-center gap-1.5">
                       <Link2 className="w-3.5 h-3.5 text-[#4F46E5]" />
-                      Đường dẫn Folder Sản phẩm trên Google Drive *
+                      Đường dẫn Folder Sản phẩm trên Google Drive (tùy chọn)
                     </label>
                     <input
-                      required
                       value={editDriveUrl}
                       onChange={(e) => setEditDriveUrl(e.target.value)}
-                      placeholder="Bắt buộc: Dán link https://drive.google.com/drive/folders/..."
+                      placeholder="Để trống nếu muốn xóa link cũ để hệ thống tự tạo lại, hoặc dán link https://drive.google.com/drive/folders/..."
                       className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono"
                     />
                   </div>

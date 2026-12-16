@@ -1,6 +1,6 @@
 from datetime import date, datetime
 import io
-from typing import Annotated, Any
+from typing import Annotated, Any, NamedTuple
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 import openpyxl
@@ -58,6 +58,16 @@ from app.services.code_generator import (
     normalize_group_code,
     strip_vietnamese_accents,
     suggest_individual_customer_code,
+)
+from app.services.import_templates import (
+    CONDITIONAL,
+    OPTIONAL,
+    REQUIRED,
+    ColumnGuide,
+    DataSheetSpec,
+    ReferenceSheet,
+    build_template_workbook,
+    xlsx_response,
 )
 from app.services.shift_resolver import build_shift_info_for_date, resolve_shift_for_workshop
 
@@ -166,6 +176,119 @@ def _raise_if_excel_errors(db: Session, errors: list[str]) -> None:
 
 
 # ==============================================================================
+# Bố cục cột Excel của từng danh mục — DÙNG CHUNG cho Export và File mẫu Import
+# (một nguồn duy nhất để file mẫu không bao giờ lệch so với file xuất / bộ đọc import)
+# ==============================================================================
+class _Layout(NamedTuple):
+    sheet_title: str
+    headers: list[str]
+    widths: list[int]
+
+
+_FACTORY_LAYOUT = _Layout(
+    "Danh mục Nhà máy",
+    ["Mã Nhà máy *", "Tên Nhà máy *", "Mô tả tuyến công nghệ"],
+    [18, 34, 54],
+)
+_WORKSHOP_LAYOUT = _Layout(
+    "Danh mục Phân xưởng",
+    [
+        "TT",
+        "Mã Phân xưởng *",
+        "Tên Phân xưởng / Đơn vị *",
+        "Mã Nhà máy *",
+        "Có báo cáo ngày (Có/Không)",
+        "Biểu mẫu áp dụng (BM.KTCN.04.02 / BM.KTCN.04.03)",
+        "Ghi chú tuyến công nghệ",
+    ],
+    [8, 22, 32, 16, 24, 34, 48],
+)
+_SHIFT_LAYOUT = _Layout(
+    "Danh mục Ca làm việc",
+    [
+        "Mã Ca *",
+        "Tên Ca làm việc *",
+        "Mã Phân xưởng (Để trống = Dùng chung)",
+        "Giờ bắt đầu (HH:MM) *",
+        "Giờ kết thúc (HH:MM) *",
+        "Ca qua đêm (Có/Không)",
+    ],
+    [20, 32, 34, 22, 22, 22],
+)
+_CUSTOMER_LAYOUT = _Layout(
+    "Danh mục Khách hàng",
+    [
+        "Mã Khách hàng (Khách lẻ để trống = Tự sinh)",
+        "Tên Khách hàng *",
+        "Phân loại (ENTERPRISE / INDIVIDUAL)",
+        "Tên gọi cũ Excel (cách dấu phẩy)",
+        "Ghi chú",
+    ],
+    [34, 36, 30, 34, 30],
+)
+_PRODUCT_GROUP_LAYOUT = _Layout(
+    "Danh mục Nhóm SP",
+    ["Mã Nhóm SP (1-2 ký tự) *", "Tên Nhóm SP *", "Mã Họ SP mặc định", "Mô tả"],
+    [24, 34, 24, 46],
+)
+_PRODUCT_FAMILY_LAYOUT = _Layout(
+    "Danh mục Họ sản phẩm",
+    ["Mã Họ SP *", "Tên Họ sản phẩm *", "Thứ tự hiển thị", "Mô tả"],
+    [26, 34, 16, 52],
+)
+_DEFECT_TYPE_LAYOUT = _Layout(
+    "Danh mục Loại lỗi chung",
+    [
+        "Mã Loại lỗi *",
+        "Tên Loại lỗi chuẩn *",
+        "Nhóm phân loại",
+        "Tiêu chí gộp (Có/Không)",
+        "Tên gọi cũ Excel (cách dấu phẩy)",
+        "Mô tả",
+    ],
+    [22, 38, 24, 22, 34, 34],
+)
+
+_YES_NO = ["Có", "Không"]
+
+_CATALOG_IMPORT_NOTES = [
+    "Điền dữ liệu từ DÒNG 2 của sheet đầu tiên. Không đổi tên, không xóa, không đổi thứ tự các cột ở dòng 1.",
+    "Danh mục này được nạp THẲNG vào hệ thống, không có bước xem trước — hãy kiểm tra kỹ rồi mới nạp.",
+    "Mã đã có trong hệ thống → hệ thống CẬP NHẬT dòng đó; mã chưa có → THÊM MỚI. Dòng để trống hoàn toàn sẽ bị bỏ qua.",
+    "Chỉ cần 1 dòng sai thì cả file không được nạp; hệ thống báo rõ số dòng lỗi để bạn sửa rồi nạp lại.",
+    "Cột có dấu * là bắt buộc. Chỉ nhận file .xlsx.",
+]
+
+
+def _catalog_template_response(
+    *,
+    filename: str,
+    layout: _Layout,
+    columns: list[ColumnGuide],
+    dropdowns: dict[int, list[str]] | None = None,
+    text_columns: tuple[int, ...] = (),
+    notes: list[str] | None = None,
+    reference_sheets: list[ReferenceSheet] | None = None,
+) -> Response:
+    content = build_template_workbook(
+        title=layout.sheet_title,
+        notes=[*_CATALOG_IMPORT_NOTES, *(notes or [])],
+        sheets=[
+            DataSheetSpec(
+                title=layout.sheet_title,
+                headers=layout.headers,
+                widths=layout.widths,
+                columns=columns,
+                dropdowns=dropdowns or {},
+                text_columns=text_columns,
+            )
+        ],
+        reference_sheets=reference_sheets,
+    )
+    return xlsx_response(content, filename)
+
+
+# ==============================================================================
 # 1. Nhà máy (Factories)
 # ==============================================================================
 @router.get("/factories", response_model=list[FactoryOut])
@@ -183,11 +306,31 @@ def export_factories_excel(
 ) -> Response:
     items = list(db.scalars(select(Factory).order_by(Factory.id)).all())
     return _build_xlsx_response(
-        sheet_title="Danh mục Nhà máy",
-        headers=["Mã Nhà máy *", "Tên Nhà máy *", "Mô tả tuyến công nghệ"],
+        sheet_title=_FACTORY_LAYOUT.sheet_title,
+        headers=_FACTORY_LAYOUT.headers,
         rows=[[f.code, f.name, f.description or ""] for f in items],
-        widths=[18, 34, 54],
+        widths=_FACTORY_LAYOUT.widths,
         filename_prefix="Danh_Muc_Nha_May_VICO",
+    )
+
+
+@router.get("/factories/template.xlsx")
+def download_factories_template(
+    _: Annotated[User, Depends(require_permission("catalog.manage"))],
+) -> Response:
+    return _catalog_template_response(
+        filename="Mau_Import_Nha_May_VICO.xlsx",
+        layout=_FACTORY_LAYOUT,
+        columns=[
+            ColumnGuide(
+                REQUIRED,
+                "Mã định danh nhà máy, viết liền không dấu cách (dấu cách tự đổi thành _, chữ tự viết HOA). "
+                "Trùng mã đã có = cập nhật nhà máy đó.",
+                "NM_CHINH",
+            ),
+            ColumnGuide(REQUIRED, "Tên đầy đủ của nhà máy.", "Nhà máy chính"),
+            ColumnGuide(OPTIONAL, "Mô tả ngắn tuyến công nghệ của nhà máy.", "Đúc LFC - Gia công - Nhiệt luyện"),
+        ],
     )
 
 
@@ -352,16 +495,8 @@ def export_workshops_excel(
     facs = {f.id: f for f in db.scalars(select(Factory).order_by(Factory.id)).all()}
     items = list(db.scalars(select(WorkshopUnit).order_by(WorkshopUnit.sequence_order, WorkshopUnit.id)).all())
     return _build_xlsx_response(
-        sheet_title="Danh mục Phân xưởng",
-        headers=[
-            "TT",
-            "Mã Phân xưởng *",
-            "Tên Phân xưởng / Đơn vị *",
-            "Mã Nhà máy *",
-            "Có báo cáo ngày (Có/Không)",
-            "Biểu mẫu áp dụng (BM.KTCN.04.02 / BM.KTCN.04.03)",
-            "Ghi chú tuyến công nghệ",
-        ],
+        sheet_title=_WORKSHOP_LAYOUT.sheet_title,
+        headers=_WORKSHOP_LAYOUT.headers,
         rows=[
             [
                 w.sequence_order,
@@ -374,7 +509,7 @@ def export_workshops_excel(
             ]
             for w in items
         ],
-        widths=[8, 22, 32, 16, 24, 34, 48],
+        widths=_WORKSHOP_LAYOUT.widths,
         filename_prefix="Danh_Muc_Phan_Xuong_VICO",
         extra_sheets=[
             (
@@ -383,6 +518,49 @@ def export_workshops_excel(
                 [[f.code, f.name] for f in facs.values()],
                 [18, 36],
             )
+        ],
+    )
+
+
+@router.get("/workshops/template.xlsx")
+def download_workshops_template(
+    _: Annotated[User, Depends(require_permission("catalog.manage"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> Response:
+    facs = list(db.scalars(select(Factory).order_by(Factory.id)).all())
+    return _catalog_template_response(
+        filename="Mau_Import_Phan_Xuong_VICO.xlsx",
+        layout=_WORKSHOP_LAYOUT,
+        columns=[
+            ColumnGuide(OPTIONAL, "Thứ tự hiển thị của phân xưởng (số nguyên). Để trống = 1.", "3"),
+            ColumnGuide(
+                REQUIRED,
+                "Mã định danh phân xưởng, viết liền không dấu cách (dấu cách tự đổi thành _, chữ tự viết HOA). "
+                "Trùng mã đã có = cập nhật.",
+                "PX_DUC_1",
+            ),
+            ColumnGuide(REQUIRED, "Tên phân xưởng / đơn vị.", "Phân xưởng Đúc 1"),
+            ColumnGuide(
+                REQUIRED,
+                "Mã Nhà máy mà phân xưởng thuộc về — phải là mã đã có (xem sheet «Mã Nhà máy»).",
+                "MAIN",
+            ),
+            ColumnGuide(
+                OPTIONAL,
+                "Phân xưởng có lập báo cáo ngày hay không. Chọn Có / Không; để trống = Không.",
+                "Có",
+            ),
+            ColumnGuide(
+                CONDITIONAL,
+                "Biểu mẫu báo cáo ngày áp dụng. Chỉ dùng khi cột trước là Có; để trống thì hệ thống tự gán "
+                "(mã có chữ DUC → BM.KTCN.04.02, còn lại → BM.KTCN.04.03). Nếu cột trước là Không thì bỏ qua.",
+                "BM.KTCN.04.02",
+            ),
+            ColumnGuide(OPTIONAL, "Ghi chú tuyến công nghệ của phân xưởng.", "Đúc LFC / Alfaset"),
+        ],
+        dropdowns={4: _YES_NO, 5: ["BM.KTCN.04.02", "BM.KTCN.04.03"]},
+        reference_sheets=[
+            ("Mã Nhà máy", ["Mã Nhà máy", "Tên Nhà máy"], [[f.code, f.name] for f in facs], [18, 36])
         ],
     )
 
@@ -652,15 +830,8 @@ def export_shifts_excel(
     ws_map = {w.id: w for w in db.scalars(select(WorkshopUnit).order_by(WorkshopUnit.sequence_order)).all()}
     items = list(db.scalars(select(Shift).order_by(Shift.id)).all())
     return _build_xlsx_response(
-        sheet_title="Danh mục Ca làm việc",
-        headers=[
-            "Mã Ca *",
-            "Tên Ca làm việc *",
-            "Mã Phân xưởng (Để trống = Dùng chung)",
-            "Giờ bắt đầu (HH:MM) *",
-            "Giờ kết thúc (HH:MM) *",
-            "Ca qua đêm (Có/Không)",
-        ],
+        sheet_title=_SHIFT_LAYOUT.sheet_title,
+        headers=_SHIFT_LAYOUT.headers,
         rows=[
             [
                 s.code,
@@ -672,8 +843,57 @@ def export_shifts_excel(
             ]
             for s in items
         ],
-        widths=[20, 32, 34, 22, 22, 22],
+        widths=_SHIFT_LAYOUT.widths,
         filename_prefix="Danh_Muc_Ca_Lam_Viec_VICO",
+    )
+
+
+@router.get("/shifts/template.xlsx")
+def download_shifts_template(
+    _: Annotated[User, Depends(require_permission("catalog.manage"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> Response:
+    workshops = list(
+        db.scalars(select(WorkshopUnit).order_by(WorkshopUnit.sequence_order, WorkshopUnit.id)).all()
+    )
+    return _catalog_template_response(
+        filename="Mau_Import_Ca_Lam_Viec_VICO.xlsx",
+        layout=_SHIFT_LAYOUT,
+        columns=[
+            ColumnGuide(
+                REQUIRED,
+                "Mã định danh ca, viết liền không dấu cách (dấu cách tự đổi thành _, chữ tự viết HOA). "
+                "Trùng mã đã có = cập nhật.",
+                "CA_DEM_DUC1",
+            ),
+            ColumnGuide(REQUIRED, "Tên ca làm việc.", "Ca đêm Đúc 1"),
+            ColumnGuide(
+                OPTIONAL,
+                "Mã Phân xưởng áp dụng ca này — phải là mã đã có (xem sheet «Mã Phân xưởng»). "
+                "Để trống = ca dùng chung cho mọi phân xưởng.",
+                "PX_DUC_1",
+            ),
+            ColumnGuide(REQUIRED, "Giờ bắt đầu ca, định dạng HH:MM (24 giờ).", "19:00"),
+            ColumnGuide(REQUIRED, "Giờ kết thúc ca, định dạng HH:MM (24 giờ).", "07:00"),
+            ColumnGuide(
+                OPTIONAL,
+                "Ca có kéo qua 00:00 (sang ngày hôm sau) hay không. Chọn Có / Không; để trống = Không.",
+                "Có",
+            ),
+        ],
+        notes=[
+            "Hai cột giờ đã được định dạng sẵn là Text — nhập dạng HH:MM (ví dụ 07:00, 19:30).",
+        ],
+        dropdowns={5: _YES_NO},
+        text_columns=(3, 4),
+        reference_sheets=[
+            (
+                "Mã Phân xưởng",
+                ["Mã Phân xưởng", "Tên Phân xưởng"],
+                [[w.code, w.name] for w in workshops],
+                [24, 36],
+            )
+        ],
     )
 
 
@@ -881,14 +1101,8 @@ def export_customers_excel(
 ) -> Response:
     items = list(db.scalars(select(Customer).order_by(Customer.code)).all())
     return _build_xlsx_response(
-        sheet_title="Danh mục Khách hàng",
-        headers=[
-            "Mã Khách hàng (Khách lẻ để trống = Tự sinh)",
-            "Tên Khách hàng *",
-            "Phân loại (ENTERPRISE / INDIVIDUAL)",
-            "Tên gọi cũ Excel (cách dấu phẩy)",
-            "Ghi chú",
-        ],
+        sheet_title=_CUSTOMER_LAYOUT.sheet_title,
+        headers=_CUSTOMER_LAYOUT.headers,
         rows=[
             [
                 c.code,
@@ -899,8 +1113,42 @@ def export_customers_excel(
             ]
             for c in items
         ],
-        widths=[34, 36, 30, 34, 30],
+        widths=_CUSTOMER_LAYOUT.widths,
         filename_prefix="Danh_Muc_Khach_Hang_VICO",
+    )
+
+
+@router.get("/customers/template.xlsx")
+def download_customers_template(
+    _: Annotated[User, Depends(require_permission("catalog.manage"))],
+) -> Response:
+    return _catalog_template_response(
+        filename="Mau_Import_Khach_Hang_VICO.xlsx",
+        layout=_CUSTOMER_LAYOUT,
+        columns=[
+            ColumnGuide(
+                CONDITIONAL,
+                "Mã khách hàng: chữ cái/số IN HOA, không dấu cách (VD WW, CH). "
+                "Khách DOANH NGHIỆP bắt buộc có mã. Khách LẺ (INDIVIDUAL) để trống → hệ thống tự sinh "
+                "(0 + chữ cái đầu của tên, VD Nguyễn Văn Anh → 0NVA).",
+                "WW",
+            ),
+            ColumnGuide(REQUIRED, "Tên khách hàng.", "Win-Win"),
+            ColumnGuide(
+                OPTIONAL,
+                "ENTERPRISE = doanh nghiệp, INDIVIDUAL = khách lẻ (cũng nhận 'Khách lẻ' / 'Cá nhân'). "
+                "Để trống = ENTERPRISE.",
+                "ENTERPRISE",
+            ),
+            ColumnGuide(
+                OPTIONAL,
+                "Các cách gọi cũ/viết lệch của khách này trong file Excel báo cáo cũ, cách nhau bằng dấu phẩy "
+                "— dùng để tự ghép khi nạp Excel lịch sử.",
+                "W-W, Win Win",
+            ),
+            ColumnGuide(OPTIONAL, "Ghi chú tự do.", "Khách xuất khẩu"),
+        ],
+        dropdowns={2: ["ENTERPRISE", "INDIVIDUAL"]},
     )
 
 
@@ -1118,8 +1366,8 @@ def export_product_groups_excel(
 ) -> Response:
     items = list(db.scalars(select(ProductGroup).order_by(ProductGroup.code)).all())
     return _build_xlsx_response(
-        sheet_title="Danh mục Nhóm SP",
-        headers=["Mã Nhóm SP (1-2 ký tự) *", "Tên Nhóm SP *", "Mã Họ SP mặc định", "Mô tả"],
+        sheet_title=_PRODUCT_GROUP_LAYOUT.sheet_title,
+        headers=_PRODUCT_GROUP_LAYOUT.headers,
         rows=[
             [
                 g.code,
@@ -1129,8 +1377,48 @@ def export_product_groups_excel(
             ]
             for g in items
         ],
-        widths=[24, 34, 24, 46],
+        widths=_PRODUCT_GROUP_LAYOUT.widths,
         filename_prefix="Danh_Muc_Nhom_SP_VICO",
+    )
+
+
+@router.get("/product-groups/template.xlsx")
+def download_product_groups_template(
+    _: Annotated[User, Depends(require_permission("catalog.manage"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> Response:
+    families = list(
+        db.scalars(
+            select(ProductFamily).order_by(ProductFamily.sequence_order, ProductFamily.id)
+        ).all()
+    )
+    return _catalog_template_response(
+        filename="Mau_Import_Nhom_SP_VICO.xlsx",
+        layout=_PRODUCT_GROUP_LAYOUT,
+        columns=[
+            ColumnGuide(
+                REQUIRED,
+                "Mã nhóm sản phẩm gồm 1–2 CHỮ CÁI in hoa (chữ thường tự đổi thành HOA). "
+                "Trùng mã đã có = cập nhật.",
+                "IS",
+            ),
+            ColumnGuide(REQUIRED, "Tên nhóm sản phẩm.", "Ishizue"),
+            ColumnGuide(
+                OPTIONAL,
+                "Họ sản phẩm mặc định của nhóm — ghi Mã Họ SP hoặc Tên Họ SP đã có (xem sheet «Mã Họ SP»). "
+                "Để trống = giữ nguyên họ hiện tại của nhóm.",
+                "TAM_LOT",
+            ),
+            ColumnGuide(OPTIONAL, "Mô tả nhóm.", "Tấm lót Ishizue"),
+        ],
+        reference_sheets=[
+            (
+                "Mã Họ SP",
+                ["Mã Họ SP", "Tên Họ sản phẩm"],
+                [[f.code, f.name] for f in families],
+                [26, 34],
+            )
+        ],
     )
 
 
@@ -1372,14 +1660,39 @@ def export_product_families_excel(
         ).all()
     )
     return _build_xlsx_response(
-        sheet_title="Danh mục Họ sản phẩm",
-        headers=["Mã Họ SP *", "Tên Họ sản phẩm *", "Thứ tự hiển thị", "Mô tả"],
+        sheet_title=_PRODUCT_FAMILY_LAYOUT.sheet_title,
+        headers=_PRODUCT_FAMILY_LAYOUT.headers,
         rows=[
             [f.code, f.name, f.sequence_order, f.description or ""]
             for f in items
         ],
-        widths=[26, 34, 16, 52],
+        widths=_PRODUCT_FAMILY_LAYOUT.widths,
         filename_prefix="Danh_Muc_Ho_San_Pham_VICO",
+    )
+
+
+@router.get("/product-families/template.xlsx")
+def download_product_families_template(
+    _: Annotated[User, Depends(require_permission("catalog.manage"))],
+) -> Response:
+    return _catalog_template_response(
+        filename="Mau_Import_Ho_San_Pham_VICO.xlsx",
+        layout=_PRODUCT_FAMILY_LAYOUT,
+        columns=[
+            ColumnGuide(
+                CONDITIONAL,
+                "Mã họ sản phẩm: chữ/số không dấu, nhiều từ nối bằng _ (tự viết HOA). "
+                "Để trống thì hệ thống tự sinh từ Tên Họ SP. Trùng mã đã có = cập nhật.",
+                "TAM_LOT",
+            ),
+            ColumnGuide(REQUIRED, "Tên họ sản phẩm.", "Tấm lót"),
+            ColumnGuide(
+                OPTIONAL,
+                "Thứ tự hiển thị — chỉ nhận số nguyên dương. Để trống = xếp cuối danh sách.",
+                "5",
+            ),
+            ColumnGuide(OPTIONAL, "Mô tả họ sản phẩm.", "Các loại tấm lót chịu mài mòn"),
+        ],
     )
 
 
@@ -1609,15 +1922,8 @@ def export_defect_types_excel(
 ) -> Response:
     items = list(db.scalars(select(DefectType).order_by(DefectType.code)).all())
     return _build_xlsx_response(
-        sheet_title="Danh mục Loại lỗi chung",
-        headers=[
-            "Mã Loại lỗi *",
-            "Tên Loại lỗi chuẩn *",
-            "Nhóm phân loại",
-            "Tiêu chí gộp (Có/Không)",
-            "Tên gọi cũ Excel (cách dấu phẩy)",
-            "Mô tả",
-        ],
+        sheet_title=_DEFECT_TYPE_LAYOUT.sheet_title,
+        headers=_DEFECT_TYPE_LAYOUT.headers,
         rows=[
             [
                 d.code,
@@ -1629,8 +1935,41 @@ def export_defect_types_excel(
             ]
             for d in items
         ],
-        widths=[22, 38, 24, 22, 34, 34],
+        widths=_DEFECT_TYPE_LAYOUT.widths,
         filename_prefix="Danh_Muc_Loai_Loi_VICO",
+    )
+
+
+@router.get("/defect-types/template.xlsx")
+def download_defect_types_template(
+    _: Annotated[User, Depends(require_permission("catalog.manage"))],
+) -> Response:
+    return _catalog_template_response(
+        filename="Mau_Import_Loai_Loi_VICO.xlsx",
+        layout=_DEFECT_TYPE_LAYOUT,
+        columns=[
+            ColumnGuide(
+                REQUIRED,
+                "Mã định danh loại lỗi, viết liền không dấu cách (dấu cách tự đổi thành _, chữ tự viết HOA). "
+                "Trùng mã đã có = cập nhật.",
+                "RO_MIENG_GC",
+            ),
+            ColumnGuide(REQUIRED, "Tên chuẩn của loại lỗi (tên sẽ hiện trên báo cáo).", "Rỗ miệng gia công"),
+            ColumnGuide(OPTIONAL, "Nhóm phân loại lỗi để thống kê.", "Bề mặt"),
+            ColumnGuide(
+                OPTIONAL,
+                "Lỗi có phải là tiêu chí gộp nhiều lỗi nhỏ hay không. Chọn Có / Không; để trống = Không.",
+                "Không",
+            ),
+            ColumnGuide(
+                OPTIONAL,
+                "Các cách gọi cũ/viết lệch của lỗi này trong file Excel báo cáo cũ, cách nhau bằng dấu phẩy "
+                "— dùng để tự ghép khi nạp Excel lịch sử.",
+                "Rỗ miệng, Rổ miệng GC",
+            ),
+            ColumnGuide(OPTIONAL, "Mô tả lỗi.", "Rỗ khí tại miệng rót sau gia công"),
+        ],
+        dropdowns={3: _YES_NO},
     )
 
 
