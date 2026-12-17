@@ -14,6 +14,10 @@ from app.services.ai_product_chat_service import (
     build_product_workspace_bundle,
     list_active_product_chat_summaries,
 )
+from app.services.nccn_dossier_service import (
+    build_nccn_product_dossier,
+    list_approved_products_for_nccn,
+)
 from app.services.audit import record_audit_log
 from app.services.drive_adapter import (
     DriveAdapter,
@@ -59,6 +63,25 @@ def list_active_products_dossier_endpoint(
     drive_adapter: Annotated[DriveAdapter, Depends(get_drive_adapter)],
 ) -> list[dict[str, Any]]:
     return list_active_product_chat_summaries(db, drive_adapter=drive_adapter)
+
+
+@router.get("/nccn-dossier/products")
+def list_nccn_dossier_products_endpoint(
+    _: Annotated[User, Depends(require_permission("ai_chat.access"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[dict[str, Any]]:
+    """Danh sách toàn bộ sản phẩm đã duyệt cho Plugin Giáo sư đúc VICO (không lộ thông tin thương mại)."""
+    return list_approved_products_for_nccn(db)
+
+
+@router.get("/nccn-dossier/lookup")
+def lookup_nccn_product_dossier_endpoint(
+    q: Annotated[str, Query(min_length=1, max_length=200)],
+    actor: Annotated[User, Depends(require_permission("ai_chat.access"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> dict[str, Any]:
+    """Hồ sơ 360° sản phẩm chỉ-đọc qua HTTP API cho Plugin Giáo sư đúc VICO."""
+    return build_nccn_product_dossier(db, viewer=actor, query=q)
 
 
 @router.get("/products/{product_id}/workspace")
