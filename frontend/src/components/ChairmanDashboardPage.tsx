@@ -21,6 +21,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { apiFetch } from '../api';
+import { useToast } from './ui/ToastProvider';
 import {
   AggregationBucketItem,
   AiProviderConfigData,
@@ -348,6 +349,7 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
   onOpenTicket,
   onJumpToProductDossier,
 }) => {
+  const { toast } = useToast();
   const isDark = theme === 'dark';
   const canViewTechMeeting = Boolean(session.permissions['tech_meeting.view']);
   const canViewAiConfig =
@@ -450,7 +452,7 @@ export const ChairmanDashboardPage: React.FC<ChairmanDashboardProps> = ({
       setPieceworkSheets(pwRes);
       setKaizenReports(kzRes);
     } catch (err) {
-      console.error(err);
+      toast.error(`Không tải được Dashboard Điều hành: ${(err as Error).message}`);
     } finally {
       setLoading(false);
       setRefreshing(false);

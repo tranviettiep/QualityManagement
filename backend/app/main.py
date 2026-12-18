@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import logging
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -6,7 +7,7 @@ from fastapi.responses import JSONResponse
 from google.auth.exceptions import GoogleAuthError
 from googleapiclient.errors import HttpError as GoogleHttpError
 
-from app.config import settings
+from app.config import DEFAULT_SEED_PASSWORD, settings
 from app.database import SessionLocal
 from app.errors import DRIVE_TOKEN_EXPIRED, GuidedHTTPException
 from app.routers import (
@@ -32,6 +33,11 @@ from app.services.seed import seed_master_data
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    settings.assert_safe_for_production()
+    if settings.is_production and settings.default_seed_password == DEFAULT_SEED_PASSWORD:
+        logging.getLogger(__name__).warning(
+            "DEFAULT_SEED_PASSWORD vẫn là mật khẩu khởi tạo mặc định: hãy đổi mật khẩu mọi tài khoản vận hành thật."
+        )
     with SessionLocal() as db:
         seed_master_data(db, drive_adapter=get_drive_adapter())
     yield

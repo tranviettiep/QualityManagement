@@ -41,6 +41,7 @@ import type {
 } from './types';
 import {
   canAccessTab,
+  getWorkshopPermissions,
   type LfcSubTab,
   normalizeTabRequest,
   pickDefaultTab,
@@ -500,7 +501,10 @@ const AppShell: React.FC = () => {
       setReminders([]);
       return;
     }
-    const canPw = Boolean(session.permissions['piecework.view']);
+    // Xưởng không thuộc nhóm lương khoán (VD PX Đúc 1): backend trả 403 -> không gọi để khỏi báo lỗi đỏ trong Console
+    const canPw =
+      Boolean(session.permissions['piecework.view']) &&
+      getWorkshopPermissions(session).allowPiecework;
     const canTm = Boolean(session.permissions['tech_meeting.view']);
     if (!canPw && !canTm) {
       setReminders([]);
