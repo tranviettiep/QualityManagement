@@ -344,7 +344,7 @@ export const MaterialCatalogPanel: React.FC<MaterialCatalogPanelProps> = ({
       const data = await apiFetch<MaterialListResponse>(`/api/materials?${qs.toString()}`);
       setListData(data);
     } catch (err) {
-      console.error(err);
+      toast.error(`Không tải được danh sách vật liệu: ${(err as Error).message}`);
     } finally {
       setLoadingList(false);
     }

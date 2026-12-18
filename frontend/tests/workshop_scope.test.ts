@@ -38,3 +38,8 @@ test('WorkshopPortalPage dùng quy tắc xưởng cố định thay vì mọi đ
     'Không được ép xưởng theo session.user.workshop_unit nữa (KCS sẽ ra màn hình trắng)',
   );
 });
+
+test('Chuông nhắc việc chỉ gọi /api/piecework/sheets với xưởng thuộc nhóm lương khoán (tránh 403 ở PX Đúc 1)', () => {
+  const src = fs.readFileSync(path.resolve(import.meta.dirname, '../src/App.tsx'), 'utf8');
+  assert.match(src, /getWorkshopPermissions\(session\)\.allowPiecework/);
+});

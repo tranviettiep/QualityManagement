@@ -92,6 +92,10 @@ def send_password_reset_otp_email(
 ) -> Literal["smtp", "console"]:
     """Gửi mã OTP qua SMTP thật hoặc in ra console/log khi chưa cấu hình SMTP_HOST."""
     host = settings.smtp_host.strip()
+    if not host and settings.is_production:
+        # Production tuyệt đối không in mã OTP ra log (ai đọc được log sẽ đặt lại được mật khẩu người khác)
+        logger.error("Không gửi được OTP đặt lại mật khẩu: APP_ENV=production nhưng chưa cấu hình SMTP_HOST.")
+        raise RuntimeError("SMTP chưa được cấu hình trên môi trường production.")
     if not host:
         banner = (
             "\n"
