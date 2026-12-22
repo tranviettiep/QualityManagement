@@ -191,6 +191,32 @@ def lookup_previous_defect_trend(
     return prev_pct, prev_report.report_date, trend
 
 
+def find_previous_bm0403_report(
+    db: Session,
+    *,
+    workshop_unit_id: int,
+    before_date: date,
+    shift_code: str,
+) -> DailyReport | None:
+    """
+    Phiếu gần nhất TRƯỚC ngày đang lập của cùng xưởng: ưu tiên cùng ca,
+    không có mới lấy phiếu gần nhất ở ca khác.
+    """
+    base = (
+        select(DailyReport)
+        .where(
+            DailyReport.workshop_unit_id == workshop_unit_id,
+            DailyReport.form_code == "BM.KTCN.04.03",
+            DailyReport.report_date < before_date,
+            DailyReport.lines.any(),
+        )
+        .order_by(DailyReport.report_date.desc(), DailyReport.id.desc())
+        .limit(1)
+    )
+    same_shift = db.scalar(base.where(DailyReport.shift_code == shift_code))
+    return same_shift or db.scalar(base)
+
+
 def is_report_within_edit_window(report: DailyReport, now_utc: datetime | None = None) -> bool:
     now = now_utc or datetime.now(UTC)
     sub_at = report.submitted_at

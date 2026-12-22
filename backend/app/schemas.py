@@ -597,6 +597,30 @@ class ReportLineIn(BaseModel):
     defect_rows: list[ReportDefectRowIn] = Field(default_factory=list)
 
 
+class PreviousTemplateDefectOut(BaseModel):
+    defect_type_id: int
+    name: str
+    disposition: str  # REWORK (Xử lý) | SCRAP (Hủy)
+
+
+class PreviousTemplateProductOut(BaseModel):
+    product_id: int
+    code: str
+    name: str
+    evaluated_qty: int
+    defects: list[PreviousTemplateDefectOut] = Field(default_factory=list)
+
+
+class BM0403PreviousTemplateOut(BaseModel):
+    """Danh sách SP của phiếu trước để lập nhanh phiếu mới (số liệu chỉ để tham khảo)."""
+
+    source_report_date: date
+    source_shift_code: str
+    source_shift_label: str
+    is_same_shift: bool
+    products: list[PreviousTemplateProductOut]
+
+
 class BM0403ReportCreate(BaseModel):
     workshop_unit_id: int
     report_date: date

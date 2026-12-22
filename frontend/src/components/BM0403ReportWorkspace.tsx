@@ -11,6 +11,7 @@ import {
   Download,
   ExternalLink,
   Eye,
+  History,
   ImagePlus,
   Lock,
   Maximize2,
@@ -42,6 +43,18 @@ import {
 } from '../types';
 import { formatDateVn } from '../utils/formatters';
 import { copyTextToClipboard } from '../utils/clipboard';
+import {
+  getPickStatus,
+  isBlankDefectRow,
+  isDefaultPlaceholder,
+  isUntouchedLine,
+  mergePickedProducts,
+  PreviousDefect,
+  PreviousProduct,
+  PreviousTemplate,
+  remainingDefectHints,
+} from '../utils/previousTemplate';
+import { PreviousTemplateModal } from './PreviousTemplateModal';
 import { ShiftMoveControl } from './ShiftMoveControl';
 import { ReportContextNotice } from './ReportContextNotice';
 import { reportContextKey, useReportContextGuard } from '../hooks/useReportContextGuard';
@@ -99,6 +112,8 @@ interface DraftLine {
   is_100_pass: boolean;
   note: string;
   defect_rows: DraftDefectRow[];
+  /** Tham khảo từ phiếu trước, chỉ hiển thị, không gửi lên máy chủ */
+  previous?: { evaluated_qty: number; defects: PreviousDefect[] };
 }
 
 interface TrayPhotoItem {
@@ -159,7 +174,7 @@ function createEmptyLine(defaultProductId: number): DraftLine {
   return {
     uid: makeUid('line'),
     product_id: defaultProductId,
-    evaluated_qty: 10,
+    evaluated_qty: 0, // để trống: bắt buộc nhập số thực tế trước khi lưu
     is_100_pass: false,
     note: '',
     defect_rows: [createEmptyDefectRow()],
@@ -304,6 +319,8 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null,
   );
+  const [previousTemplate, setPreviousTemplate] = useState<PreviousTemplate | null>(null);
+  const [loadingPrevious, setLoadingPrevious] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [openLineMenuUid, setOpenLineMenuUid] = useState<string | null>(null);
   const [confirmState, setConfirmState] = useState<ConfirmActionState>(null);
@@ -531,6 +548,102 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
     );
   const isEditable = !readOnlyView && canEditReport && contextGuard.ready;
 
+  // --- LẤY DANH SÁCH SẢN PHẨM TỪ PHIẾU TRƯỚC (không chép số liệu) ---
+  const defaultProductId = activeProducts[0]?.id;
+  const untouchedLineCount = lines.filter(isUntouchedLine).length;
+  const isFreshDraft = !currentReport && isDefaultPlaceholder(lines, defaultProductId);
+
+  useEffect(() => {
+    // Đổi xưởng/ngày/ca: đóng bảng chọn của phiếu cũ
+    setPreviousTemplate(null);
+  }, [contextKey]);
+
+  const handleOpenPreviousTemplate = async () => {
+    const workshopId = currentReport?.workshop_unit_id ?? selectedWorkshop?.id;
+    const reportDate = currentReport?.report_date ?? shiftInfo?.report_date;
+    const shiftCode = currentReport?.shift_code ?? shiftInfo?.shift_code;
+    if (!workshopId || !reportDate || !shiftCode) return;
+    const key = contextGuard.currentKey();
+    setLoadingPrevious(true);
+    try {
+      const qs = new URLSearchParams({
+        workshop_unit_id: String(workshopId),
+        report_date: reportDate,
+        shift_code: shiftCode,
+      });
+      const found = await apiFetch<PreviousTemplate | null>(
+        `/api/reports/bm0403/previous-template?${qs.toString()}`,
+      );
+      if (!contextGuard.isStillCurrent(key)) return;
+      if (found) setPreviousTemplate(found);
+      else toast.info('Phân xưởng chưa có phiếu trước để lấy.');
+    } catch (err) {
+      if (contextGuard.isStillCurrent(key)) toast.error((err as Error).message);
+    } finally {
+      setLoadingPrevious(false);
+    }
+  };
+
+  const focusEvalQty = (lineUid: string | undefined) => {
+    if (!lineUid) return;
+    setTimeout(() => {
+      const el = document.querySelector<HTMLInputElement>(`[data-eval-qty="${lineUid}"]`);
+      el?.focus();
+      el?.scrollIntoView({ block: 'center' });
+    }, 0);
+  };
+
+  const handleApplyPreviousProducts = (picked: PreviousProduct[]) => {
+    const next = mergePickedProducts(lines, picked, defaultProductId, (p) => ({
+      ...createEmptyLine(p.product_id),
+      previous: { evaluated_qty: p.evaluated_qty, defects: p.defects },
+    }));
+    setLines(next);
+    setPreviousTemplate(null);
+    const firstNew = next.find((l) => !lines.includes(l));
+    if (!next.some((l) => l.defect_rows.some((r) => r.uid === targetRowUid))) {
+      setTargetRowUid(firstNew?.defect_rows[0]?.uid || null);
+    }
+    focusEvalQty(firstNew?.uid);
+    toast.success(`Đã thêm ${picked.length} sản phẩm. Hãy nhập số lượng của hôm nay.`);
+  };
+
+  const handleRemoveUntouchedLines = () => {
+    const kept = lines.filter((l) => !isUntouchedLine(l));
+    const next = kept.length > 0 ? kept : lines.slice(0, 1);
+    setLines(next);
+    if (!next.some((l) => l.defect_rows.some((r) => r.uid === targetRowUid))) {
+      setTargetRowUid(next[0]?.defect_rows[0]?.uid || null);
+    }
+  };
+
+  const handleAddDefectHint = (line: DraftLine, hint: PreviousDefect) => {
+    const blank = line.defect_rows.find(isBlankDefectRow);
+    const row: DraftDefectRow = {
+      ...(blank ?? createEmptyDefectRow()),
+      disposition: hint.disposition,
+      defect_type_id: hint.defect_type_id,
+    };
+    setLines((prev) =>
+      prev.map((l) =>
+        l.uid !== line.uid
+          ? l
+          : {
+              ...l,
+              defect_rows: blank
+                ? l.defect_rows.map((r) => (r.uid === row.uid ? row : r))
+                : [...l.defect_rows, row],
+            },
+      ),
+    );
+    setTargetRowUid(row.uid);
+    setTimeout(() => {
+      const el = document.querySelector<HTMLInputElement>(`[data-defect-qty="${row.uid}"]`);
+      el?.focus();
+      el?.select();
+    }, 0);
+  };
+
   // Tra cứu sản phẩm đầy đủ (kể cả SP lịch sử nếu báo cáo cũ đã ngừng SX)
   const findProductInfo = (productId: number): ProductItem | undefined => {
     const active = activeProducts.find((p) => p.id === productId);
@@ -624,6 +737,14 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
     // Kiểm tra dữ liệu dòng lỗi (đặc biệt bảo vệ các dòng đã lấy ảnh từ Khay ảnh tạm nhưng quên nhập SL/Lỗi)
     for (let lIdx = 0; lIdx < lines.length; lIdx++) {
       const l = lines[lIdx];
+      if (!(Number(l.evaluated_qty) > 0)) {
+        const name = findProductInfo(l.product_id)?.name;
+        const msg = `Sản phẩm #${lIdx + 1}${name ? ` (${name})` : ''}: Vui lòng nhập SL đánh giá, hoặc xóa dòng nếu hôm nay không làm.`;
+        setStatusMsg({ type: 'err', text: msg });
+        toast.warning(msg);
+        focusEvalQty(l.uid);
+        return null;
+      }
       if (l.is_100_pass) continue;
       for (let rIdx = 0; rIdx < l.defect_rows.length; rIdx++) {
         const r = l.defect_rows[rIdx];
@@ -1934,6 +2055,9 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                   : Math.max(0, evQty - totalScrapOfLine - maxReworkOfLine);
 
                 const headerNavRow = navRowSeq++;
+                const defectHints = remainingDefectHints(line, line.previous?.defects).filter((h) =>
+                  defectTypes.some((dt) => dt.id === h.defect_type_id),
+                );
 
                 return (
                   <div
@@ -1968,7 +2092,9 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                             const newProdId = Number(e.target.value);
                             setLines((prev) =>
                               prev.map((l) =>
-                                l.uid === line.uid ? { ...l, product_id: newProdId } : l,
+                                l.uid === line.uid
+                                  ? { ...l, product_id: newProdId, previous: undefined }
+                                  : l,
                               ),
                             );
                           }}
@@ -2012,8 +2138,10 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                         <input
                           type="number"
                           min={1}
+                          aria-label={`SL đánh giá sản phẩm ${lineIdx + 1}`}
+                          data-eval-qty={line.uid}
                           disabled={!isEditable}
-                          value={line.evaluated_qty}
+                          value={line.evaluated_qty || ''}
                           onChange={(e) => {
                             const val = Math.max(0, Number(e.target.value) || 0);
                             setLines((prev) =>
@@ -2029,6 +2157,14 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                             color: 'var(--vico-text-primary)',
                           }}
                         />
+                        {isEditable && line.previous && (
+                          <span
+                            className="text-[11px] tabular-nums whitespace-nowrap"
+                            style={{ color: 'var(--vico-text-muted)' }}
+                          >
+                            trước: {line.previous.evaluated_qty}
+                          </span>
+                        )}
                       </div>
 
                       <span
@@ -2146,6 +2282,29 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                         )}
                       </div>
                     </div>
+
+                    {isEditable && defectHints.length > 0 && (
+                      <div
+                        className="px-3 py-1.5 border-b flex flex-wrap items-center gap-1.5 text-[11.5px]"
+                        style={{ borderColor: 'var(--vico-border)' }}
+                      >
+                        <span style={{ color: 'var(--vico-text-muted)' }}>Lỗi lần trước:</span>
+                        {defectHints.map((h) => (
+                          <button
+                            key={`${h.defect_type_id}_${h.disposition}`}
+                            type="button"
+                            tabIndex={-1}
+                            onClick={() => handleAddDefectHint(line, h)}
+                            className="vico-btn-secondary min-h-[44px] lg:min-h-0 lg:h-[26px] px-3 lg:px-2 rounded-md font-medium inline-flex items-center gap-1"
+                          >
+                            <Plus className="w-3 h-3" aria-hidden="true" />
+                            <span>
+                              {h.name} · {h.disposition === 'SCRAP' ? 'Hủy' : 'Xử lý'}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
 
                     {/* DEFECT SUB-ROWS (~36px) hoặc Lô Đạt 100% */}
                     {line.is_100_pass ? (
@@ -2474,6 +2633,7 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                                   type="number"
                                   min={0}
                                   aria-label="Số lượng lỗi"
+                                  data-defect-qty={row.uid}
                                   disabled={!isEditable}
                                   value={row.qty}
                                   onChange={(e) =>
@@ -2674,6 +2834,18 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                 {isEditable && activeProducts.length > 0 && (
                   <button
                     type="button"
+                    onClick={handleOpenPreviousTemplate}
+                    disabled={loadingPrevious}
+                    className={`${isFreshDraft ? 'vico-btn-primary' : 'vico-btn-secondary'} min-h-[44px] lg:min-h-0 lg:h-9 px-3.5 rounded-lg text-[12.5px] font-semibold inline-flex items-center gap-1.5 disabled:opacity-60`}
+                  >
+                    <History className="w-4 h-4" aria-hidden="true" />
+                    <span>{loadingPrevious ? 'Đang lấy...' : 'Lấy từ phiếu trước'}</span>
+                  </button>
+                )}
+
+                {isEditable && activeProducts.length > 0 && (
+                  <button
+                    type="button"
                     onClick={() => {
                       const nl = createEmptyLine(activeProducts[0].id);
                       setLines((prev) => [...prev, nl]);
@@ -2687,6 +2859,17 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
                       aria-hidden="true"
                     />
                     <span>Thêm sản phẩm</span>
+                  </button>
+                )}
+
+                {isEditable && lines.length > 1 && untouchedLineCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleRemoveUntouchedLines}
+                    className="vico-btn-secondary min-h-[44px] lg:min-h-0 lg:h-9 px-3.5 rounded-lg text-[12.5px] font-medium inline-flex items-center gap-1.5"
+                  >
+                    <Trash2 className="w-4 h-4" aria-hidden="true" />
+                    <span>Bỏ {untouchedLineCount} dòng chưa nhập</span>
                   </button>
                 )}
 
@@ -3118,6 +3301,17 @@ export const BM0403ReportWorkspace: React.FC<Props> = ({
           </div>,
           document.body,
         )}
+
+      {previousTemplate && isEditable && (
+        <PreviousTemplateModal
+          template={previousTemplate}
+          statusOf={(p) =>
+            getPickStatus(p, lines, new Set(activeProducts.map((a) => a.id)), defaultProductId)
+          }
+          onConfirm={handleApplyPreviousProducts}
+          onCancel={() => setPreviousTemplate(null)}
+        />
+      )}
 
       <ConfirmReasonModal
         open={confirmState !== null}

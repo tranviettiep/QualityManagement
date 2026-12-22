@@ -19,10 +19,13 @@ from app.models import (
 from app.schemas import (
     AlbumLinkOut,
     AttachmentOut,
+    BM0403PreviousTemplateOut,
     BM0403ReportCreate,
     BM0403ReportOut,
     BM0403ReportUpdate,
     BM0403SummaryStats,
+    PreviousTemplateDefectOut,
+    PreviousTemplateProductOut,
     ReportLineIn,
     UnlockReportRequest,
 )
@@ -54,6 +57,7 @@ from app.services.bm0403_service import (
     enforce_report_edit_permission,
     enforce_report_view_permission,
     enforce_report_workshop_write_scope,
+    find_previous_bm0403_report,
     is_report_within_edit_window,
     lookup_previous_defect_trend,
     resolve_report_view_workshop_scope,
@@ -370,6 +374,66 @@ def get_bm0403_by_context(
     if rep is None:
         return None
     return _serialize_report(db, rep, viewer)
+
+
+@router.get("/bm0403/previous-template", response_model=BM0403PreviousTemplateOut | None)
+def get_bm0403_previous_template(
+    workshop_unit_id: int,
+    report_date: date,
+    shift_code: str,
+    viewer: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> BM0403PreviousTemplateOut | None:
+    """Danh sách SP + loại lỗi của phiếu trước cho nút 'Lấy từ phiếu trước' (chỉ đọc)."""
+    resolve_report_view_workshop_scope(
+        db, viewer=viewer, requested_workshop_unit_id=workshop_unit_id
+    )
+    source = find_previous_bm0403_report(
+        db,
+        workshop_unit_id=workshop_unit_id,
+        before_date=report_date,
+        shift_code=shift_code,
+    )
+    if source is None:
+        return None
+
+    # Một mã SP có thể nằm ở nhiều dòng: gộp thành 1 mục, cộng SL và gom loại lỗi không trùng
+    products: dict[int, PreviousTemplateProductOut] = {}
+    seen_defects: set[tuple[int, int, str]] = set()
+    for line in _load_report_full(db, source.id).lines:
+        item = products.get(line.product_id)
+        if item is None:
+            item = products[line.product_id] = PreviousTemplateProductOut(
+                product_id=line.product_id,
+                code=line.product.code,
+                name=line.product.name,
+                evaluated_qty=0,
+            )
+        item.evaluated_qty += line.evaluated_qty
+        for row in line.defect_rows:
+            for defect, qty, disposition in (
+                (row.rework_defect_type, row.rework_qty, "REWORK"),
+                (row.scrap_defect_type, row.scrap_qty, "SCRAP"),
+            ):
+                if defect is None or qty <= 0:
+                    continue
+                key = (line.product_id, defect.id, disposition)
+                if key in seen_defects:
+                    continue
+                seen_defects.add(key)
+                item.defects.append(
+                    PreviousTemplateDefectOut(
+                        defect_type_id=defect.id, name=defect.name, disposition=disposition
+                    )
+                )
+
+    return BM0403PreviousTemplateOut(
+        source_report_date=source.report_date,
+        source_shift_code=source.shift_code,
+        source_shift_label=source.shift_label,
+        is_same_shift=source.shift_code == shift_code,
+        products=list(products.values()),
+    )
 
 
 @router.get("/bm0403/{report_id}", response_model=BM0403ReportOut)
