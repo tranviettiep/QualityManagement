@@ -1717,3 +1717,149 @@ export interface LfcOfflineBatchSyncOut {
   errors: string[];
   failed_event_ids?: string[];
 }
+
+// --- Vòng lặp Tự học 4 Agent & Đề xuất Cải tiến Hàng ngày ---
+export type AgentNameKey =
+  | 'vico-casting-professor'
+  | 'cad-expert'
+  | 'cam-expert'
+  | 'foundry-engineer';
+
+export interface AgentLessonItem {
+  id: number;
+  agent_name: AgentNameKey | string;
+  lesson_key: string | null;
+  category: string;
+  title: string;
+  symptom: string | null;
+  root_cause: string | null;
+  rule_fix: string | null;
+  raw_markdown: string;
+  source_file: string | null;
+  product_code: string | null;
+  content_hash: string;
+  status: 'PENDING_REVIEW' | 'APPROVED' | 'MERGED' | 'REJECTED' | string;
+  review_note: string | null;
+  promoted_kb_entry_id: number | null;
+  submitted_by: string;
+  submitted_host: string | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentProposalItem {
+  id: number;
+  run_date: string;
+  reviewer_source: 'ANTIGRAVITY_AGENT' | 'QMS_AI_QUICK' | string;
+  agent_name: AgentNameKey | 'ALL' | string;
+  proposal_type:
+    | 'LESSON_DEDUP'
+    | 'PROMPT_UPDATE'
+    | 'RULE_UPDATE'
+    | 'SCRIPT_FIX'
+    | 'PROMOTE_TO_KB'
+    | string;
+  priority: 'HIGH' | 'MEDIUM' | 'LOW' | string;
+  title: string;
+  summary: string;
+  target_file: string | null;
+  proposed_diff: string | null;
+  rationale: string | null;
+  related_lesson_ids: number[] | null;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'APPLIED' | string;
+  decision_note: string | null;
+  decided_by: string | null;
+  decided_at: string | null;
+  applied_by: string | null;
+  applied_at: string | null;
+  applied_commit: string | null;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentLearningSummary {
+  total_lessons: number;
+  pending_lessons: number;
+  approved_lessons: number;
+  promoted_lessons: number;
+  total_proposals: number;
+  pending_proposals: number;
+  approved_unapplied_proposals: number;
+  applied_proposals: number;
+  last_run_date: string | null;
+  by_agent: Record<string, number>;
+}
+
+export interface AgentQuickReviewResult {
+  mode: 'llm' | 'heuristic' | string;
+  analyzed_lessons: number;
+  created_count: number;
+  proposals: AgentProposalItem[];
+  note: string;
+}
+
+export type EvalOutcomeLevel =
+  | 'PASS_FIRST_TRY'
+  | 'MINOR_FIX'
+  | 'MAJOR_REWORK'
+  | 'FAILED';
+
+export interface AgentEvaluationItem {
+  id: number;
+  agent_name: AgentNameKey | string;
+  task_ref: string | null;
+  task_summary: string;
+  outcome_level: EvalOutcomeLevel | string;
+  satisfaction_pct: number;
+  first_pass_ok: boolean;
+  iterations: number;
+  auto_gate_status: string | null;
+  failure_tags: string[] | null;
+  user_note: string | null;
+  verified_outcome: 'VERIFIED_OK' | 'VERIFIED_PARTIAL' | 'VERIFIED_WRONG' | string | null;
+  verified_note: string | null;
+  evaluated_by: string;
+  evaluated_host: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentMetricTagCount {
+  tag: string;
+  count: number;
+}
+
+export interface AgentMetricBucket {
+  agent_name: AgentNameKey | string;
+  eval_count: number;
+  avg_satisfaction_pct: number | null;
+  first_pass_rate_pct: number | null;
+  avg_iterations: number | null;
+  verified_count: number;
+  verified_ok_rate_pct: number | null;
+  top_failure_tags: AgentMetricTagCount[];
+}
+
+export interface ProposalImpactItem {
+  proposal_id: number;
+  title: string;
+  agent_name: string;
+  applied_at: string;
+  before_avg_pct: number | null;
+  before_count: number;
+  after_avg_pct: number | null;
+  after_count: number;
+  delta_pct: number | null;
+}
+
+export interface AgentMetricsData {
+  days: number;
+  overall_eval_count: number;
+  overall_avg_satisfaction_pct: number | null;
+  overall_first_pass_rate_pct: number | null;
+  by_agent: AgentMetricBucket[];
+  proposal_impacts: ProposalImpactItem[];
+}

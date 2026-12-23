@@ -11,6 +11,7 @@ from app.config import DEFAULT_SEED_PASSWORD, settings
 from app.database import SessionLocal
 from app.errors import DRIVE_TOKEN_EXPIRED, GuidedHTTPException
 from app.routers import (
+    agent_learning,
     ai_chat,
     auth,
     catalog,
@@ -72,6 +73,7 @@ app.include_router(piecework.router)
 app.include_router(tech_meeting.router)
 app.include_router(kb_and_kaizen.router)
 app.include_router(ai_chat.router)
+app.include_router(agent_learning.router)
 app.include_router(guide.router)
 
 

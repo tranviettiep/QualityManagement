@@ -2253,3 +2253,222 @@ class LfcOfflineBatchSyncOut(BaseModel):
     skipped_duplicates: int
     errors: list[str] = Field(default_factory=list)
     failed_event_ids: list[str] = Field(default_factory=list)
+
+
+# ==============================================================================
+# Vòng lặp Tự học 4 Agent & Đề xuất Cải tiến Hàng ngày
+# ==============================================================================
+class AgentLessonCreate(BaseModel):
+    agent_name: str
+    lesson_key: str | None = None
+    category: str = "general"
+    title: str
+    symptom: str | None = None
+    root_cause: str | None = None
+    rule_fix: str | None = None
+    raw_markdown: str
+    source_file: str | None = None
+    product_code: str | None = None
+    submitted_host: str | None = None
+
+
+class AgentLessonBatchCreate(BaseModel):
+    lessons: list[AgentLessonCreate] = Field(default_factory=list)
+
+
+class AgentLessonUpdate(BaseModel):
+    status: str | None = None
+    review_note: str | None = None
+
+
+class AgentLessonOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    agent_name: str
+    lesson_key: str | None = None
+    category: str
+    title: str
+    symptom: str | None = None
+    root_cause: str | None = None
+    rule_fix: str | None = None
+    raw_markdown: str
+    source_file: str | None = None
+    product_code: str | None = None
+    content_hash: str
+    status: str
+    review_note: str | None = None
+    promoted_kb_entry_id: int | None = None
+    submitted_by: str
+    submitted_host: str | None = None
+    reviewed_by: str | None = None
+    reviewed_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class AgentLessonUpsertResultOut(BaseModel):
+    lesson: AgentLessonOut
+    created: bool
+    updated: bool = False
+
+
+class AgentLessonBatchResultOut(BaseModel):
+    created_count: int
+    updated_count: int = 0
+    duplicate_count: int
+    rejected: list[dict[str, str]] = Field(default_factory=list)
+
+
+class AgentProposalCreate(BaseModel):
+    run_date: date | None = None
+    reviewer_source: str = "ANTIGRAVITY_AGENT"
+    agent_name: str
+    proposal_type: str
+    priority: str = "MEDIUM"
+    title: str
+    summary: str
+    target_file: str | None = None
+    proposed_diff: str | None = None
+    rationale: str | None = None
+    related_lesson_ids: list[int] | None = None
+
+
+class AgentProposalBatchCreate(BaseModel):
+    proposals: list[AgentProposalCreate] = Field(default_factory=list)
+    notify_email: bool = False
+
+
+class AgentProposalDecision(BaseModel):
+    status: str  # APPROVED | REJECTED
+    decision_note: str | None = None
+
+
+class AgentProposalApplyMark(BaseModel):
+    applied_commit: str | None = None
+    decision_note: str | None = None
+
+
+class AgentProposalOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    run_date: date
+    reviewer_source: str
+    agent_name: str
+    proposal_type: str
+    priority: str
+    title: str
+    summary: str
+    target_file: str | None = None
+    proposed_diff: str | None = None
+    rationale: str | None = None
+    related_lesson_ids: list[int] | None = None
+    status: str
+    decision_note: str | None = None
+    decided_by: str | None = None
+    decided_at: datetime | None = None
+    applied_by: str | None = None
+    applied_at: datetime | None = None
+    applied_commit: str | None = None
+    created_by: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class AgentLearningSummaryOut(BaseModel):
+    total_lessons: int
+    pending_lessons: int
+    approved_lessons: int
+    promoted_lessons: int
+    total_proposals: int
+    pending_proposals: int
+    approved_unapplied_proposals: int
+    applied_proposals: int
+    last_run_date: date | None = None
+    by_agent: dict[str, int] = Field(default_factory=dict)
+
+
+class AgentQuickReviewResultOut(BaseModel):
+    mode: str  # llm | heuristic
+    analyzed_lessons: int
+    created_count: int
+    proposals: list[AgentProposalOut] = Field(default_factory=list)
+    note: str = ""
+
+
+class AgentEvaluationCreate(BaseModel):
+    agent_name: str
+    task_ref: str | None = None
+    task_summary: str
+    outcome_level: str  # PASS_FIRST_TRY | MINOR_FIX | MAJOR_REWORK | FAILED
+    satisfaction_pct: int | None = Field(default=None, ge=0, le=100)
+    iterations: int = Field(default=1, ge=1, le=50)
+    auto_gate_status: str | None = None  # PASS | PASS_WITH_WARNINGS | FAIL | NA
+    failure_tags: list[str] = Field(default_factory=list)
+    user_note: str | None = None
+    evaluated_host: str | None = None
+
+
+class AgentEvaluationVerify(BaseModel):
+    verified_outcome: str  # VERIFIED_OK | VERIFIED_PARTIAL | VERIFIED_WRONG
+    verified_note: str | None = None
+
+
+class AgentEvaluationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    agent_name: str
+    task_ref: str | None = None
+    task_summary: str
+    outcome_level: str
+    satisfaction_pct: int
+    first_pass_ok: bool
+    iterations: int
+    auto_gate_status: str | None = None
+    failure_tags: list[str] | None = None
+    user_note: str | None = None
+    verified_outcome: str | None = None
+    verified_note: str | None = None
+    evaluated_by: str
+    evaluated_host: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class AgentMetricTagCountOut(BaseModel):
+    tag: str
+    count: int
+
+
+class AgentMetricBucketOut(BaseModel):
+    agent_name: str
+    eval_count: int
+    avg_satisfaction_pct: float | None = None
+    first_pass_rate_pct: float | None = None
+    avg_iterations: float | None = None
+    verified_count: int = 0
+    verified_ok_rate_pct: float | None = None
+    top_failure_tags: list[AgentMetricTagCountOut] = Field(default_factory=list)
+
+
+class ProposalImpactOut(BaseModel):
+    proposal_id: int
+    title: str
+    agent_name: str
+    applied_at: datetime
+    before_avg_pct: float | None = None
+    before_count: int = 0
+    after_avg_pct: float | None = None
+    after_count: int = 0
+    delta_pct: float | None = None
+
+
+class AgentMetricsOut(BaseModel):
+    days: int
+    overall_eval_count: int
+    overall_avg_satisfaction_pct: float | None = None
+    overall_first_pass_rate_pct: float | None = None
+    by_agent: list[AgentMetricBucketOut] = Field(default_factory=list)
+    proposal_impacts: list[ProposalImpactOut] = Field(default_factory=list)

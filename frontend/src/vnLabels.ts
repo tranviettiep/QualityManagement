@@ -131,3 +131,64 @@ export const formatEffectivenessStatus = (st?: string | null): string =>
 
 export const formatAiOperationType = (op?: string | null): string =>
   (op && AI_OPERATION_TYPE_LABELS[op]) || op || '';
+
+export const AGENT_NAME_LABELS: Record<string, string> = {
+  'vico-casting-professor': 'Giáo sư đúc VICO',
+  'cad-expert': 'CAD Expert',
+  'cam-expert': 'CAM Expert',
+  'foundry-engineer': 'Foundry Engineer',
+  ALL: 'Tất cả Agent',
+};
+
+export const AGENT_LESSON_STATUS_LABELS: Record<string, string> = {
+  PENDING_REVIEW: 'Chờ duyệt',
+  APPROVED: 'Đã duyệt',
+  MERGED: 'Đã gộp',
+  REJECTED: 'Từ chối',
+};
+
+export const AGENT_PROPOSAL_TYPE_LABELS: Record<string, string> = {
+  LESSON_DEDUP: 'Tinh gọn / Gộp trùng',
+  PROMPT_UPDATE: 'Cập nhật Prompt/Skill',
+  RULE_UPDATE: 'Bổ sung Quy tắc',
+  SCRIPT_FIX: 'Sửa Script',
+  PROMOTE_TO_KB: 'Đẩy Kho Tri Thức',
+};
+
+export const AGENT_PROPOSAL_STATUS_LABELS: Record<string, string> = {
+  PENDING: 'Chờ duyệt',
+  APPROVED: 'Đã chấp thuận',
+  REJECTED: 'Đã từ chối',
+  APPLIED: 'Đã áp dụng',
+};
+
+export const formatAgentName = (name?: string | null): string =>
+  (name && AGENT_NAME_LABELS[name]) || name || '';
+
+export const formatAgentLessonStatus = (st?: string | null): string =>
+  (st && AGENT_LESSON_STATUS_LABELS[st]) || st || '';
+
+export const formatAgentProposalType = (t?: string | null): string =>
+  (t && AGENT_PROPOSAL_TYPE_LABELS[t]) || t || '';
+
+export const formatAgentProposalStatus = (st?: string | null): string =>
+  (st && AGENT_PROPOSAL_STATUS_LABELS[st]) || st || '';
+
+export const EVAL_OUTCOME_LABELS: Record<string, string> = {
+  PASS_FIRST_TRY: '100% · Đạt ngay lần đầu',
+  MINOR_FIX: '75% · Đạt, sửa nhẹ',
+  MAJOR_REWORK: '40% · Phải sửa nhiều',
+  FAILED: '0% · Sai / Không dùng được',
+};
+
+export const VERIFIED_OUTCOME_LABELS: Record<string, string> = {
+  VERIFIED_OK: 'Hậu kiểm: Đúng',
+  VERIFIED_PARTIAL: 'Hậu kiểm: Đúng 1 phần',
+  VERIFIED_WRONG: 'Hậu kiểm: Sai',
+};
+
+export const formatEvalOutcome = (lv?: string | null): string =>
+  (lv && EVAL_OUTCOME_LABELS[lv]) || lv || '';
+
+export const formatVerifiedOutcome = (st?: string | null): string =>
+  (st && VERIFIED_OUTCOME_LABELS[st]) || st || '';

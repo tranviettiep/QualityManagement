@@ -3,6 +3,7 @@ import {
   Activity,
   ArrowLeft,
   BookOpen,
+  Bot,
   Building2,
   CheckCircle2,
   ClipboardList,
@@ -27,6 +28,7 @@ import {
 } from 'lucide-react';
 import { apiFetch, apiPostFormData } from '../api';
 import { ConfirmReasonModal } from './ui/ConfirmReasonModal';
+import { AgentLearningPanel } from './AgentLearningPanel';
 import { useEscapeKey } from '../hooks/useEscapeKey';
 import { useToast } from './ui/ToastProvider';
 import {
@@ -64,7 +66,7 @@ const SOURCE_TYPES = [
   { value: 'REFERENCE_BOOK', label: 'Sách & Giáo trình đúc độc quyền (Bậc 5 — Tự chia chương/trang)' },
 ];
 
-type SubTabKey = 'kb' | 'ontology' | 'governance';
+type SubTabKey = 'kb' | 'ontology' | 'governance' | 'agent_ops';
 type KbCreateMode = 'upload' | 'lesson' | null;
 type KbColKey = 'scope' | 'product' | 'vector' | 'status';
 type OntologySubView = 'rules' | 'plant_profile';
@@ -96,11 +98,16 @@ function useIsMobile(): boolean {
   return isMobile;
 }
 
-export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session }) => {
+export const KaizenAndKbPage: React.FC<{
+  session: AuthSession;
+  initialSubTab?: SubTabKey;
+  onAgentDataChanged?: () => void;
+}> = ({ session, initialSubTab, onAgentDataChanged }) => {
   const { toast } = useToast();
   const isMobile = useIsMobile();
   const canManageKb = Boolean(session.permissions['kb.curate']);
   const canViewCatalog = Boolean(session.permissions['catalog.view']);
+  const canViewAgentOps = Boolean(session.permissions['ai_chat.access']);
   const canViewAiGovernance =
     session.user.role_code === 'BAN_GIAM_DOC' ||
     Boolean(session.permissions['system_settings.manage_rbac']);
@@ -108,7 +115,12 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
     session.permissions['system_settings.manage_rbac'],
   );
 
-  const [subTab, setSubTab] = useState<SubTabKey>('kb');
+  const [subTab, setSubTab] = useState<SubTabKey>(initialSubTab || 'kb');
+  const [agentPendingCount, setAgentPendingCount] = useState<number>(0);
+
+  useEffect(() => {
+    if (initialSubTab) setSubTab(initialSubTab);
+  }, [initialSubTab]);
   const [refreshing, setRefreshing] = useState(false);
 
   // Confirm modal states (reindex & mark obsolete)
@@ -855,8 +867,38 @@ export const KaizenAndKbPage: React.FC<{ session: AuthSession }> = ({ session })
               ) &amp; Kiểm Chuẩn
             </button>
           )}
+
+          {canViewAgentOps && (
+            <button
+              type="button"
+              onClick={() => setSubTab('agent_ops')}
+              className={`flex items-center gap-1.5 pb-2.5 -mb-px border-b-2 text-[13.5px] whitespace-nowrap transition-colors ${
+                subTab === 'agent_ops'
+                  ? 'border-[#4F46E5] text-[#4F46E5] font-semibold'
+                  : 'border-transparent text-[#667085] hover:text-[#101828] font-medium'
+              }`}
+            >
+              <Bot className="w-4 h-4" />
+              Học tập &amp; Cải tiến Agent
+              {agentPendingCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-semibold tabular-nums">
+                  {agentPendingCount} đề xuất
+                </span>
+              )}
+            </button>
+          )}
         </div>
       </div>
+
+      {subTab === 'agent_ops' && canViewAgentOps && (
+        <AgentLearningPanel
+          session={session}
+          onSummaryChange={(s) => {
+            setAgentPendingCount(s.pending_proposals);
+            onAgentDataChanged?.();
+          }}
+        />
+      )}
 
       {/* =====================================================================
           TAB 1: KHO TRI THỨC ĐA ĐỊNH DẠNG, PHÂN CẤP NGUỒN & DUYỆT SONG SONG R&D

@@ -208,6 +208,9 @@ const AppShell: React.FC = () => {
     shiftCode: string;
   } | null>(null);
   const [reminders, setReminders] = useState<AppReminderItem[]>([]);
+  const [kbInitialSubTab, setKbInitialSubTab] = useState<
+    'kb' | 'ontology' | 'governance' | 'agent_ops' | undefined
+  >(undefined);
   const [loading, setLoading] = useState(true);
   const [guideTarget, setGuideTarget] = useState<GuideTarget | null>(null);
   // Trung tâm hướng dẫn là một trang riêng (?tab=user_guide), không thuộc 10 phân hệ
@@ -506,18 +509,26 @@ const AppShell: React.FC = () => {
       Boolean(session.permissions['piecework.view']) &&
       getWorkshopPermissions(session).allowPiecework;
     const canTm = Boolean(session.permissions['tech_meeting.view']);
-    if (!canPw && !canTm) {
+    const canAgentCurate = Boolean(
+      session.permissions['kb.curate'] && session.permissions['ai_chat.access'],
+    );
+    if (!canPw && !canTm && !canAgentCurate) {
       setReminders([]);
       return;
     }
     try {
-      const [pwRes, tmRes] = await Promise.allSettled([
+      const [pwRes, tmRes, agentRes] = await Promise.allSettled([
         canPw
           ? apiFetch<PieceworkClaimSheetItem[]>('/api/piecework/sheets')
           : Promise.resolve<PieceworkClaimSheetItem[]>([]),
         canTm
           ? apiFetch<DefectTicketItem[]>('/api/tech-meeting/tickets')
           : Promise.resolve<DefectTicketItem[]>([]),
+        canAgentCurate
+          ? apiFetch<{ pending_proposals: number; approved_unapplied_proposals: number }>(
+              '/api/agent-lessons/summary',
+            )
+          : Promise.resolve(null),
       ]);
 
       const merged: AppReminderItem[] = [];
@@ -528,6 +539,22 @@ const AppShell: React.FC = () => {
       }
       if (canTm && tmRes.status === 'fulfilled') {
         merged.push(...buildAppRemindersFromTickets(tmRes.value));
+      }
+      if (
+        canAgentCurate &&
+        agentRes.status === 'fulfilled' &&
+        agentRes.value &&
+        agentRes.value.pending_proposals > 0
+      ) {
+        merged.push({
+          id: 'agent-proposals-pending',
+          kind: 'AGENT_PROPOSALS',
+          badgeLabel: 'Cải tiến AI',
+          ticketId: 0,
+          ticketCode: 'AGENT-OPS',
+          title: `${agentRes.value.pending_proposals} đề xuất cải tiến Agent đang chờ duyệt`,
+          detail: 'Mở Kho Tri Thức & AI → Học tập & Cải tiến Agent để xem diff và quyết định.',
+        });
       }
       setReminders(merged);
     } catch {
@@ -995,6 +1022,10 @@ const AppShell: React.FC = () => {
           setJumpPieceworkSheetId(sheetId);
           navigateToTab('piecework_sheets');
         }}
+        onOpenReminderAgentOps={() => {
+          setKbInitialSubTab('agent_ops');
+          navigateToTab('kaizen');
+        }}
       >
         <ErrorBoundary resetKey={activeTab}>
           <Suspense fallback={<PageLoadingFallback />}>
@@ -1102,7 +1133,10 @@ const AppShell: React.FC = () => {
                   externalFocusTicketId={jumpTicketId}
                   onClearExternalFocusTicket={() => setJumpTicketId(null)}
                   onTicketsSynced={(tks) =>
-                    setReminders(buildAppRemindersFromTickets(tks))
+                    setReminders((prev) => [
+                      ...buildAppRemindersFromTickets(tks),
+                      ...prev.filter((r) => r.kind === 'AGENT_PROPOSALS'),
+                    ])
                   }
                   onJumpToProductDossier={(productId) => {
                     setJumpProductId(productId);
@@ -1132,7 +1166,13 @@ const AppShell: React.FC = () => {
                 <KaizenProjectsPage session={session} />
               )}
 
-              {activeTab === 'kaizen' && <KaizenAndKbPage session={session} />}
+              {activeTab === 'kaizen' && (
+                <KaizenAndKbPage
+                  session={session}
+                  initialSubTab={kbInitialSubTab}
+                  onAgentDataChanged={refreshReminders}
+                />
+              )}
 
               {activeTab === 'rbac_settings' && (
                 <RbacSettingsPage

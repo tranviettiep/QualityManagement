@@ -1812,3 +1812,135 @@ class LfcFlaskCluster(Base):
     report_line: Mapped["ReportLine | None"] = relationship(
         back_populates="lfc_clusters"
     )
+
+
+class AgentLesson(Base):
+    """Bài học kỹ thuật/vận hành tự động thu thập từ 4 AI Agent (tách khỏi RAG sản xuất)."""
+
+    __tablename__ = "agent_lessons"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    agent_name: Mapped[str] = mapped_column(
+        String(64), index=True, nullable=False
+    )  # vico-casting-professor | cad-expert | cam-expert | foundry-engineer
+    lesson_key: Mapped[str | None] = mapped_column(String(64), index=True, nullable=True)
+    category: Mapped[str] = mapped_column(
+        String(64), default="general", index=True, nullable=False
+    )
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    symptom: Mapped[str | None] = mapped_column(Text, nullable=True)
+    root_cause: Mapped[str | None] = mapped_column(Text, nullable=True)
+    rule_fix: Mapped[str | None] = mapped_column(Text, nullable=True)
+    raw_markdown: Mapped[str] = mapped_column(Text, nullable=False)
+    source_file: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    product_code: Mapped[str | None] = mapped_column(String(64), index=True, nullable=True)
+    content_hash: Mapped[str] = mapped_column(
+        String(64), unique=True, index=True, nullable=False
+    )
+    status: Mapped[str] = mapped_column(
+        String(32), default="PENDING_REVIEW", index=True, nullable=False
+    )  # PENDING_REVIEW | APPROVED | MERGED | REJECTED
+    review_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    promoted_kb_entry_id: Mapped[int | None] = mapped_column(
+        ForeignKey("knowledge_entries.id", ondelete="SET NULL"), nullable=True
+    )
+    submitted_by: Mapped[str] = mapped_column(String(150), nullable=False)
+    submitted_host: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    reviewed_by: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    promoted_kb_entry: Mapped["KnowledgeEntry | None"] = relationship()
+
+
+class AgentImprovementProposal(Base):
+    """Đề xuất cải tiến Agent (tinh gọn sổ tay, sửa prompt/skill, vá script) chờ duyệt thủ công."""
+
+    __tablename__ = "agent_improvement_proposals"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_date: Mapped[date] = mapped_column(Date, index=True, nullable=False)
+    reviewer_source: Mapped[str] = mapped_column(
+        String(32), default="ANTIGRAVITY_AGENT", nullable=False
+    )  # ANTIGRAVITY_AGENT | QMS_AI_QUICK
+    agent_name: Mapped[str] = mapped_column(
+        String(64), index=True, nullable=False
+    )  # vico-casting-professor | cad-expert | cam-expert | foundry-engineer | ALL
+    proposal_type: Mapped[str] = mapped_column(
+        String(32), index=True, nullable=False
+    )  # LESSON_DEDUP | PROMPT_UPDATE | RULE_UPDATE | SCRIPT_FIX | PROMOTE_TO_KB
+    priority: Mapped[str] = mapped_column(
+        String(16), default="MEDIUM", nullable=False
+    )  # HIGH | MEDIUM | LOW
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    target_file: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    proposed_diff: Mapped[str | None] = mapped_column(Text, nullable=True)
+    rationale: Mapped[str | None] = mapped_column(Text, nullable=True)
+    related_lesson_ids: Mapped[list[int] | None] = mapped_column(JSON, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(32), default="PENDING", index=True, nullable=False
+    )  # PENDING | APPROVED | REJECTED | APPLIED
+    decision_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_by: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    applied_by: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    applied_commit: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    created_by: Mapped[str] = mapped_column(String(150), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+
+class AgentTaskEvaluation(Base):
+    """Đánh giá mức độ hoàn thành / % hài lòng & tín hiệu kỹ thuật cho từng ca làm việc của Agent."""
+
+    __tablename__ = "agent_task_evaluations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    agent_name: Mapped[str] = mapped_column(
+        String(64), index=True, nullable=False
+    )  # vico-casting-professor | cad-expert | cam-expert | foundry-engineer
+    task_ref: Mapped[str | None] = mapped_column(String(120), index=True, nullable=True)
+    task_summary: Mapped[str] = mapped_column(String(255), nullable=False)
+    outcome_level: Mapped[str] = mapped_column(
+        String(24), index=True, nullable=False
+    )  # PASS_FIRST_TRY | MINOR_FIX | MAJOR_REWORK | FAILED
+    satisfaction_pct: Mapped[int] = mapped_column(Integer, nullable=False)
+    first_pass_ok: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    iterations: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    auto_gate_status: Mapped[str | None] = mapped_column(
+        String(32), nullable=True
+    )  # PASS | PASS_WITH_WARNINGS | FAIL | NA
+    failure_tags: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    user_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    verified_outcome: Mapped[str | None] = mapped_column(
+        String(24), nullable=True
+    )  # VERIFIED_OK | VERIFIED_PARTIAL | VERIFIED_WRONG
+    verified_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    evaluated_by: Mapped[str] = mapped_column(String(150), nullable=False)
+    evaluated_host: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )

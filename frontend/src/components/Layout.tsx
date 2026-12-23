@@ -57,7 +57,8 @@ export type ReminderKind =
   | 'OVERDUE_ACTION'
   | 'PIECEWORK_KSCL'
   | 'PIECEWORK_DIRECTOR'
-  | 'PIECEWORK_RETURNED';
+  | 'PIECEWORK_RETURNED'
+  | 'AGENT_PROPOSALS';
 
 export interface AppReminderItem {
   id: string;
@@ -222,6 +223,7 @@ interface LayoutProps {
   reminders?: AppReminderItem[];
   onOpenReminderTicket?: (ticketId: number) => void;
   onOpenReminderPieceworkSheet?: (sheetId: number) => void;
+  onOpenReminderAgentOps?: () => void;
   onRefreshReminders?: () => void;
   children: React.ReactNode;
 }
@@ -286,6 +288,7 @@ export const Layout: React.FC<LayoutProps> = ({
   reminders = [],
   onOpenReminderTicket,
   onOpenReminderPieceworkSheet,
+  onOpenReminderAgentOps,
   onRefreshReminders,
   children,
 }) => {
@@ -1217,6 +1220,11 @@ export const Layout: React.FC<LayoutProps> = ({
                                   onClick={() => {
                                     setBellOpen(false);
                                     if (
+                                      item.kind === 'AGENT_PROPOSALS' &&
+                                      onOpenReminderAgentOps
+                                    ) {
+                                      onOpenReminderAgentOps();
+                                    } else if (
                                       item.pieceworkSheetId &&
                                       onOpenReminderPieceworkSheet
                                     ) {
