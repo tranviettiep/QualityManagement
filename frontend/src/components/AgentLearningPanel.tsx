@@ -11,7 +11,6 @@ import {
   Copy,
   FileCode2,
   RefreshCw,
-  Send,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -27,7 +26,6 @@ import type {
   AgentProposalItem,
   AgentQuickReviewResult,
   AuthSession,
-  EvalOutcomeLevel,
 } from '../types';
 import {
   formatAgentLessonStatus,
@@ -37,47 +35,6 @@ import {
   formatEvalOutcome,
   formatVerifiedOutcome,
 } from '../vnLabels';
-
-const FAILURE_TAG_PRESETS = [
-  'Đọc sai bản vẽ',
-  'TechDraw',
-  'Lỗi script/tool',
-  'Suy luận luyện kim sai',
-  'Thiếu dữ liệu xưởng',
-  'Sai quy chuẩn',
-];
-
-const OUTCOME_BTNS: {
-  key: EvalOutcomeLevel;
-  pct: number;
-  label: string;
-  activeCls: string;
-}[] = [
-  {
-    key: 'PASS_FIRST_TRY',
-    pct: 100,
-    label: '100% Đạt ngay',
-    activeCls: 'bg-emerald-600 text-white border-emerald-600',
-  },
-  {
-    key: 'MINOR_FIX',
-    pct: 75,
-    label: '75% Sửa nhẹ',
-    activeCls: 'bg-sky-600 text-white border-sky-600',
-  },
-  {
-    key: 'MAJOR_REWORK',
-    pct: 40,
-    label: '40% Sửa nhiều',
-    activeCls: 'bg-amber-500 text-white border-amber-500',
-  },
-  {
-    key: 'FAILED',
-    pct: 0,
-    label: '0% Sai',
-    activeCls: 'bg-rose-600 text-white border-rose-600',
-  },
-];
 
 const AGENT_OPTIONS = [
   { value: 'ALL', label: 'Tất cả Agent' },
@@ -139,18 +96,6 @@ export const AgentLearningPanel: React.FC<AgentLearningPanelProps> = ({
   const [reviewing, setReviewing] = useState<boolean>(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<number | null>(null);
-
-  // Quick 1-click evaluation form state
-  const [evalAgent, setEvalAgent] = useState<string>('vico-casting-professor');
-  const [evalTaskRef, setEvalTaskRef] = useState<string>('');
-  const [evalSummary, setEvalSummary] = useState<string>('');
-  const [evalOutcome, setEvalOutcome] =
-    useState<EvalOutcomeLevel>('PASS_FIRST_TRY');
-  const [evalIterations, setEvalIterations] = useState<number>(1);
-  const [evalGate, setEvalGate] = useState<string>('NA');
-  const [evalTags, setEvalTags] = useState<string[]>([]);
-  const [evalNote, setEvalNote] = useState<string>('');
-  const [submittingEval, setSubmittingEval] = useState<boolean>(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -332,50 +277,6 @@ export const AgentLearningPanel: React.FC<AgentLearningPanelProps> = ({
     const ok = await copyTextToClipboard(PULL_CMD);
     if (ok) toast.success('Đã sao chép lệnh pull-approved.');
     else toast.error('Không sao chép được lệnh.');
-  };
-
-  const toggleEvalTag = (tag: string) => {
-    setEvalTags((prev) =>
-      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag],
-    );
-  };
-
-  const handleSubmitEvaluation = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!evalSummary.trim()) {
-      toast.error('Vui lòng nhập tóm tắt ngắn công việc vừa thực hiện.');
-      return;
-    }
-    setSubmittingEval(true);
-    try {
-      await apiFetch('/api/agent-lessons/evaluations', {
-        method: 'POST',
-        body: JSON.stringify({
-          agent_name: evalAgent,
-          task_ref: evalTaskRef.trim() || null,
-          task_summary: evalSummary.trim(),
-          outcome_level: evalOutcome,
-          iterations: evalIterations,
-          auto_gate_status: evalGate,
-          failure_tags: evalOutcome === 'PASS_FIRST_TRY' ? [] : evalTags,
-          user_note: evalNote.trim() || null,
-        }),
-      });
-      toast.success('Đã lưu đánh giá mức độ hoàn thành Agent.');
-      setEvalTaskRef('');
-      setEvalSummary('');
-      setEvalIterations(1);
-      setEvalGate('NA');
-      setEvalTags([]);
-      setEvalNote('');
-      await loadData();
-    } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : 'Lưu đánh giá thất bại.',
-      );
-    } finally {
-      setSubmittingEval(false);
-    }
   };
 
   const handleVerifyEval = async (
@@ -992,125 +893,10 @@ export const AgentLearningPanel: React.FC<AgentLearningPanelProps> = ({
             })}
           </div>
 
-          {/* 1-Click Quick Evaluation Form */}
-          <form
-            onSubmit={(e) => void handleSubmitEvaluation(e)}
-            className="rounded-xl border border-[#E5E7EB] bg-white p-4 space-y-3"
-          >
-            <div className="text-[13px] font-bold text-[#101828]">
-              Chấm nhanh 1 ca làm việc (3 giây)
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-2.5">
-              <select
-                value={evalAgent}
-                onChange={(e) => setEvalAgent(e.target.value)}
-                className="h-8 rounded-lg border border-slate-200 px-2.5 text-xs"
-              >
-                {AGENT_OPTIONS.filter((o) => o.value !== 'ALL').map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="text"
-                value={evalTaskRef}
-                onChange={(e) => setEvalTaskRef(e.target.value)}
-                placeholder="Mã SP / Chi tiết (VD: AL.WW02)"
-                className="h-8 rounded-lg border border-slate-200 px-2.5 text-xs"
-              />
-              <input
-                type="text"
-                value={evalSummary}
-                onChange={(e) => setEvalSummary(e.target.value)}
-                placeholder="Tóm tắt ngắn công việc (bắt buộc)"
-                className="h-8 rounded-lg border border-slate-200 px-2.5 text-xs md:col-span-2"
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {OUTCOME_BTNS.map((btn) => (
-                <button
-                  key={btn.key}
-                  type="button"
-                  onClick={() => setEvalOutcome(btn.key)}
-                  className={`px-3 py-1.5 rounded-lg border text-[11.5px] font-semibold transition-colors ${
-                    evalOutcome === btn.key
-                      ? btn.activeCls
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  {btn.label}
-                </button>
-              ))}
-              <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 ml-auto">
-                Vòng sửa:
-                <input
-                  type="number"
-                  min={1}
-                  max={50}
-                  value={evalIterations}
-                  onChange={(e) =>
-                    setEvalIterations(Math.max(1, Number(e.target.value) || 1))
-                  }
-                  className="h-7 w-14 rounded border border-slate-200 px-1.5 text-xs"
-                />
-              </label>
-              <select
-                value={evalGate}
-                onChange={(e) => setEvalGate(e.target.value)}
-                className="h-7 rounded border border-slate-200 px-2 text-[11px]"
-              >
-                <option value="NA">Gate: N/A</option>
-                <option value="PASS">Gate: PASS</option>
-                <option value="PASS_WITH_WARNINGS">Gate: WARN</option>
-                <option value="FAIL">Gate: FAIL</option>
-              </select>
-            </div>
-
-            {evalOutcome !== 'PASS_FIRST_TRY' && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-semibold text-slate-500">
-                  Nhãn lỗi:
-                </span>
-                {FAILURE_TAG_PRESETS.map((tag) => {
-                  const active = evalTags.includes(tag);
-                  return (
-                    <button
-                      key={tag}
-                      type="button"
-                      onClick={() => toggleEvalTag(tag)}
-                      className={`px-2 py-0.5 rounded-full border text-[11px] ${
-                        active
-                          ? 'bg-rose-600 text-white border-rose-600 font-semibold'
-                          : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                      }`}
-                    >
-                      {tag}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            <div className="flex flex-col sm:flex-row gap-2">
-              <input
-                type="text"
-                value={evalNote}
-                onChange={(e) => setEvalNote(e.target.value)}
-                placeholder="Ghi chú thêm (không ghi thông tin hợp đồng/báo giá)"
-                className="h-8 flex-1 rounded-lg border border-slate-200 px-2.5 text-xs"
-              />
-              <button
-                type="submit"
-                disabled={submittingEval}
-                className="h-8 px-4 rounded-lg bg-[#4F46E5] text-white hover:bg-[#4338CA] inline-flex items-center justify-center gap-1.5 font-semibold disabled:opacity-60"
-              >
-                <Send className="w-3.5 h-3.5" />
-                {submittingEval ? 'Đang lưu...' : 'Ghi nhận đánh giá'}
-              </button>
-            </div>
-          </form>
+          {/* Info banner: scores collected automatically at end of Antigravity session */}
+          <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 px-4 py-2.5 text-[11.5px] text-indigo-900">
+            Điểm đánh giá được thu thập <strong>tự động 1 chạm ở cuối mỗi ca làm việc tại Antigravity</strong> và đồng bộ về đây để theo dõi hiệu quả &amp; hậu kiểm thực tế (không cần chấm thủ công trên Web QMS).
+          </div>
 
           {/* Before/After 14d Impact of APPLIED Proposals */}
           {(metrics?.proposal_impacts?.length ?? 0) > 0 && (
