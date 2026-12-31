@@ -75,6 +75,7 @@ interface DraftPourGroup {
   group_code: string;
   vacuum_actual_min_kgcm2: string;
   vacuum_actual_max_kgcm2: string;
+  vacuum_source?: string | null;
   pour_temp_c: string;
   pour_weight_kg: string;
   pour_time_s: string;
@@ -90,6 +91,7 @@ interface DraftCastLine {
   cast_qty_text: string;
   vacuum_actual_min_kgcm2: string;
   vacuum_actual_max_kgcm2: string;
+  vacuum_source?: string | null;
   pour_temp_actual_c: string;
   pour_weight_kg: string;
   pour_time_s: string;
@@ -108,6 +110,38 @@ interface DraftCastLine {
   lfc_line_key?: string | null;
   lfc_clusters?: LfcClusterBriefItem[];
   plan_hint?: string;
+}
+
+function renderVacuumSourceBadge(source?: string | null) {
+  if (source === 'P_SAND') {
+    return (
+      <span
+        className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold leading-none shrink-0"
+        style={{
+          backgroundColor: 'var(--vico-success-soft)',
+          color: 'var(--vico-success-text)',
+        }}
+        title="Đo trực tiếp tại thùng cát (p_sand)"
+      >
+        Cát
+      </span>
+    );
+  }
+  if (source === 'P_SOURCE') {
+    return (
+      <span
+        className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold leading-none shrink-0"
+        style={{
+          backgroundColor: 'var(--vico-warning-soft)',
+          color: 'var(--vico-warning-text)',
+        }}
+        title="Đo tại đường ống nguồn (p_source); định mức HDCN áp dụng cho áp suất cát"
+      >
+        Nguồn
+      </span>
+    );
+  }
+  return null;
 }
 
 let bm0402UidSeq = 1;
@@ -408,6 +442,7 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
           pg.vacuum_actual_min_kgcm2 != null ? String(pg.vacuum_actual_min_kgcm2) : '',
         vacuum_actual_max_kgcm2:
           pg.vacuum_actual_max_kgcm2 != null ? String(pg.vacuum_actual_max_kgcm2) : '',
+        vacuum_source: pg.vacuum_source ?? null,
         pour_temp_c: pg.pour_temp_c != null ? String(pg.pour_temp_c) : '',
         pour_weight_kg: pg.pour_weight_kg != null ? String(pg.pour_weight_kg) : '',
         pour_time_s: pg.pour_time_s != null ? String(pg.pour_time_s) : '',
@@ -432,6 +467,7 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
             inheritFromGroup || ln.vacuum_actual_max_kgcm2 == null
               ? ''
               : String(ln.vacuum_actual_max_kgcm2),
+          vacuum_source: inheritFromGroup ? null : ln.vacuum_source ?? null,
           pour_temp_actual_c:
             inheritFromGroup || ln.pour_temp_actual_c == null
               ? ''
@@ -561,10 +597,16 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
       return { text: def, isCustom: false };
     };
 
+    const vacSource =
+      ln.vacuum_actual_min_kgcm2.trim() || ln.vacuum_actual_max_kgcm2.trim()
+        ? ln.vacuum_source ?? null
+        : pg?.vacuum_source ?? ln.vacuum_source ?? null;
+
     return {
       prod,
       vmin,
       vmax,
+      vacSource,
       temp,
       wt,
       tm,
@@ -600,6 +642,7 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
           group_code: g.group_code.trim(),
           vacuum_actual_min_kgcm2: numOrNull(g.vacuum_actual_min_kgcm2),
           vacuum_actual_max_kgcm2: numOrNull(g.vacuum_actual_max_kgcm2),
+          vacuum_source: g.vacuum_source ?? null,
           pour_temp_c: numOrNull(g.pour_temp_c),
           pour_weight_kg: numOrNull(g.pour_weight_kg),
           pour_time_s: numOrNull(g.pour_time_s),
@@ -614,6 +657,7 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
         cast_qty_text: l.cast_qty_text.trim() || '1x1',
         vacuum_actual_min_kgcm2: numOrNull(l.vacuum_actual_min_kgcm2),
         vacuum_actual_max_kgcm2: numOrNull(l.vacuum_actual_max_kgcm2),
+        vacuum_source: l.vacuum_source ?? null,
         pour_temp_actual_c: numOrNull(l.pour_temp_actual_c),
         pour_weight_kg: numOrNull(l.pour_weight_kg),
         pour_time_s: numOrNull(l.pour_time_s),
@@ -830,11 +874,18 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
       );
       const fresh = await apiFetch<BM0402ReportItem>(`/api/reports/bm0402/${res.daily_report_id}`);
       applyReportIfStillCurrent(actionKey, fresh);
-      const msg =
+      const baseMsg =
         res.message ||
         `Đã tổng hợp ${res.synced_lines} dòng từ ThingsBoard & Kế hoạch đúc!`;
+      const warnSuffix =
+        res.warnings && res.warnings.length > 0 ? ` · Lưu ý: ${res.warnings.join(' | ')}` : '';
+      const msg = `${baseMsg}${warnSuffix}`;
       setBanner({ type: 'ok', text: msg });
-      toast.success(msg);
+      if (res.warnings && res.warnings.length > 0) {
+        toast.warning(msg);
+      } else {
+        toast.success(msg);
+      }
     } catch (err) {
       const msg = (err as Error).message;
       setBanner({ type: 'err', text: msg });
@@ -1331,6 +1382,7 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
                         updatePourGroupByUid(pg.uid, (prev) => ({
                           ...prev,
                           vacuum_actual_min_kgcm2: e.target.value,
+                          vacuum_source: 'MANUAL',
                         }))
                       }
                       className="min-h-[44px] md:min-h-0 md:h-8 w-full rounded-md border px-2 font-mono text-xs tabular-nums"
@@ -1357,6 +1409,7 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
                         updatePourGroupByUid(pg.uid, (prev) => ({
                           ...prev,
                           vacuum_actual_max_kgcm2: e.target.value,
+                          vacuum_source: 'MANUAL',
                         }))
                       }
                       className="min-h-[44px] md:min-h-0 md:h-8 w-full rounded-md border px-2 font-mono text-xs tabular-nums"
@@ -1710,6 +1763,7 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
                               updateLineByUid(ln.uid, (prev) => ({
                                 ...prev,
                                 vacuum_actual_min_kgcm2: e.target.value,
+                                vacuum_source: 'MANUAL',
                               }))
                             }
                             className="h-[30px] w-full rounded-md px-1.5 font-mono text-xs tabular-nums focus:outline-none"
@@ -1725,6 +1779,7 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
                               updateLineByUid(ln.uid, (prev) => ({
                                 ...prev,
                                 vacuum_actual_max_kgcm2: e.target.value,
+                                vacuum_source: 'MANUAL',
                               }))
                             }
                             className="h-[30px] w-full rounded-md px-1.5 font-mono text-xs tabular-nums focus:outline-none"
@@ -1760,8 +1815,11 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
                       {eff.vacBad && (
                         <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5" aria-hidden="true" />
                       )}
-                      <span className="whitespace-normal break-words leading-snug">
-                        YC:{eff.vacReq.text || '—'} · TT:{fmtNegVac(eff.vmin, eff.vmax)}
+                      <span className="whitespace-normal break-words leading-snug inline-flex flex-wrap items-center gap-1">
+                        <span>
+                          YC:{eff.vacReq.text || '—'} · TT:{fmtNegVac(eff.vmin, eff.vmax)}
+                        </span>
+                        {renderVacuumSourceBadge(eff.vacSource)}
                       </span>
                     </div>
                   </td>
@@ -1918,11 +1976,11 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
                                   pump_code: e.target.value ? Number(e.target.value) : null,
                                 }))
                               }
-                              title="Chọn Hệ Bơm (Auto tự nhận diện bơm đang hút)"
+                              title="Chọn Bơm 1 hoặc Bơm 2 để đồng bộ áp suất ThingsBoard"
                               className="h-[24px] w-full rounded border px-1 font-mono text-[11px]"
                               style={normalInputBoxStyle}
                             >
-                              <option value="">Auto</option>
+                              <option value="">— Bơm —</option>
                               <option value="1">Bơm 1</option>
                               <option value="2">Bơm 2</option>
                             </select>
@@ -2669,6 +2727,7 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
                             updateLineByUid(ln.uid, (prev) => ({
                               ...prev,
                               vacuum_actual_min_kgcm2: e.target.value,
+                              vacuum_source: 'MANUAL',
                             }))
                           }
                           className="min-h-[44px] w-full rounded-lg px-2 font-mono text-xs tabular-nums focus:outline-none"
@@ -2682,6 +2741,7 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
                             updateLineByUid(ln.uid, (prev) => ({
                               ...prev,
                               vacuum_actual_max_kgcm2: e.target.value,
+                              vacuum_source: 'MANUAL',
                             }))
                           }
                           className="min-h-[44px] w-full rounded-lg px-2 font-mono text-xs tabular-nums focus:outline-none"
@@ -2713,8 +2773,11 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
                       {eff.vacBad && (
                         <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5" aria-hidden="true" />
                       )}
-                      <span>
-                        YC: {eff.vacReq.text || '—'} · TT: {fmtNegVac(eff.vmin, eff.vmax)}
+                      <span className="inline-flex flex-wrap items-center gap-1">
+                        <span>
+                          YC: {eff.vacReq.text || '—'} · TT: {fmtNegVac(eff.vmin, eff.vmax)}
+                        </span>
+                        {renderVacuumSourceBadge(eff.vacSource)}
                       </span>
                     </div>
                   </div>
@@ -2802,7 +2865,7 @@ export const BM0402CastingWorkspace: React.FC<Props> = ({
                           className="min-h-[44px] w-full rounded-lg border px-2 font-mono text-xs"
                           style={normalInputBoxStyle}
                         >
-                          <option value="">Auto</option>
+                          <option value="">— Bơm —</option>
                           <option value="1">Bơm 1</option>
                           <option value="2">Bơm 2</option>
                         </select>

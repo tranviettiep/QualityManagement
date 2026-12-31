@@ -361,6 +361,7 @@ export interface PourGroupItem {
   group_code: string;
   vacuum_actual_min_kgcm2: number | null;
   vacuum_actual_max_kgcm2: number | null;
+  vacuum_source?: 'P_SAND' | 'P_SOURCE' | 'MANUAL' | string | null;
   pour_temp_c: number | null;
   pour_weight_kg: number | null;
   pour_time_s: number | null;
@@ -380,6 +381,7 @@ export interface BM0402LineItem {
   cast_total_pcs: number | null;
   vacuum_actual_min_kgcm2: number | null;
   vacuum_actual_max_kgcm2: number | null;
+  vacuum_source?: 'P_SAND' | 'P_SOURCE' | 'MANUAL' | string | null;
   pour_temp_actual_c: number | null;
   pour_weight_kg: number | null;
   pour_time_s: number | null;
@@ -422,6 +424,7 @@ export interface LfcClusterBriefItem {
   vacuum_batch_id: number | null;
   vacuum_actual_min_kgcm2: number | null;
   vacuum_actual_max_kgcm2: number | null;
+  vacuum_source?: 'P_SAND' | 'P_SOURCE' | 'MANUAL' | string | null;
   vacuum_avg_kgcm2: number | null;
   vacuum_match_note: string | null;
   anomaly_note: string | null;
@@ -1080,6 +1083,7 @@ export interface WorkspaceCastingReportItem {
   vacuum_display: string;
   vacuum_actual_min_kgcm2: number | null;
   vacuum_actual_max_kgcm2: number | null;
+  vacuum_source?: 'P_SAND' | 'P_SOURCE' | 'MANUAL' | string | null;
   pour_temp_c: number | null;
   pour_weight_kg: number | null;
   pour_time_s: number | null;
@@ -1506,7 +1510,7 @@ export interface VacuumSamplePoint {
   p_sand_kgcm2: number | null;
   p_source_kgcm2: number | null;
   delta_p_kgcm2: number | null;
-  p_sand_kpa: number;
+  p_sand_kpa: number | null;
   p_source_kpa: number | null;
   delta_p_kpa: number | null;
   status_word: number;
@@ -1528,6 +1532,7 @@ export interface VacuumClusterOverlayItem {
   pour_speed_kgs: number | null;
   vacuum_actual_min_kgcm2: number | null;
   vacuum_actual_max_kgcm2: number | null;
+  vacuum_source?: 'P_SAND' | 'P_SOURCE' | 'MANUAL' | string | null;
   vacuum_min_req_kgcm2: number | null;
   vacuum_max_req_kgcm2: number | null;
 }
@@ -1672,6 +1677,7 @@ export interface LfcFlaskClusterData {
   vacuum_batch_id: number | null;
   vacuum_actual_min_kgcm2: number | null;
   vacuum_actual_max_kgcm2: number | null;
+  vacuum_source?: 'P_SAND' | 'P_SOURCE' | 'MANUAL' | string | null;
   vacuum_avg_kgcm2: number | null;
   vacuum_matched_samples: number | null;
   vacuum_match_note: string | null;

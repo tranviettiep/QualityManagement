@@ -168,6 +168,7 @@ def get_vacuum_batch_detail(
             pour_speed_kgs=c.pour_speed_kgs,
             vacuum_actual_min_kgcm2=c.vacuum_actual_min_kgcm2,
             vacuum_actual_max_kgcm2=c.vacuum_actual_max_kgcm2,
+            vacuum_source=c.vacuum_source,
             vacuum_min_req_kgcm2=c.product.vacuum_min_kgcm2 if c.product else None,
             vacuum_max_req_kgcm2=c.product.vacuum_max_kgcm2 if c.product else None,
         )

@@ -32,14 +32,21 @@ def _fmt_req_vac(line: ReportLine) -> str:
     return _fmt_num_vn(p.vacuum_max_kgcm2)
 
 
-def _fmt_act_vac(vmin: float | None, vmax: float | None) -> str:
+def _fmt_act_vac(
+    vmin: float | None, vmax: float | None, vacuum_source: str | None = None
+) -> str:
     if vmin is None and vmax is None:
         return ""
     if vmin is not None and vmax is not None:
         if abs(vmin - vmax) < 1e-6:
-            return _fmt_num_vn(vmin)
-        return f"{_fmt_num_vn(vmin)} - {_fmt_num_vn(vmax)}"
-    return _fmt_num_vn(vmin if vmin is not None else vmax)
+            txt = _fmt_num_vn(vmin)
+        else:
+            txt = f"{_fmt_num_vn(vmin)} - {_fmt_num_vn(vmax)}"
+    else:
+        txt = _fmt_num_vn(vmin if vmin is not None else vmax)
+    if txt and vacuum_source == "P_SOURCE":
+        return f"{txt} (N)"
+    return txt
 
 
 def _fmt_req_temp(line: ReportLine) -> str:
@@ -86,7 +93,7 @@ def render_bm0402_report_png(report: DailyReport) -> bytes:
     Vận tốc rót [10.Yêu cầu | 11.Thời gian rót | 12.Thực tế] |
     13.Hiện tượng bất thường (nếu có)
     """
-    col_widths = [44, 215, 115, 195, 70, 74, 88, 92, 74, 96, 68, 145, 200]
+    col_widths = [44, 215, 115, 195, 70, 74, 108, 92, 74, 96, 68, 145, 200]
     total_table_w = sum(col_widths)
     margin = 20
     img_w = total_table_w + margin * 2
@@ -114,7 +121,11 @@ def render_bm0402_report_png(report: DailyReport) -> bytes:
                 4: (line.cast_qty_text or "", None),
                 5: (_fmt_req_vac(line), None),
                 6: (
-                    _fmt_act_vac(line.vacuum_actual_min_kgcm2, line.vacuum_actual_max_kgcm2),
+                    _fmt_act_vac(
+                        line.vacuum_actual_min_kgcm2,
+                        line.vacuum_actual_max_kgcm2,
+                        line.vacuum_source,
+                    ),
                     "vacuum",
                 ),
                 7: (_fmt_req_temp(line), None),
@@ -166,10 +177,13 @@ def render_bm0402_report_png(report: DailyReport) -> bytes:
     if not row_heights:
         row_heights = [48]
 
+    has_source_vac = any(ln.vacuum_source == "P_SOURCE" for ln in report.lines)
+    footnote_h = 26 if has_source_vac else 0
+
     banner_h = 88
     ws_bar_h = 36
     hdr_h = 84
-    img_h = margin * 2 + banner_h + ws_bar_h + hdr_h + sum(row_heights)
+    img_h = margin * 2 + banner_h + ws_bar_h + hdr_h + sum(row_heights) + footnote_h
 
     img = Image.new("RGB", (img_w, img_h), "white")
     draw = ImageDraw.Draw(img)
@@ -310,6 +324,11 @@ def render_bm0402_report_png(report: DailyReport) -> bytes:
                     is_err = False
                 fn = f_cell_b if is_err or c_idx == 1 else f_cell
                 draw_centered_text(box, txt, fn, fill=RED if is_err else BLACK)
+
+    if has_source_vac:
+        note_y = row_y[-1] + 6
+        note_txt = "Ghi chú: (N) = Áp suất đo tại đường ống nguồn (p_source); định mức yêu cầu áp dụng cho áp suất cát."
+        draw.text((x0 + 4, note_y), note_txt, font=_load_font(12, bold=False), fill=(100, 116, 139))
 
     buf = io.BytesIO()
     img.save(buf, format="PNG")

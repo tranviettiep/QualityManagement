@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 import hmac
+import statistics
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -20,7 +21,35 @@ from app.models import (
 from app.schemas import EdgeDeviceConfigOut, EdgePumpCatalogItem, VacuumBatchIngestIn
 
 KPA_PER_KGCM2 = 98.0665
+MAX_PHYSICAL_VACUUM_KGCM2 = 1.033
+MAX_POSITIVE_NOISE_KPA = 5.0
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
+
+
+def is_valid_vacuum_reading(kpa: float | None, kgcm2: float | None) -> bool:
+    """Loại giá trị vượt ngưỡng vật lý hoặc áp suất dương nhiễu từ PLC Delta khi rút cảm biến."""
+    if kpa is None and kgcm2 is None:
+        return False
+    kpa_val = float(kpa) if kpa is not None else float(kgcm2) * KPA_PER_KGCM2
+    kgcm2_val = float(kgcm2) if kgcm2 is not None else float(kpa) / KPA_PER_KGCM2
+    return abs(kgcm2_val) <= MAX_PHYSICAL_VACUUM_KGCM2 and kpa_val <= MAX_POSITIVE_NOISE_KPA
+
+
+def _rolling_median_3(values: list[float]) -> list[float]:
+    """Lọc nhiễu gai 1 giây bằng trung vị trượt 3 điểm khi cửa sổ có >= 5 mẫu."""
+    n = len(values)
+    if n < 5:
+        return list(values)
+    out: list[float] = []
+    for i in range(n):
+        if i == 0:
+            win = values[0:3]
+        elif i == n - 1:
+            win = values[n - 3 : n]
+        else:
+            win = values[i - 1 : i + 2]
+        out.append(float(statistics.median(win)))
+    return out
 
 
 def parse_iso_tz(raw: str | datetime | None) -> datetime | None:
@@ -264,9 +293,8 @@ def compute_window_vacuum_stats(
 ) -> dict[str, Any]:
     """
     Cắt cửa sổ chân không 1 Hz [start_at .. end_at] và trả về độ lớn dương kg/cm²:
-    - min_kgcm2: độ lớn dương nhỏ nhất (tụt áp nông nhất trong lúc rót)
-    - max_kgcm2: độ lớn dương lớn nhất (chân không sâu nhất trong lúc rót)
-    - avg_kgcm2: trung bình độ lớn dương
+    - Ưu tiên p_sand khi phát hiện có cắm cảm biến (giữ cực trị thô để không bỏ sót tụt áp thật).
+    - Tự động fallback sang p_source (kèm trung vị trượt 3s nếu >= 5 mẫu) khi rút/lỗi p_sand.
     """
     if not samples:
         return {
@@ -275,6 +303,7 @@ def compute_window_vacuum_stats(
             "avg_kgcm2": None,
             "matched_count": 0,
             "note": "Mẻ chân không chưa có mẫu 1 Hz.",
+            "source": None,
         }
 
     s_start = start_at if start_at.tzinfo else start_at.replace(tzinfo=VN_TZ)
@@ -286,7 +315,7 @@ def compute_window_vacuum_stats(
         return s.recorded_at if s.recorded_at.tzinfo else s.recorded_at.replace(tzinfo=VN_TZ)
 
     exact = [s for s in samples if s_start <= _rec_tz(s) <= s_end]
-    note = "Khớp chính xác cửa sổ rót"
+    time_note = "Khớp chính xác cửa sổ rót"
     chosen = exact
 
     if not chosen:
@@ -294,33 +323,82 @@ def compute_window_vacuum_stats(
         tol_end = s_end + timedelta(seconds=15)
         chosen = [s for s in samples if tol_start <= _rec_tz(s) <= tol_end]
         if chosen:
-            note = "Khớp cửa sổ rót (±15s)"
+            time_note = "Khớp cửa sổ rót (±15s)"
 
     if not chosen:
-        chosen = [s for s in samples if float(s.p_sand_kpa) < working_threshold_kpa]
+        chosen = [
+            s
+            for s in samples
+            if (
+                s.p_sand_kpa is not None
+                and is_valid_vacuum_reading(s.p_sand_kpa, s.p_sand_kgcm2)
+                and float(s.p_sand_kpa) < working_threshold_kpa
+            )
+            or (
+                s.p_source_kpa is not None
+                and is_valid_vacuum_reading(s.p_source_kpa, s.p_source_kgcm2)
+                and float(s.p_source_kpa) < working_threshold_kpa
+            )
+        ]
         if chosen:
-            note = "Dùng vùng làm việc toàn mẻ (ngoài cửa sổ giờ)"
+            time_note = "Dùng vùng làm việc toàn mẻ (ngoài cửa sổ giờ)"
         else:
             chosen = list(samples)
-            note = "Dùng toàn bộ mẫu của mẻ (không đạt ngưỡng làm việc)"
+            time_note = "Dùng toàn bộ mẫu của mẻ (không đạt ngưỡng làm việc)"
 
-    mags: list[float] = []
+    valid_sand: list[tuple[float, float]] = []
     for s in chosen:
-        val = (
+        if not is_valid_vacuum_reading(s.p_sand_kpa, s.p_sand_kgcm2):
+            continue
+        kpa_val = (
+            float(s.p_sand_kpa)
+            if s.p_sand_kpa is not None
+            else float(s.p_sand_kgcm2) * KPA_PER_KGCM2
+        )
+        kgcm2_val = (
             float(s.p_sand_kgcm2)
             if s.p_sand_kgcm2 is not None
             else float(s.p_sand_kpa) / KPA_PER_KGCM2
         )
-        mags.append(abs(val))
+        valid_sand.append((kpa_val, abs(kgcm2_val)))
 
-    if not mags:
-        return {
-            "min_kgcm2": None,
-            "max_kgcm2": None,
-            "avg_kgcm2": None,
-            "matched_count": 0,
-            "note": "Không có giá trị áp suất hợp lệ.",
-        }
+    working_sand_count = sum(1 for kpa, _ in valid_sand if kpa <= working_threshold_kpa)
+    min_working_needed = 1 if len(chosen) < 3 else 2
+
+    if working_sand_count >= min_working_needed:
+        source: str | None = "P_SAND"
+        mags = [mag for _, mag in valid_sand]
+        note = f"Đo cát (p_sand) · {time_note}"
+    else:
+        raw_src_mags: list[float] = []
+        for s in chosen:
+            if not is_valid_vacuum_reading(s.p_source_kpa, s.p_source_kgcm2):
+                continue
+            kgcm2_val = (
+                float(s.p_source_kgcm2)
+                if s.p_source_kgcm2 is not None
+                else float(s.p_source_kpa) / KPA_PER_KGCM2
+            )
+            raw_src_mags.append(abs(kgcm2_val))
+
+        if raw_src_mags:
+            source = "P_SOURCE"
+            mags = _rolling_median_3(raw_src_mags)
+            filter_tag = ", lọc nhiễu 3s" if len(raw_src_mags) >= 5 else ""
+            note = f"Đo nguồn (p_source{filter_tag}) · {time_note}"
+        elif valid_sand:
+            source = "P_SAND"
+            mags = [mag for _, mag in valid_sand]
+            note = f"Đo cát (p_sand) · {time_note}"
+        else:
+            return {
+                "min_kgcm2": None,
+                "max_kgcm2": None,
+                "avg_kgcm2": None,
+                "matched_count": 0,
+                "note": "Không có giá trị áp suất hợp lệ.",
+                "source": None,
+            }
 
     return {
         "min_kgcm2": round(min(mags), 3),
@@ -328,6 +406,7 @@ def compute_window_vacuum_stats(
         "avg_kgcm2": round(sum(mags) / len(mags), 3),
         "matched_count": len(mags),
         "note": note,
+        "source": source,
     }
 
 
@@ -359,6 +438,7 @@ def apply_batch_to_cluster(
     cluster.vacuum_batch_id = batch.id
     cluster.vacuum_actual_min_kgcm2 = stats["min_kgcm2"]
     cluster.vacuum_actual_max_kgcm2 = stats["max_kgcm2"]
+    cluster.vacuum_source = stats["source"]
     cluster.vacuum_avg_kgcm2 = stats["avg_kgcm2"]
     cluster.vacuum_matched_samples = stats["matched_count"]
     cluster.vacuum_match_note = stats["note"]
@@ -521,7 +601,11 @@ def ingest_vacuum_batch(
         p_sand_kgcm2 = (
             s.p_sand_kgcm2
             if s.p_sand_kgcm2 is not None
-            else round(float(s.p_sand_kpa) / KPA_PER_KGCM2, 3)
+            else (
+                round(float(s.p_sand_kpa) / KPA_PER_KGCM2, 3)
+                if s.p_sand_kpa is not None
+                else None
+            )
         )
         p_source_kgcm2 = (
             s.p_source_kgcm2
@@ -549,7 +633,7 @@ def ingest_vacuum_batch(
                 p_sand_kgcm2=p_sand_kgcm2,
                 p_source_kgcm2=p_source_kgcm2,
                 delta_p_kgcm2=delta_p_kgcm2,
-                p_sand_kpa=float(s.p_sand_kpa),
+                p_sand_kpa=(float(s.p_sand_kpa) if s.p_sand_kpa is not None else None),
                 p_source_kpa=(
                     float(s.p_source_kpa) if s.p_source_kpa is not None else None
                 ),

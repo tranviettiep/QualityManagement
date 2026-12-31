@@ -934,9 +934,10 @@ def test_bm0402_manual_plan_lines_thingsboard_time_match(
     prod_a = prods[0]
     prod_b = prods[1] if len(prods) > 1 else prods[0]
 
-    # Tạo BM.KTCN.04.02 ca đêm ngày 2026-12-06 (2 dòng từ Kế hoạch đúc, không có LfcFlask)
-    # Dòng 1: rót lúc 22:15:10 (ngày 06), để pump_code=None (Auto chọn Hệ 1 đang hút sâu -0.50)
+    # Tạo BM.KTCN.04.02 ca đêm ngày 2026-12-06 (3 dòng từ Kế hoạch đúc, không có LfcFlask)
+    # Dòng 1: rót lúc 22:15:10 (ngày 06), chọn rõ pump_code=1 (-0.50)
     # Dòng 2: rót lúc 00:20:05 (sau nửa đêm -> ngày 07), chỉ định pump_code=2 (-0.64)
+    # Dòng 3: rót lúc 22:15:10 nhưng bỏ trống pump_code -> phải bị bỏ qua và trả cảnh báo
     r_create = client.post(
         "/api/reports/bm0402",
         headers=duc1_hdr,
@@ -954,6 +955,7 @@ def test_bm0402_manual_plan_lines_thingsboard_time_match(
                     "pour_weight_kg": 184.0,
                     "pour_time_s": 40.0,
                     "pour_start_at": "22:15:10",
+                    "pump_code": 1,
                 },
                 {
                     "product_id": prod_b["id"],
@@ -963,6 +965,14 @@ def test_bm0402_manual_plan_lines_thingsboard_time_match(
                     "pour_time_s": 35.0,
                     "pour_start_at": "00:20:05",
                     "pump_code": 2,
+                },
+                {
+                    "product_id": prod_a["id"],
+                    "heat_code": "ME-DEM-03",
+                    "cast_qty_text": "2x1",
+                    "pour_weight_kg": 120.0,
+                    "pour_time_s": 30.0,
+                    "pour_start_at": "22:15:10",
                 },
             ],
         },
@@ -1030,15 +1040,20 @@ def test_bm0402_manual_plan_lines_thingsboard_time_match(
     assert sync_out["daily_report_id"] == rep_id
     assert sync_out["synced_lines"] == 2
     assert sync_out["tb_batches_created"] == 2
+    assert any("chưa chọn Bơm 1/2" in w for w in sync_out["warnings"])
 
     bm_after = client.get(f"/api/reports/bm0402/{rep_id}", headers=duc1_hdr).json()
-    ln1, ln2 = bm_after["lines"][0], bm_after["lines"][1]
+    ln1, ln2, ln3 = bm_after["lines"][0], bm_after["lines"][1], bm_after["lines"][2]
     assert ln1["pump_code"] == 1
     assert ln1["vacuum_batch_id"] is not None
+    assert ln1["vacuum_source"] == "P_SAND"
     assert 0.48 <= ln1["vacuum_actual_min_kgcm2"] <= 0.54
     assert ln2["pump_code"] == 2
     assert ln2["vacuum_batch_id"] is not None
+    assert ln2["vacuum_source"] == "P_SAND"
     assert 0.61 <= ln2["vacuum_actual_min_kgcm2"] <= 0.70
+    assert ln3["vacuum_batch_id"] is None
+    assert ln3["vacuum_actual_min_kgcm2"] is None
 
 
 def test_lfc_bulk_assign_and_pump_switch_guard(client_and_sandbox) -> None:
@@ -1294,5 +1309,353 @@ def test_lfc_and_vacuum_get_endpoints_block_non_duc1_workshops(client_and_sandbo
         for ep in endpoints:
             resp = client.get(ep, headers=hdr)
             assert resp.status_code == 200, f"{allowed_email} {ep}: {resp.status_code} {resp.text}"
+
+
+def test_plc_delta_kgcm2_p_sand_zero_fallback_to_p_source_with_median_filter_and_png_marker(
+    client_and_sandbox, monkeypatch
+) -> None:
+    """PLC Delta gửi kg/cm², p_sand=0 -> fallback p_source có lọc gai 1s nhưng giữ tụt áp thật 4s, giữ nguyên chấm đỏ cả chặn dưới & trên, PNG có (N)."""
+    from app.services import bm0402_image_exporter
+
+    client, _ = client_and_sandbox
+    duc1_hdr = login_headers(client, "duc1@vico.vn")
+    admin_hdr = login_headers(client, "admin@vico.vn")
+
+    client.put(
+        "/api/vacuum/edge-config",
+        headers=admin_hdr,
+        json={
+            "device_id": "MINIPC-DUC1",
+            "tb_enabled": True,
+            "tb_base_url": "http://tb.vico.local:8080",
+            "tb_device_id": "79c167e0-f089-11f1-932e-8de2b05d79fd",
+            "tb_device_name": "DUC01_VACUUM_PUMP",
+            "tb_username": "nccn@vico.vn",
+            "tb_password": "tb-secret-password",
+            "tb_pressure_unit": "kgcm2",
+        },
+    )
+
+    workshops = client.get("/api/catalog/workshops", headers=duc1_hdr).json()
+    duc1_ws = next(w for w in workshops if w["code"] == "PX_DUC_1")
+    prods = client.get("/api/products/workshop-active", headers=duc1_hdr).json()
+    prod = prods[0]
+
+    # Tạo 3 dòng có req_vacuum_text = "0,45 - 0,58" để kiểm tra cả chặn dưới lẫn chặn trên
+    r_create = client.post(
+        "/api/reports/bm0402",
+        headers=duc1_hdr,
+        json={
+            "workshop_unit_id": duc1_ws["id"],
+            "report_date": "2026-12-10",
+            "shift_code": "DUC1_CA_NGAY",
+            "shift_label": "Ca ngày 10/12",
+            "reporter_name": "Phụ trách đúc 1",
+            "lines": [
+                {
+                    "product_id": prod["id"],
+                    "cast_qty_text": "1x1",
+                    "pour_time_s": 10.0,
+                    "pour_start_at": "08:00:00",
+                    "pump_code": 1,
+                    "req_vacuum_text": "0,45 - 0,58",
+                },
+                {
+                    "product_id": prod["id"],
+                    "cast_qty_text": "1x1",
+                    "pour_time_s": 10.0,
+                    "pour_start_at": "08:02:00",
+                    "pump_code": 1,
+                    "req_vacuum_text": "0,45 - 0,58",
+                },
+                {
+                    "product_id": prod["id"],
+                    "cast_qty_text": "1x1",
+                    "pour_time_s": 10.0,
+                    "pour_start_at": "08:04:00",
+                    "pump_code": 1,
+                    "req_vacuum_text": "0,45 - 0,58",
+                },
+            ],
+        },
+    )
+    assert r_create.status_code == 201, r_create.text
+    rep_id = r_create.json()["id"]
+
+    t0 = datetime(2026, 12, 10, 8, 0, 0, tzinfo=VN_TZ)
+    t1 = datetime(2026, 12, 10, 8, 2, 0, tzinfo=VN_TZ)
+    t2 = datetime(2026, 12, 10, 8, 4, 0, tzinfo=VN_TZ)
+
+    # Cửa sổ 1: ổn định -0.52 với 1 giây gai tụt -0.20 (phải bị lọc bỏ -> không đỏ)
+    # Cửa sổ 2: tụt áp thật kéo dài 4 giây -0.35 (phải giữ nguyên -> đỏ chặn dưới)
+    # Cửa sổ 3: kéo sâu -0.65 (phải đỏ chặn trên)
+    p1_src = []
+    p1_sand = []
+    for i in range(11):
+        val = -0.20 if i == 5 else -0.52
+        ts_ms = int((t0 + timedelta(seconds=i)).timestamp() * 1000)
+        p1_src.append({"ts": ts_ms, "value": str(val)})
+        p1_sand.append({"ts": ts_ms, "value": "0"})
+    for i in range(11):
+        val = -0.35 if 4 <= i <= 7 else -0.52
+        ts_ms = int((t1 + timedelta(seconds=i)).timestamp() * 1000)
+        p1_src.append({"ts": ts_ms, "value": str(val)})
+        p1_sand.append({"ts": ts_ms, "value": "0"})
+    for i in range(11):
+        ts_ms = int((t2 + timedelta(seconds=i)).timestamp() * 1000)
+        p1_src.append({"ts": ts_ms, "value": "-0.65"})
+        p1_sand.append({"ts": ts_ms, "value": "0"})
+
+    class MockTbClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, json=None, headers=None):
+            if url.endswith("/api/auth/login"):
+                return SimpleNamespace(status_code=200, json=lambda: {"token": "jwt-delta"}, text="ok")
+            return SimpleNamespace(status_code=200, text="ok")
+
+        def get(self, url, headers=None, params=None):
+            if "/api/device/" in url:
+                return SimpleNamespace(
+                    status_code=200,
+                    json=lambda: {"id": {"id": "79c167e0-f089-11f1-932e-8de2b05d79fd"}, "name": "DUC01_VACUUM_PUMP"},
+                )
+            if "/values/timeseries" in url:
+                return SimpleNamespace(
+                    status_code=200,
+                    json=lambda: {"p_source_1": p1_src, "p_sand_1": p1_sand},
+                )
+            return SimpleNamespace(status_code=404, json=lambda: {})
+
+    monkeypatch.setattr(thingsboard_service.httpx, "Client", MockTbClient)
+
+    r_sync = client.post(
+        "/api/vacuum/thingsboard/sync-shift",
+        headers=duc1_hdr,
+        json={"report_date": "2026-12-10", "shift_code": "DUC1_CA_NGAY"},
+    )
+    assert r_sync.status_code == 200, r_sync.text
+
+    bm = client.get(f"/api/reports/bm0402/{rep_id}", headers=duc1_hdr).json()
+    ln_spike, ln_real_dip, ln_high = bm["lines"]
+
+    assert ln_spike["vacuum_source"] == "P_SOURCE"
+    assert ln_spike["vacuum_actual_min_kgcm2"] == pytest.approx(0.52, abs=0.005)
+    assert ln_spike["vacuum_actual_max_kgcm2"] == pytest.approx(0.52, abs=0.005)
+    assert ln_spike["violation_flags_json"]["vacuum"] is False
+
+    assert ln_real_dip["vacuum_source"] == "P_SOURCE"
+    assert ln_real_dip["vacuum_actual_min_kgcm2"] == pytest.approx(0.35, abs=0.005)
+    assert ln_real_dip["violation_flags_json"]["vacuum"] is True
+
+    assert ln_high["vacuum_source"] == "P_SOURCE"
+    assert ln_high["vacuum_actual_max_kgcm2"] == pytest.approx(0.65, abs=0.005)
+    assert ln_high["violation_flags_json"]["vacuum"] is True
+
+    # Kiểm tra helper hiển thị (N) và xuất PNG thành công
+    assert bm0402_image_exporter._fmt_act_vac(0.48, 0.55, "P_SOURCE") == "0,48 - 0,55 (N)"
+    assert bm0402_image_exporter._fmt_act_vac(0.48, 0.55, "P_SAND") == "0,48 - 0,55"
+    r_png = client.get(f"/api/reports/bm0402/{rep_id}/export-image.png", headers=duc1_hdr)
+    assert r_png.status_code == 200
+    assert r_png.headers["content-type"] == "image/png"
+    assert r_png.content[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_plc_delta_kgcm2_p_sand_overflow_does_not_corrupt_unit_detection() -> None:
+    """Giá trị tràn PLC Delta (32767, -999, 5.0) trên p_sand không làm sai detect_tb_series_unit và lưu p_sand=None."""
+    assert thingsboard_service.detect_tb_series_unit([-0.55, -0.52, 32767.0, -999.0], "auto") == "kgcm2"
+    assert thingsboard_service.detect_tb_series_unit([32767.0, 9999.0, 0.0], "auto") == "kgcm2"
+
+    t0 = datetime(2026, 12, 11, 9, 0, 0, tzinfo=VN_TZ)
+    overflow_vals = [32767.0, -999.0, 5.0, 32767.0, -999.0, 5.0]
+    raw_json = {
+        "p_source_1": [
+            {"ts": int((t0 + timedelta(seconds=i)).timestamp() * 1000), "value": "-0.55"}
+            for i in range(6)
+        ],
+        "p_sand_1": [
+            {"ts": int((t0 + timedelta(seconds=i)).timestamp() * 1000), "value": str(overflow_vals[i])}
+            for i in range(6)
+        ],
+    }
+    samples = thingsboard_service._build_line_samples_from_tb(
+        raw_json, line_no=1, unit_mode="auto"
+    )
+    assert len(samples) == 6
+    assert all(s["p_sand_kpa"] is None and s["p_sand_kgcm2"] is None for s in samples)
+    assert all(s["delta_p_kpa"] is None and s["delta_p_kgcm2"] is None for s in samples)
+    assert all(s["p_source_kgcm2"] == pytest.approx(-0.55, abs=0.005) for s in samples)
+
+    sample_objs = [
+        SimpleNamespace(
+            recorded_at=s["recorded_at"],
+            p_sand_kpa=s["p_sand_kpa"],
+            p_sand_kgcm2=s["p_sand_kgcm2"],
+            p_source_kpa=s["p_source_kpa"],
+            p_source_kgcm2=s["p_source_kgcm2"],
+        )
+        for s in samples
+    ]
+    stats = vacuum_service.compute_window_vacuum_stats(
+        sample_objs, t0, t0 + timedelta(seconds=5)
+    )
+    assert stats["source"] == "P_SOURCE"
+    assert stats["min_kgcm2"] == pytest.approx(0.55, abs=0.005)
+    assert stats["max_kgcm2"] == pytest.approx(0.55, abs=0.005)
+
+
+def test_p_sand_connected_mid_pour_drop_is_not_masked() -> None:
+    """Khi p_sand đang cắm (-0.55 kg/cm²) mà tụt về 0.0 giữa chừng 2 giây -> vẫn giữ P_SAND và min=0.0."""
+    t0 = datetime(2026, 12, 11, 10, 0, 0, tzinfo=VN_TZ)
+    sand_series = [-0.55, -0.55, -0.54, 0.0, 0.0, -0.55, -0.56, -0.55]
+    samples = [
+        SimpleNamespace(
+            recorded_at=t0 + timedelta(seconds=i),
+            p_sand_kgcm2=v,
+            p_sand_kpa=round(v * 98.0665, 3),
+            p_source_kgcm2=-0.60,
+            p_source_kpa=round(-0.60 * 98.0665, 3),
+        )
+        for i, v in enumerate(sand_series)
+    ]
+    stats = vacuum_service.compute_window_vacuum_stats(
+        samples, t0, t0 + timedelta(seconds=len(sand_series) - 1)
+    )
+    assert stats["source"] == "P_SAND"
+    assert stats["min_kgcm2"] == 0.0
+    assert stats["max_kgcm2"] == pytest.approx(0.56, abs=0.005)
+
+
+def test_mobile_pour_stop_auto_syncs_thingsboard_by_flask_pump_code(
+    client_and_sandbox, monkeypatch
+) -> None:
+    """Không dùng MiniPC: bấm DỪNG trên mobile với thùng gán Bơm 2 tự kéo ThingsBoard p_source_2 và đổ BM.KTCN.04.02."""
+    client, _ = client_and_sandbox
+    duc1_hdr = login_headers(client, "duc1@vico.vn")
+    admin_hdr = login_headers(client, "admin@vico.vn")
+
+    client.put(
+        "/api/vacuum/edge-config",
+        headers=admin_hdr,
+        json={
+            "device_id": "MINIPC-DUC1",
+            "base_url": "",
+            "is_active": False,
+            "tb_enabled": True,
+            "tb_base_url": "http://tb.vico.local:8080",
+            "tb_device_id": "79c167e0-f089-11f1-932e-8de2b05d79fd",
+            "tb_device_name": "DUC01_VACUUM_PUMP",
+            "tb_username": "nccn@vico.vn",
+            "tb_password": "tb-secret-password",
+            "tb_pressure_unit": "kgcm2",
+        },
+    )
+
+    prods = client.get("/api/products/workshop-active", headers=duc1_hdr).json()
+    prod = prods[0]
+
+    r_create = client.post(
+        "/api/lfc/flasks",
+        headers=duc1_hdr,
+        json={
+            "report_date": "2026-12-12",
+            "shift_code": "DUC1_CA_NGAY",
+            "flask_no": 42,
+            "pump_code": 2,
+            "parallel_flasks": 1,
+            "mark_ready": True,
+            "clusters": [
+                {
+                    "cluster_seq": 1,
+                    "product_id": prod["id"],
+                    "product_name_snapshot": prod["name"],
+                    "pcs_per_cluster": 2,
+                    "weight_per_cluster_kg": 180.0,
+                }
+            ],
+        },
+    )
+    assert r_create.status_code == 201, r_create.text
+    flask = r_create.json()
+    cid = flask["clusters"][0]["id"]
+
+    t_start = datetime(2026, 12, 12, 14, 0, 0, tzinfo=VN_TZ)
+    t_end = t_start + timedelta(seconds=20)
+    p1_src = [
+        {"ts": int((t_start + timedelta(seconds=i)).timestamp() * 1000), "value": "-0.10"}
+        for i in range(21)
+    ]
+    p2_src = [
+        {"ts": int((t_start + timedelta(seconds=i)).timestamp() * 1000), "value": "-0.58"}
+        for i in range(21)
+    ]
+    p2_sand = [
+        {"ts": int((t_start + timedelta(seconds=i)).timestamp() * 1000), "value": "0"}
+        for i in range(21)
+    ]
+
+    class MockTbClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, json=None, headers=None):
+            if url.endswith("/api/auth/login"):
+                return SimpleNamespace(status_code=200, json=lambda: {"token": "jwt-stop"}, text="ok")
+            return SimpleNamespace(status_code=200, text="ok")
+
+        def get(self, url, headers=None, params=None):
+            if "/api/device/" in url:
+                return SimpleNamespace(
+                    status_code=200,
+                    json=lambda: {"id": {"id": "79c167e0-f089-11f1-932e-8de2b05d79fd"}, "name": "DUC01_VACUUM_PUMP"},
+                )
+            if "/values/timeseries" in url:
+                return SimpleNamespace(
+                    status_code=200,
+                    json=lambda: {"p_source_1": p1_src, "p_source_2": p2_src, "p_sand_2": p2_sand},
+                )
+            return SimpleNamespace(status_code=404, json=lambda: {})
+
+    monkeypatch.setattr(thingsboard_service.httpx, "Client", MockTbClient)
+
+    r_start = client.post(
+        f"/api/lfc/clusters/{cid}/pour-start",
+        headers=duc1_hdr,
+        json={"pump_code": 2, "parallel_flasks": 1, "started_at": t_start.isoformat()},
+    )
+    assert r_start.status_code == 200, r_start.text
+    assert r_start.json()["clusters"][0]["plc_sync_status"] == "SKIPPED"
+
+    r_stop = client.post(
+        f"/api/lfc/clusters/{cid}/pour-stop",
+        headers=duc1_hdr,
+        json={"ended_at": t_end.isoformat()},
+    )
+    assert r_stop.status_code == 200, r_stop.text
+    stopped = r_stop.json()
+    cl = stopped["clusters"][0]
+    assert cl["vacuum_source"] == "P_SOURCE"
+    assert cl["vacuum_actual_min_kgcm2"] == pytest.approx(0.58, abs=0.005)
+    assert cl["vacuum_actual_max_kgcm2"] == pytest.approx(0.58, abs=0.005)
+    assert stopped["daily_report_id"] is not None
+
+    bm = client.get(f"/api/reports/bm0402/{stopped['daily_report_id']}", headers=duc1_hdr).json()
+    ln = bm["lines"][0]
+    assert ln["pump_code"] == 2
+    assert ln["vacuum_source"] == "P_SOURCE"
+    assert ln["vacuum_actual_min_kgcm2"] == pytest.approx(0.58, abs=0.005)
 
 

@@ -742,6 +742,7 @@ class PourGroupIn(BaseModel):
     group_code: str
     vacuum_actual_min_kgcm2: float | None = None
     vacuum_actual_max_kgcm2: float | None = None
+    vacuum_source: str | None = None
     pour_temp_c: float | None = None
     pour_weight_kg: float | None = None
     pour_time_s: float | None = None
@@ -772,6 +773,7 @@ class PourGroupOut(BaseModel):
     group_code: str
     vacuum_actual_min_kgcm2: float | None
     vacuum_actual_max_kgcm2: float | None
+    vacuum_source: str | None = None
     pour_temp_c: float | None
     pour_weight_kg: float | None
     pour_time_s: float | None
@@ -801,6 +803,7 @@ class LfcClusterBriefOut(BaseModel):
     vacuum_batch_id: int | None = None
     vacuum_actual_min_kgcm2: float | None = None
     vacuum_actual_max_kgcm2: float | None = None
+    vacuum_source: str | None = None
     vacuum_avg_kgcm2: float | None = None
     vacuum_match_note: str | None = None
     anomaly_note: str | None = None
@@ -814,6 +817,7 @@ class BM0402LineIn(BaseModel):
     cast_qty_text: str
     vacuum_actual_min_kgcm2: float | None = None
     vacuum_actual_max_kgcm2: float | None = None
+    vacuum_source: str | None = None
     pour_temp_actual_c: float | None = None
     pour_weight_kg: float | None = None
     pour_time_s: float | None = None
@@ -881,6 +885,7 @@ class BM0402LineOut(BaseModel):
     cast_total_pcs: int | None
     vacuum_actual_min_kgcm2: float | None
     vacuum_actual_max_kgcm2: float | None
+    vacuum_source: str | None = None
     pour_temp_actual_c: float | None
     pour_weight_kg: float | None
     pour_time_s: float | None
@@ -1842,7 +1847,7 @@ class VacuumSampleIn(BaseModel):
     p_sand_kgcm2: float | None = None
     p_source_kgcm2: float | None = None
     delta_p_kgcm2: float | None = None
-    p_sand_kpa: float
+    p_sand_kpa: float | None = None
     p_source_kpa: float | None = None
     delta_p_kpa: float | None = None
     status_word: int = 0
@@ -1897,7 +1902,7 @@ class VacuumSampleOut(BaseModel):
     p_sand_kgcm2: float | None = None
     p_source_kgcm2: float | None = None
     delta_p_kgcm2: float | None = None
-    p_sand_kpa: float
+    p_sand_kpa: float | None = None
     p_source_kpa: float | None = None
     delta_p_kpa: float | None = None
     status_word: int
@@ -1919,6 +1924,7 @@ class VacuumClusterOverlayOut(BaseModel):
     pour_speed_kgs: float | None = None
     vacuum_actual_min_kgcm2: float | None = None
     vacuum_actual_max_kgcm2: float | None = None
+    vacuum_source: str | None = None
     vacuum_min_req_kgcm2: float | None = None
     vacuum_max_req_kgcm2: float | None = None
 
@@ -2207,6 +2213,7 @@ class LfcClusterOut(BaseModel):
     vacuum_batch_id: int | None = None
     vacuum_actual_min_kgcm2: float | None = None
     vacuum_actual_max_kgcm2: float | None = None
+    vacuum_source: str | None = None
     vacuum_avg_kgcm2: float | None = None
     vacuum_matched_samples: int | None = None
     vacuum_match_note: str | None = None

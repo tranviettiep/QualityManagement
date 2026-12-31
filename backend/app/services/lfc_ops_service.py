@@ -537,6 +537,17 @@ def _get_or_create_bm0402_report(
     return rep
 
 
+def _resolve_combined_vacuum_source(clusters: list[LfcFlaskCluster]) -> str | None:
+    srcs = [c.vacuum_source for c in clusters if c.vacuum_source]
+    if not srcs:
+        return None
+    if all(s == "P_SAND" for s in srcs):
+        return "P_SAND"
+    if "P_SOURCE" in srcs:
+        return "P_SOURCE"
+    return srcs[-1]
+
+
 def sync_flask_to_bm0402(
     db: Session,
     flask: LfcFlask,
@@ -640,6 +651,7 @@ def sync_flask_to_bm0402(
         )
         pg_vmin = min(all_vmins) if all_vmins else None
         pg_vmax = max(all_vmaxs) if all_vmaxs else pg_vmin
+        pg_vac_source = _resolve_combined_vacuum_source(mappable)
         pg_temp = round(sum(all_temps) / len(all_temps), 1) if all_temps else None
         pg_wt = round(total_wt, 2) if total_wt > 0 else None
         pg_tm = round(total_tm, 1) if total_tm > 0 else None
@@ -652,6 +664,7 @@ def sync_flask_to_bm0402(
                 group_code=pg_code,
                 vacuum_actual_min_kgcm2=pg_vmin,
                 vacuum_actual_max_kgcm2=pg_vmax,
+                vacuum_source=pg_vac_source,
                 pour_temp_c=pg_temp,
                 pour_weight_kg=pg_wt,
                 pour_time_s=pg_tm,
@@ -665,6 +678,7 @@ def sync_flask_to_bm0402(
             pour_group.group_code = pg_code
             pour_group.vacuum_actual_min_kgcm2 = pg_vmin
             pour_group.vacuum_actual_max_kgcm2 = pg_vmax
+            pour_group.vacuum_source = pg_vac_source
             pour_group.pour_temp_c = pg_temp
             pour_group.pour_weight_kg = pg_wt
             pour_group.pour_time_s = pg_tm
@@ -736,6 +750,7 @@ def sync_flask_to_bm0402(
         vmax = max(vmaxs) if vmaxs else vmin
         if vmin is not None and vmax is not None and vmin > vmax:
             vmin, vmax = vmax, vmin
+        line_vac_source = _resolve_combined_vacuum_source(grp)
 
         wt_kg = round(sum(wts), 2) if wts else None
         tm_s = round(sum(tms), 1) if tms else None
@@ -776,6 +791,7 @@ def sync_flask_to_bm0402(
                 cast_total_pcs=cast_total_pcs,
                 vacuum_actual_min_kgcm2=vmin,
                 vacuum_actual_max_kgcm2=vmax,
+                vacuum_source=line_vac_source,
                 pour_temp_actual_c=temp_c,
                 pour_weight_kg=wt_kg,
                 pour_time_s=tm_s,
@@ -804,6 +820,8 @@ def sync_flask_to_bm0402(
                 line.vacuum_actual_min_kgcm2 = vmin
             if vmax is not None:
                 line.vacuum_actual_max_kgcm2 = vmax
+            if vmin is not None or vmax is not None:
+                line.vacuum_source = line_vac_source
             if temp_c is not None:
                 line.pour_temp_actual_c = temp_c
             if wt_kg is not None:
@@ -908,7 +926,10 @@ def _finalize_cluster_stop(
     cluster.status = "POURED"
     db.flush()
 
-    match_vacuum_for_cluster(db, cluster)
+    from app.services.thingsboard_service import sync_cluster_from_thingsboard
+
+    if not sync_cluster_from_thingsboard(db, flask=cluster.flask, cluster=cluster):
+        match_vacuum_for_cluster(db, cluster)
 
 
 def start_cluster_pour(

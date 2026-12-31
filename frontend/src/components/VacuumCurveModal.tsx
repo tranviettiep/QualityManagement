@@ -176,6 +176,15 @@ export const VacuumCurveModal: React.FC<Props> = ({
   const sandPts = buildPolyline((s) => s.p_sand_kgcm2);
   const srcPts = buildPolyline((s) => s.p_source_kgcm2);
   const dpPts = showDeltaP ? buildPolyline((s) => s.delta_p_kgcm2) : '';
+  const hasSandData = samples.some((s) => s.p_sand_kgcm2 != null);
+  const srcValidVals = samples
+    .map((s) => s.p_source_kgcm2)
+    .filter((v): v is number => v != null && Number.isFinite(v));
+  const fallbackSrcPeak = srcValidVals.length ? Math.min(...srcValidVals) : null;
+  const fallbackSrcWorstDip = srcValidVals.length ? Math.max(...srcValidVals) : null;
+  const fallbackSrcAvg = srcValidVals.length
+    ? srcValidVals.reduce((a, b) => a + b, 0) / srcValidVals.length
+    : null;
 
   const hoveredSample = hoverIdx != null && samples[hoverIdx] ? samples[hoverIdx] : null;
   const batch = detail?.batch;
@@ -274,7 +283,7 @@ export const VacuumCurveModal: React.FC<Props> = ({
             className="py-12 text-center text-sm"
             style={{ color: 'var(--vico-text-muted)' }}
           >
-            Đang tải chuỗi dữ liệu 1 Hz từ MiniPC...
+            Đang tải chuỗi dữ liệu 1 Hz...
           </div>
         ) : error ? (
           <div
@@ -289,6 +298,24 @@ export const VacuumCurveModal: React.FC<Props> = ({
           </div>
         ) : batch && detail ? (
           <>
+            {/* Notice when p_sand sensor is not connected */}
+            {!hasSandData && samples.length > 0 && (
+              <div
+                className="p-2.5 rounded-xl border text-xs flex items-start gap-2"
+                style={{
+                  backgroundColor: 'var(--vico-warning-soft)',
+                  borderColor: 'var(--vico-warning)',
+                  color: 'var(--vico-warning-text)',
+                }}
+              >
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>
+                  Không cắm cảm biến cát (<code>p_sand</code>) — đang hiển thị áp suất đường ống
+                  nguồn (<code>p_source</code>).
+                </span>
+              </div>
+            )}
+
             {/* KPI Summary Cards */}
             <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2.5 text-xs">
               <div
@@ -299,13 +326,13 @@ export const VacuumCurveModal: React.FC<Props> = ({
                 }}
               >
                 <div className="text-[11px]" style={{ color: 'var(--vico-text-muted)' }}>
-                  Chân không sâu nhất (Peak)
+                  Chân không sâu nhất {!hasSandData ? '(Nguồn)' : '(Peak)'}
                 </div>
                 <div
                   className="text-sm font-bold font-mono mt-0.5 tabular-nums"
                   style={{ color: 'var(--vico-info-text)' }}
                 >
-                  {fmtSignedKgcm2(batch.p_sand_peak_kgcm2)}
+                  {fmtSignedKgcm2(batch.p_sand_peak_kgcm2 ?? fallbackSrcPeak)}
                 </div>
               </div>
               <div
@@ -316,13 +343,13 @@ export const VacuumCurveModal: React.FC<Props> = ({
                 }}
               >
                 <div className="text-[11px]" style={{ color: 'var(--vico-text-muted)' }}>
-                  Tụt áp xấu nhất (Worst Dip)
+                  Tụt áp xấu nhất {!hasSandData ? '(Nguồn)' : '(Worst Dip)'}
                 </div>
                 <div
                   className="text-sm font-bold font-mono mt-0.5 tabular-nums"
                   style={{ color: 'var(--vico-danger-text)' }}
                 >
-                  {fmtSignedKgcm2(batch.p_sand_worst_dip_kgcm2)}
+                  {fmtSignedKgcm2(batch.p_sand_worst_dip_kgcm2 ?? fallbackSrcWorstDip)}
                 </div>
               </div>
               <div
@@ -333,13 +360,13 @@ export const VacuumCurveModal: React.FC<Props> = ({
                 }}
               >
                 <div className="text-[11px]" style={{ color: 'var(--vico-text-muted)' }}>
-                  Trung bình vùng làm việc
+                  Trung bình {!hasSandData ? '(Nguồn)' : 'vùng làm việc'}
                 </div>
                 <div
                   className="text-sm font-bold font-mono mt-0.5 tabular-nums"
                   style={{ color: 'var(--vico-text-primary)' }}
                 >
-                  {fmtSignedKgcm2(batch.p_sand_avg_working_kgcm2)}
+                  {fmtSignedKgcm2(batch.p_sand_avg_working_kgcm2 ?? fallbackSrcAvg)}
                 </div>
               </div>
               <div
@@ -734,6 +761,28 @@ export const VacuumCurveModal: React.FC<Props> = ({
                             {cl.vacuum_actual_min_kgcm2 != null
                               ? `-${cl.vacuum_actual_min_kgcm2} ÷ -${cl.vacuum_actual_max_kgcm2 ?? cl.vacuum_actual_min_kgcm2} kg/cm²`
                               : '—'}
+                            {cl.vacuum_source === 'P_SAND' && (
+                              <span
+                                className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded font-sans text-[10px] font-semibold"
+                                style={{
+                                  backgroundColor: 'var(--vico-success-soft)',
+                                  color: 'var(--vico-success-text)',
+                                }}
+                              >
+                                Cát
+                              </span>
+                            )}
+                            {cl.vacuum_source === 'P_SOURCE' && (
+                              <span
+                                className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded font-sans text-[10px] font-semibold"
+                                style={{
+                                  backgroundColor: 'var(--vico-warning-soft)',
+                                  color: 'var(--vico-warning-text)',
+                                }}
+                              >
+                                Nguồn
+                              </span>
+                            )}
                           </td>
                         </tr>
                       ))}

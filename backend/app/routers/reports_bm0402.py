@@ -163,6 +163,7 @@ def _populate_bm0402_lines(
             group_code=code,
             vacuum_actual_min_kgcm2=vmin,
             vacuum_actual_max_kgcm2=vmax,
+            vacuum_source=pg_in.vacuum_source,
             pour_temp_c=pg_in.pour_temp_c,
             pour_weight_kg=pg_in.pour_weight_kg,
             pour_time_s=pg_in.pour_time_s,
@@ -249,6 +250,19 @@ def _populate_bm0402_lines(
             if (preserved_lfc_by_old_line_id and line_in.id)
             else None
         )
+        vac_source = (
+            line_in.vacuum_source
+            if line_in.vacuum_source is not None
+            else (
+                pg_obj.vacuum_source
+                if (
+                    pg_obj is not None
+                    and line_in.vacuum_actual_min_kgcm2 is None
+                    and line_in.vacuum_actual_max_kgcm2 is None
+                )
+                else (pres_lfc["vacuum_source"] if pres_lfc else None)
+            )
+        )
         new_line = ReportLine(
             daily_report_id=report.id,
             line_no=idx,
@@ -259,6 +273,7 @@ def _populate_bm0402_lines(
             cast_total_pcs=total_pcs,
             vacuum_actual_min_kgcm2=vmin,
             vacuum_actual_max_kgcm2=vmax,
+            vacuum_source=vac_source,
             pour_temp_actual_c=temp_c,
             pour_weight_kg=wt_kg,
             pour_time_s=tm_s,
@@ -505,6 +520,7 @@ def update_bm0402_report(
         ):
             preserved_lfc[old_line.id] = {
                 "vacuum_batch_id": old_line.vacuum_batch_id,
+                "vacuum_source": old_line.vacuum_source,
                 "vacuum_window_start_at": old_line.vacuum_window_start_at,
                 "vacuum_window_end_at": old_line.vacuum_window_end_at,
                 "flask_no": old_line.flask_no,

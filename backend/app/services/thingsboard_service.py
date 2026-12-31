@@ -31,6 +31,7 @@ from app.services.vacuum_service import (
     apply_batch_to_cluster,
     compute_window_vacuum_stats,
     get_or_create_edge_config,
+    is_valid_vacuum_reading,
     match_vacuum_for_cluster,
 )
 
@@ -64,16 +65,18 @@ def resolve_tb_settings(cfg: EdgeDeviceConfig) -> dict[str, Any]:
 
 
 def detect_tb_series_unit(values: list[float], unit_mode: str = "auto") -> str:
-    """Resolve unit mode across an entire time-series so idle points (-0.5 kPa) match working points (-55 kPa)."""
+    """Resolve unit mode across an entire time-series while ignoring PLC Delta overflow values."""
     mode = (unit_mode or "auto").strip().lower()
     if mode in ("kpa_x10", "kpa", "kgcm2"):
         return mode
-    if not values:
+    in_range = [abs(float(v)) for v in values if abs(float(v)) <= 1050.0]
+    non_zero = sorted(v for v in in_range if v > 1e-6)
+    if not non_zero:
         return "kgcm2"
-    max_abs = max(abs(float(v)) for v in values)
-    if max_abs > 120.0:
+    ref = non_zero[int(0.9 * (len(non_zero) - 1))]
+    if ref > 120.0:
         return "kpa_x10"
-    if max_abs > 1.1:
+    if ref > 1.1:
         return "kpa"
     return "kgcm2"
 
@@ -403,28 +406,55 @@ def _build_line_samples_from_tb(
         dp_s = _parse_series_dict(raw_json, ("delta_p_2", "D112"))
         st_s = _parse_series_dict(raw_json, ("status_2", "D115"))
 
-    if not sand_s:
+    if not src_s and not sand_s:
         return []
 
-    eff_unit_sand = detect_tb_series_unit([v for _, v in sand_s], unit_mode)
-    eff_unit_src = detect_tb_series_unit([v for _, v in src_s], unit_mode) if src_s else eff_unit_sand
-    eff_unit_dp = detect_tb_series_unit([v for _, v in dp_s], unit_mode) if dp_s else eff_unit_sand
+    eff_unit_src = (
+        detect_tb_series_unit([v for _, v in src_s], unit_mode)
+        if src_s
+        else detect_tb_series_unit([v for _, v in sand_s], unit_mode)
+    )
+    eff_unit_sand = (
+        unit_mode.strip().lower()
+        if unit_mode.strip().lower() in ("kpa_x10", "kpa", "kgcm2")
+        else eff_unit_src
+    )
+    eff_unit_dp = detect_tb_series_unit([v for _, v in dp_s], unit_mode) if dp_s else eff_unit_src
+
+    # Dùng p_source làm trục thời gian chính (luôn liên tục); fallback sang p_sand nếu dữ liệu cũ thiếu p_source
+    axis_is_source = bool(src_s)
+    axis_s = src_s if axis_is_source else sand_s
 
     out: list[dict[str, Any]] = []
-    for ts_ms, raw_sand in sand_s:
-        p_sand_kpa, p_sand_kgcm2 = normalize_tb_pressure(raw_sand, unit_mode=eff_unit_sand)
-        raw_src = _find_nearest_val(src_s, ts_ms)
+    for ts_ms, raw_axis in axis_s:
+        if axis_is_source:
+            raw_src: float | None = raw_axis
+            raw_sand = _find_nearest_val(sand_s, ts_ms)
+        else:
+            raw_sand = raw_axis
+            raw_src = _find_nearest_val(src_s, ts_ms)
+
         p_source_kpa: float | None = None
         p_source_kgcm2: float | None = None
         if raw_src is not None:
-            p_source_kpa, p_source_kgcm2 = normalize_tb_pressure(raw_src, unit_mode=eff_unit_src)
+            cand_kpa, cand_kg = normalize_tb_pressure(raw_src, unit_mode=eff_unit_src)
+            if is_valid_vacuum_reading(cand_kpa, cand_kg):
+                p_source_kpa, p_source_kgcm2 = cand_kpa, cand_kg
 
-        raw_dp = _find_nearest_val(dp_s, ts_ms)
-        if raw_dp is not None:
-            delta_p_kpa, delta_p_kgcm2 = normalize_tb_pressure(raw_dp, unit_mode=eff_unit_dp)
-        elif p_source_kpa is not None:
-            delta_p_kpa = round(p_source_kpa - p_sand_kpa, 3)
-            delta_p_kgcm2 = round(delta_p_kpa / KPA_PER_KGCM2, 3)
+        p_sand_kpa: float | None = None
+        p_sand_kgcm2: float | None = None
+        if raw_sand is not None:
+            cand_kpa, cand_kg = normalize_tb_pressure(raw_sand, unit_mode=eff_unit_sand)
+            if is_valid_vacuum_reading(cand_kpa, cand_kg):
+                p_sand_kpa, p_sand_kgcm2 = cand_kpa, cand_kg
+
+        if p_source_kpa is not None and p_sand_kpa is not None:
+            raw_dp = _find_nearest_val(dp_s, ts_ms)
+            if raw_dp is not None:
+                delta_p_kpa, delta_p_kgcm2 = normalize_tb_pressure(raw_dp, unit_mode=eff_unit_dp)
+            else:
+                delta_p_kpa = round(p_source_kpa - p_sand_kpa, 3)
+                delta_p_kgcm2 = round(delta_p_kpa / KPA_PER_KGCM2, 3)
         else:
             delta_p_kpa, delta_p_kgcm2 = None, None
 
@@ -452,6 +482,7 @@ def fetch_thingsboard_vacuum_timeseries(
     *,
     start_dt: datetime,
     end_dt: datetime,
+    timeout_override: float | None = None,
 ) -> tuple[bool, dict[int, list[dict[str, Any]]], str | None]:
     """Fetch 1-Hz telemetry for Line 1 & Line 2 from ThingsBoard DUC01_VACUUM_PUMP."""
     cfg = get_or_create_edge_config(db)
@@ -462,9 +493,10 @@ def fetch_thingsboard_vacuum_timeseries(
 
     start_ms = int((start_dt - timedelta(minutes=5)).timestamp() * 1000)
     end_ms = int((end_dt + timedelta(minutes=5)).timestamp() * 1000)
+    eff_timeout = timeout_override if timeout_override is not None else resolved["timeout_sec"]
 
     try:
-        with httpx.Client(timeout=resolved["timeout_sec"]) as client:
+        with httpx.Client(timeout=eff_timeout) as client:
             token = tb_login(client, base_url, resolved["username"], resolved["password"])
             dev_id, _, _ = resolve_tb_device(
                 client,
@@ -547,7 +579,11 @@ def _upsert_thingsboard_batch_for_window(
     last_dt = window_samples[-1]["recorded_at"]
 
     batch = db.scalar(select(VacuumBatch).where(VacuumBatch.batch_uid == batch_uid))
-    sand_vals = [float(s["p_sand_kgcm2"]) for s in window_samples]
+    sand_vals = [
+        float(s["p_sand_kgcm2"])
+        for s in window_samples
+        if s["p_sand_kgcm2"] is not None
+    ]
     src_vals = [
         float(s["p_source_kgcm2"])
         for s in window_samples
@@ -578,9 +614,11 @@ def _upsert_thingsboard_batch_for_window(
             duration_sec=dur,
             unit="kg/cm²",
             working_threshold_kpa=-10.0,
-            p_sand_peak_kgcm2=min(sand_vals),
-            p_sand_worst_dip_kgcm2=max(sand_vals),
-            p_sand_avg_working_kgcm2=round(sum(sand_vals) / len(sand_vals), 3),
+            p_sand_peak_kgcm2=min(sand_vals) if sand_vals else None,
+            p_sand_worst_dip_kgcm2=max(sand_vals) if sand_vals else None,
+            p_sand_avg_working_kgcm2=(
+                round(sum(sand_vals) / len(sand_vals), 3) if sand_vals else None
+            ),
             p_source_peak_kgcm2=min(src_vals) if src_vals else None,
             delta_p_avg_working_kgcm2=(
                 round(sum(dp_vals) / len(dp_vals), 3) if dp_vals else None
@@ -596,9 +634,11 @@ def _upsert_thingsboard_batch_for_window(
         batch.duration_sec = dur
         batch.pump_code = pump_code
         batch.parallel_flasks = parallel_flasks
-        batch.p_sand_peak_kgcm2 = min(sand_vals)
-        batch.p_sand_worst_dip_kgcm2 = max(sand_vals)
-        batch.p_sand_avg_working_kgcm2 = round(sum(sand_vals) / len(sand_vals), 3)
+        batch.p_sand_peak_kgcm2 = min(sand_vals) if sand_vals else None
+        batch.p_sand_worst_dip_kgcm2 = max(sand_vals) if sand_vals else None
+        batch.p_sand_avg_working_kgcm2 = (
+            round(sum(sand_vals) / len(sand_vals), 3) if sand_vals else None
+        )
         batch.p_source_peak_kgcm2 = min(src_vals) if src_vals else None
         batch.delta_p_avg_working_kgcm2 = (
             round(sum(dp_vals) / len(dp_vals), 3) if dp_vals else None
@@ -647,6 +687,60 @@ def _upsert_thingsboard_batch_for_flask(
         parallel_flasks=flask.parallel_flasks,
         window_samples=window_samples,
     )
+
+
+def sync_cluster_from_thingsboard(
+    db: Session,
+    *,
+    flask: LfcFlask,
+    cluster: LfcFlaskCluster,
+) -> bool:
+    """Kéo ngay telemetry ThingsBoard cho đúng bơm của thùng khi bấm DỪNG (fail-safe)."""
+    if cluster.pour_start_at is None:
+        return False
+    try:
+        st = (
+            cluster.pour_start_at
+            if cluster.pour_start_at.tzinfo
+            else cluster.pour_start_at.replace(tzinfo=VN_TZ)
+        )
+        en = cluster.pour_end_at or st
+        if en.tzinfo is None:
+            en = en.replace(tzinfo=VN_TZ)
+        w0 = st - timedelta(seconds=30)
+        w1 = en + timedelta(seconds=30)
+
+        cfg = get_or_create_edge_config(db)
+        resolved = resolve_tb_settings(cfg)
+        if not resolved["enabled"]:
+            return False
+
+        tb_ok, tb_series, _ = fetch_thingsboard_vacuum_timeseries(
+            db, start_dt=st, end_dt=en, timeout_override=3.0
+        )
+        if not tb_ok:
+            return False
+
+        pump_code = int(cluster.pump_code or flask.pump_code or 1)
+        line_key = 2 if pump_code == 2 else 1
+        win_samples = [
+            s for s in tb_series.get(line_key, []) if w0 <= s["recorded_at"] <= w1
+        ]
+        if not win_samples:
+            return False
+
+        batch, sample_objs = _upsert_thingsboard_batch_for_flask(
+            db,
+            flask=flask,
+            pump_code=pump_code,
+            device_name=resolved["device_name"],
+            window_samples=win_samples,
+        )
+        applied = apply_batch_to_cluster(cluster, batch, sample_objs)
+        db.flush()
+        return applied
+    except Exception:
+        return False
 
 
 def sync_shift_from_thingsboard(
@@ -813,28 +907,15 @@ def sync_shift_from_thingsboard(
         skipped_unmapped += res["skipped_unmapped_clusters"]
         warnings.extend(res["warnings"])
 
-    # Khớp các dòng nhập tay / nạp từ Kế hoạch đúc có điền Giờ rót
+    # Khớp các dòng nhập tay / nạp từ Kế hoạch đúc có điền Giờ rót và đã chọn rõ Bơm 1/2
     for ln, ln_start, ln_end in manual_timed_lines:
-        if ln.pump_code in (1, 2):
-            chosen_pump = int(ln.pump_code)
-        else:
-            # Tự chọn Hệ Bơm (1 hoặc 2) có chân không sâu hơn trong khoảng ±15s
-            best_pump = 1
-            best_min_kpa = 0.0
-            for candidate_pump in (1, 2):
-                cand_samples = [
-                    s
-                    for s in tb_series.get(candidate_pump, [])
-                    if (ln_start - timedelta(seconds=15))
-                    <= s["recorded_at"]
-                    <= (ln_end + timedelta(seconds=15))
-                ]
-                if cand_samples:
-                    c_min = min(float(s["p_sand_kpa"]) for s in cand_samples)
-                    if c_min < best_min_kpa:
-                        best_min_kpa = c_min
-                        best_pump = candidate_pump
-            chosen_pump = best_pump
+        if ln.pump_code not in (1, 2):
+            prod_label = ln.product.code if ln.product else "BM0402"
+            warnings.append(
+                f"Dòng #{ln.line_no} ({prod_label}) chưa chọn Bơm 1/2 nên chưa đồng bộ áp suất ThingsBoard."
+            )
+            continue
+        chosen_pump = int(ln.pump_code)
 
         w0 = ln_start - timedelta(seconds=30)
         w1 = ln_end + timedelta(seconds=30)
@@ -866,6 +947,7 @@ def sync_shift_from_thingsboard(
         ln.pump_code = chosen_pump
         ln.vacuum_actual_min_kgcm2 = stats["min_kgcm2"]
         ln.vacuum_actual_max_kgcm2 = stats["max_kgcm2"]
+        ln.vacuum_source = stats["source"]
 
         if ln.product is not None:
             flags = evaluate_bm0402_spec_violations(

@@ -1543,10 +1543,34 @@ export const LfcPouringMobilePage: React.FC<Props> = ({
                   color: 'var(--vico-primary-text)',
                 }}
               >
-                <span className="font-mono font-semibold">
-                  {editingCluster.cluster.vacuum_actual_min_kgcm2 != null
-                    ? `Áp suất: -${editingCluster.cluster.vacuum_actual_min_kgcm2} ÷ -${editingCluster.cluster.vacuum_actual_max_kgcm2 ?? editingCluster.cluster.vacuum_actual_min_kgcm2} kg/cm²`
-                    : 'Đã gắn mẻ chân không 1 Hz'}
+                <span className="font-mono font-semibold inline-flex flex-wrap items-center gap-1.5">
+                  <span>
+                    {editingCluster.cluster.vacuum_actual_min_kgcm2 != null
+                      ? `Áp suất: -${editingCluster.cluster.vacuum_actual_min_kgcm2} ÷ -${editingCluster.cluster.vacuum_actual_max_kgcm2 ?? editingCluster.cluster.vacuum_actual_min_kgcm2} kg/cm²`
+                      : 'Đã gắn mẻ chân không 1 Hz'}
+                  </span>
+                  {editingCluster.cluster.vacuum_source === 'P_SAND' && (
+                    <span
+                      className="inline-flex items-center px-1.5 py-0.5 rounded font-sans text-[10px] font-semibold"
+                      style={{
+                        backgroundColor: 'var(--vico-success-soft)',
+                        color: 'var(--vico-success-text)',
+                      }}
+                    >
+                      Cát
+                    </span>
+                  )}
+                  {editingCluster.cluster.vacuum_source === 'P_SOURCE' && (
+                    <span
+                      className="inline-flex items-center px-1.5 py-0.5 rounded font-sans text-[10px] font-semibold"
+                      style={{
+                        backgroundColor: 'var(--vico-warning-soft)',
+                        color: 'var(--vico-warning-text)',
+                      }}
+                    >
+                      Nguồn
+                    </span>
+                  )}
                 </span>
                 <button
                   type="button"
